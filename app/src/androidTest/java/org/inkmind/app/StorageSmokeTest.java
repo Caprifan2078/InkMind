@@ -36,7 +36,10 @@ public final class StorageSmokeTest {
         return result.get();
     }
     private void await(MainActivity activity,String js)throws Exception{
-        long deadline=SystemClock.elapsedRealtime()+60_000;
+        await(activity,js,60_000);
+    }
+    private void await(MainActivity activity,String js,long timeout)throws Exception{
+        long deadline=SystemClock.elapsedRealtime()+timeout;
         String last="";
         do{
             last=evaluate(activity,js);
@@ -66,6 +69,35 @@ public final class StorageSmokeTest {
             // replies with the request ID instead of freezing the editor.
             evaluate(activity,"window.__qaInk=null;window.inkRecognitionV2Result=(ok,msg)=>{window.__qaInk={ok,msg:JSON.parse(msg)}};InkNative.recognizeV2('bad-test','ru','[]','',0,100);true");
             await(activity,"!!window.__qaInk && window.__qaInk.ok===false && window.__qaInk.msg.id==='bad-test'");
+        }finally{inst.runOnMainSync(activity::finish);}
+    }
+    @Test public void prepareModels()throws Exception{
+        MainActivity activity=launch();
+        try{
+            ready(activity);
+            for(String lang:new String[]{"ru","en-US"}){
+                evaluate(activity,"window.__qaModel=null;window.inkModelResult=(ok,msg)=>{window.__qaModel={ok,msg}};InkNative.download('"+lang+"');true");
+                await(activity,"!!window.__qaModel",180_000);
+                assertEquals("Model download: "+evaluate(activity,"window.__qaModel.msg"),"true",evaluate(activity,"window.__qaModel.ok===true"));
+            }
+        }finally{inst.runOnMainSync(activity::finish);}
+    }
+    @Test public void recognizeOffline()throws Exception{
+        MainActivity activity=launch();
+        try{
+            ready(activity);
+            // Synthetic H/Н geometry tests the actual SDK, not human handwriting accuracy.
+            String ink="[{points:[[20,10,0],[20,70,100]]},{points:[[60,10,200],[60,70,300]]},{points:[[20,40,400],[60,40,500]]}]";
+            for(String lang:new String[]{"ru","en-US","ru"}){
+                for(int i=0;i<3;i++){
+                    String id=lang+"-"+i;
+                    long start=SystemClock.elapsedRealtime();
+                    evaluate(activity,"window.__qaInk=null;window.inkRecognitionV2Result=(ok,msg)=>{window.__qaInk={ok,msg:JSON.parse(msg)}};InkNative.recognizeV2('"+id+"','"+lang+"',JSON.stringify("+ink+"),'',100,100);true");
+                    await(activity,"!!window.__qaInk && window.__qaInk.msg.id==='"+id+"'",90_000);
+                    assertEquals("SDK: "+evaluate(activity,"JSON.stringify(window.__qaInk)"),"true",evaluate(activity,"window.__qaInk.ok===true && window.__qaInk.msg.candidates.some(s=>typeof s==='string'&&s.trim().length>0)"));
+                    android.util.Log.i("InkMindQA","MLKIT "+lang+" attempt="+i+" elapsed_ms="+(SystemClock.elapsedRealtime()-start));
+                }
+            }
         }finally{inst.runOnMainSync(activity::finish);}
     }
 }

@@ -20,3 +20,5 @@ adb shell am start -W -n org.inkmind.app/.MainActivity
 sleep 3
 adb exec-out screencap -p > android-smoke/after-restart.png
 adb logcat -d -t 2000 > android-smoke/logcat.txt
+
+bash tests/android_models.sh

@@ -21,9 +21,10 @@ jobs:
       - name: Native regression tests
         run: |
           mkdir -p /tmp/ink-java
-          javac -d /tmp/ink-java app/src/main/java/org/inkmind/app/RecognitionGate.java tests/RecognitionGateTest.java app/src/main/java/org/inkmind/app/ExportPayload.java tests/ExportPayloadTest.java
+          javac -d /tmp/ink-java app/src/main/java/org/inkmind/app/RecognitionGate.java tests/RecognitionGateTest.java app/src/main/java/org/inkmind/app/ExportPayload.java tests/ExportPayloadTest.java app/src/main/java/org/inkmind/app/RecognizerCache.java tests/RecognizerCacheTest.java
           java -cp /tmp/ink-java org.inkmind.app.RecognitionGateTest
           java -cp /tmp/ink-java org.inkmind.app.ExportPayloadTest
+          java -cp /tmp/ink-java org.inkmind.app.RecognizerCacheTest
       - name: Prepare runner Android SDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"

@@ -36,6 +36,22 @@ public class MainActivity extends Activity {
     private Runnable voiceTimeout;
     private static final long VOICE_TIMEOUT_MS = 45_000;
     private final RecognitionGate recognitionGate = new RecognitionGate();
+    // ML Kit callbacks run on the main thread. Retain at most one client.
+    private final RecognizerCache<DigitalInkRecognizer> inkCache = new RecognizerCache<>(DigitalInkRecognizer::close);
+    private final android.os.Handler inkHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean foreground;
+    private final Runnable idleInk = () -> {
+        if (recognitionGate.activeToken()==0) clearInkCache();
+    };
+    private void clearInkCache(){
+        inkHandler.removeCallbacks(idleInk);
+        try{inkCache.clear();}catch(RuntimeException ignored){}
+    }
+    private void scheduleInkRelease(){
+        inkHandler.removeCallbacks(idleInk);
+        if(!foreground)clearInkCache();
+        else inkHandler.postDelayed(idleInk,30_000);
+    }
     private final java.util.concurrent.ExecutorService pdfExecutor=java.util.concurrent.Executors.newSingleThreadExecutor();
     private final java.util.concurrent.atomic.AtomicBoolean pdfBusy=new java.util.concurrent.atomic.AtomicBoolean(false);
     private static final String HOME="https://inkmind.local/index.html";
@@ -80,7 +96,27 @@ public class MainActivity extends Activity {
         return DigitalInkRecognitionModel.builder(id).build();
     }
     private final class Bridge {
-        @JavascriptInterface public void download(String lang){try{DigitalInkRecognitionModel m=model(lang);RemoteModelManager.getInstance().download(m,new DownloadConditions.Builder().build()).addOnSuccessListener(x->callback("inkModelResult",true,"Модель готова. Теперь можно распознавать офлайн.")).addOnFailureListener(e->callback("inkModelResult",false,"Загрузка: "+e.getMessage()));}catch(Exception e){callback("inkModelResult",false,e.getMessage());}}
+        @JavascriptInterface public void download(String lang){changeModel(lang,false);}
+        private void changeModel(String lang,boolean delete){
+            final long token=recognitionGate.acquire();
+            if(token==0){callback("inkModelResult",false,"Движок занят. Дождитесь окончания операции.");return;}
+            runOnUiThread(()->{
+                if(recognitionGate.activeToken()!=token)return;
+                clearInkCache();
+                try{
+                    DigitalInkRecognitionModel m=model(lang);
+                    com.google.android.gms.tasks.Task<Void> task=delete?
+                        RemoteModelManager.getInstance().deleteDownloadedModel(m):
+                        RemoteModelManager.getInstance().download(m,new DownloadConditions.Builder().build());
+                    task.addOnSuccessListener(x->finishModel(token,true,delete?lang+": модель удалена":"Модель готова. Теперь можно распознавать офлайн."))
+                        .addOnFailureListener(e->finishModel(token,false,e.getMessage()))
+                        .addOnCanceledListener(()->finishModel(token,false,"Операция отменена"));
+                }catch(Exception e){finishModel(token,false,e.getMessage());}
+            });
+        }
+        private void finishModel(long token,boolean ok,String message){
+            if(recognitionGate.finish(token))callback("inkModelResult",ok,message);
+        }
         @JavascriptInterface public void languages(){
             try{java.util.TreeSet<String> tags=new java.util.TreeSet<>();
                 for(java.lang.reflect.Field f:DigitalInkRecognitionModelIdentifier.class.getFields()){
@@ -92,10 +128,17 @@ public class MainActivity extends Activity {
             }catch(Exception e){callback("inkLanguagesResult",false,e.getMessage());}
         }
         @JavascriptInterface public void modelStatus(String lang){try{DigitalInkRecognitionModel m=model(lang);RemoteModelManager.getInstance().isModelDownloaded(m).addOnSuccessListener(ready->callback("inkModelResult",true,lang+": "+(ready?"модель доступна офлайн":"модель не загружена"))).addOnFailureListener(e->callback("inkModelResult",false,e.getMessage()));}catch(Exception e){callback("inkModelResult",false,e.getMessage());}}
-        @JavascriptInterface public void deleteModel(String lang){try{RemoteModelManager.getInstance().deleteDownloadedModel(model(lang)).addOnSuccessListener(x->callback("inkModelResult",true,lang+": модель удалена")).addOnFailureListener(e->callback("inkModelResult",false,e.getMessage()));}catch(Exception e){callback("inkModelResult",false,e.getMessage());}}
+        @JavascriptInterface public void deleteModel(String lang){changeModel(lang,true);}
         private void recognitionReply(String id,boolean ok,JSONArray candidates,String error){try{JSONObject obj=new JSONObject();obj.put("id",id);if(candidates!=null)obj.put("candidates",candidates);if(error!=null)obj.put("error",error);callback("inkRecognitionV2Result",ok,obj.toString());}catch(JSONException e){callback("inkRecognitionV2Result",false,"{}");}}
         private void finishRecognition(long token, String id, boolean ok, JSONArray candidates, String error) {
-            if (recognitionGate.finish(token)) recognitionReply(id, ok, candidates, error);
+            runOnUiThread(()->{
+                if(recognitionGate.activeToken()!=token)return;
+                if(!ok)clearInkCache();
+                if(recognitionGate.finish(token)){
+                    if(ok)scheduleInkRelease();
+                    recognitionReply(id,ok,candidates,error);
+                }
+            });
         }
         @JavascriptInterface public void recognizeV2(String requestId,String lang,String json,String preContext,double width,double height) {
             final long token = recognitionGate.acquire();
@@ -137,17 +180,21 @@ public class MainActivity extends Activity {
                         finishRecognition(token,requestId,false,null,"Сначала загрузите модель выбранного языка.");
                         return;
                     }
+                    if(recognitionGate.activeToken()!=token)return;
                     try {
-                        DigitalInkRecognizer r=DigitalInkRecognition.getClient(DigitalInkRecognizerOptions.builder(m).build());
-                        try {
-                            r.recognize(input,context).addOnSuccessListener(result -> {
+                        inkHandler.removeCallbacks(idleInk);
+                        DigitalInkRecognizer r=inkCache.get(lang,()->DigitalInkRecognition.getClient(DigitalInkRecognizerOptions.builder(m).build()));
+                        r.recognize(input,context).addOnSuccessListener(result -> {
+                            if(recognitionGate.activeToken()!=token)return;
+                            try {
                                 JSONArray a=new JSONArray();
-                                try {
-                                    for(int i=0;i<Math.min(5,result.getCandidates().size());i++) a.put(result.getCandidates().get(i).getText());
-                                } finally {
-                                    try { r.close(); } finally { finishRecognition(token,requestId,true,a,null); }
-                                }
-                            }).addOnFailureListener(e -> {
+                                for(int i=0;i<Math.min(5,result.getCandidates().size());i++)a.put(result.getCandidates().get(i).getText());
+                                finishRecognition(token,requestId,true,a,null);
+                            }catch(RuntimeException err){finishRecognition(token,requestId,false,null,err.getMessage());}
+                        }).addOnFailureListener(err->finishRecognition(token,requestId,false,null,err.getMessage()))
+                          .addOnCanceledListener(()->finishRecognition(token,requestId,false,null,"Распознавание отменено движком"));
+                    }catch(Exception err){finishRecognition(token,requestId,false,null,err.getMessage());}
+                }).addOnFailureListener(e -> {
                                 try { r.close(); } finally { finishRecognition(token,requestId,false,null,e.getMessage()); }
                             }).addOnCanceledListener(() -> {
                                 try { r.close(); } finally { finishRecognition(token,requestId,false,null,"Распознавание отменено движком"); }
@@ -292,6 +339,8 @@ public class MainActivity extends Activity {
         if(r==101&&chooser!=null){chooser.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(c,d));chooser=null;}
         if(r==102)finishExport(c,d);
     }
-    @Override protected void onPause(){long token=voiceGate.activeToken();if(token!=0)finishVoice(token,false,"Диктовка остановлена при сворачивании приложения.");if(web!=null)web.evaluateJavascript("window.inkJournalLock && window.inkJournalLock(); window.inkFlush && window.inkFlush()",null);super.onPause();}
-    @Override protected void onDestroy(){recognitionGate.close();voiceGate.close();releaseVoice();if(chooser!=null)chooser.onReceiveValue(null);if(pendingMic!=null)pendingMic.deny();if(web!=null){web.removeJavascriptInterface("InkNative");web.destroy();web=null;}clearExport();exportExecutor.shutdownNow();pdfExecutor.shutdownNow();super.onDestroy();}
+    @Override protected void onResume(){super.onResume();foreground=true;}
+    @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW&&recognitionGate.activeToken()==0)clearInkCache();}
+    @Override protected void onPause(){foreground=false;if(recognitionGate.activeToken()==0)clearInkCache();long token=voiceGate.activeToken();if(token!=0)finishVoice(token,false,"Диктовка остановлена при сворачивании приложения.");if(web!=null)web.evaluateJavascript("window.inkJournalLock && window.inkJournalLock(); window.inkFlush && window.inkFlush()",null);super.onPause();}
+    @Override protected void onDestroy(){recognitionGate.close();clearInkCache();voiceGate.close();releaseVoice();if(chooser!=null)chooser.onReceiveValue(null);if(pendingMic!=null)pendingMic.deny();if(web!=null){web.removeJavascriptInterface("InkNative");web.destroy();web=null;}clearExport();exportExecutor.shutdownNow();pdfExecutor.shutdownNow();super.onDestroy();}
 }
