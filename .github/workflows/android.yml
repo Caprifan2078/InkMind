@@ -24,13 +24,23 @@ jobs:
           javac -d /tmp/ink-java app/src/main/java/org/inkmind/app/RecognitionGate.java tests/RecognitionGateTest.java app/src/main/java/org/inkmind/app/ExportPayload.java tests/ExportPayloadTest.java
           java -cp /tmp/ink-java org.inkmind.app.RecognitionGateTest
           java -cp /tmp/ink-java org.inkmind.app.ExportPayloadTest
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Prepare runner Android SDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -n 1); fi
+          test -x "$SDKMANAGER"
+          if [ ! -f "$SDK_ROOT/platforms/android-35/android.jar" ] || [ ! -x "$SDK_ROOT/build-tools/35.0.0/apksigner" ]; then
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" 'platforms;android-35' 'build-tools;35.0.0'
+          fi
+          test -f "$SDK_ROOT/platforms/android-35/android.jar"
+          test -x "$SDK_ROOT/build-tools/35.0.0/apksigner"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Assemble and lint
-        run: gradle :app:assembleDebug :app:lintDebug --no-daemon --stacktrace
+      - name: Assemble debug APK
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
       - name: Verify APK and certificate
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
@@ -44,6 +54,8 @@ jobs:
             app/build/outputs/apk/debug/*.apk
             app/build/outputs/apk/debug/SHA256SUMS.txt
           if-no-files-found: error
+      - name: Android lint
+        run: gradle :app:lintDebug --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4
         if: always()
         with:
