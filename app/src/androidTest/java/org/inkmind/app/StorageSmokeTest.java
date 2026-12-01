@@ -134,8 +134,8 @@ public final class StorageSmokeTest {
                 while((line=reader.readLine())!=null){
                     org.json.JSONObject row=new org.json.JSONObject(line);
                     // Alternate the order to reduce systematic warm-up effects.
-                    String[] modes=n%2==0?new String[]{"direct","editor-page","editor-lines","editor-single"}:
-                        new String[]{"editor-single","editor-lines","editor-page","direct"};
+                    String[] modes=n%2==0?new String[]{"direct","editor-page","editor-lines","editor-single","editor-smart"}:
+                        new String[]{"editor-smart","editor-single","editor-lines","editor-page","direct"};
                     for(String mode:modes) benchmarkOne(activity,row,mode);
                     n++;
                 }
@@ -154,7 +154,7 @@ public final class StorageSmokeTest {
             q="window.__qaInk=null;window.inkRecognitionV2Result=(ok,msg)=>{window.__qaInk={ok,msg:JSON.parse(msg)}};InkNative.recognizeV2("
                 +idQ+","+langQ+","+org.json.JSONObject.quote(payload)+",'',"+row.getDouble("width")+","+row.getDouble("height")+");true";
         }else{
-            String segment=mode.equals("editor-page")?"page":mode.equals("editor-single")?"single":"lines";
+            String segment=mode.equals("editor-page")?"page":mode.equals("editor-single")?"single":mode.equals("editor-smart")?"smart":"lines";
             q="window.inkRecognitionV2Result=window.__qaOriginalInk;window.__qaInk=null;"+
                 "(()=>{const sample={id:"+idQ+",language:"+langQ+",width:"+row.getDouble("width")+
                 ",strokes:"+payload+".map(s=>({tool:'pen',points:s.points}))};"+
@@ -191,7 +191,7 @@ public final class StorageSmokeTest {
         int words=distance(rw,pw);
         org.json.JSONObject report=new org.json.JSONObject();
         report.put("id",id);report.put("language",lang);report.put("writer",row.getString("writer"));
-        report.put("source",row.getString("source"));report.put("kind",row.getString("kind"));report.put("mode",mode);
+        report.put("source",row.getString("source"));report.put("kind",row.getString("kind"));report.put("mode",mode);report.put("cohort",row.optString("cohort","regression"));report.put("expected_lines",row.optInt("expected_lines",1));
         report.put("ok",ok);report.put("char_errors",chars);report.put("chars",ref.codePointCount(0,ref.length()));
         report.put("word_errors",words);report.put("words",rw.length);report.put("exact",ref.equals(pred));
         report.put("casefold_char_errors",charDistance(ref.toLowerCase(java.util.Locale.ROOT),pred.toLowerCase(java.util.Locale.ROOT)));
@@ -248,6 +248,15 @@ public final class StorageSmokeTest {
             assertEquals("true",evaluate(activity,"(()=>{let s=[{tool:'pen',points:[[10,20,100,.2],[20,40,120,.7]]},{tool:'pen',points:[[35,15,140,.9],[50,35,180,.1]]}];let original=JSON.stringify(s);let n=normalizeRecognitionLine(s);let moved=s.map(st=>({tool:st.tool,points:st.points.map(p=>[p[0]*2+500,p[1]*2+900,p[2]+5000,p[3]])}));let m=normalizeRecognitionLine(moved);return JSON.stringify(n)===JSON.stringify(m)&&JSON.stringify(s)===original&&n.height===120&&n.strokes[0].points[0][2]===0&&n.strokes[1].points[1][2]===80&&n.strokes[0].points[0][3]===.2&&segmentInk(s,'single',800).length===1})()"));
             assertEquals("true",evaluate(activity,"(()=>{let s=[{tool:'pen',points:[[0,0,0],[3200,0,1]]}];let n=normalizeRecognitionLine(s);return Number.isFinite(n.height)&&n.height>0&&n.width<=1000000})()"));
             assertEquals("true",evaluate(activity,"$('recognitionMode').value='single';$('recognitionMode').dispatchEvent(new Event('change'));render();$('recognitionMode').value==='single'&&current().recognitionMode==='single'"));
+        }finally{inst.runOnMainSync(activity::finish);}
+    }
+    @Test public void smartLineSegmentation()throws Exception{
+        MainActivity activity=launch();
+        try{
+            ready(activity);
+            assertEquals("true",evaluate(activity,"(()=>{let s=(x,y)=>({tool:'pen',points:[[x,y,0],[x+40,y+40,20]]});let a=[s(10,20),s(60,20),s(10,100),s(60,100)];let before=JSON.stringify(a),r=segmentInk(a,'smart',800);return r.length===2&&r.every(x=>x.normalize&&x.strokes.length===2)&&r[0].strokes[0]===a[0]&&JSON.stringify(a)===before})()"));
+            assertEquals("true",evaluate(activity,"(()=>{let a=[{tool:'pen',points:[[0,40,0],[100,70,10]]},{tool:'pen',points:[[30,0,20]]}];let r=segmentInk(a,'smart',800);return r.length===1&&r[0].strokes.length===2})()"));
+            assertEquals("true",evaluate(activity,"$('recognitionMode').value='smart';$('recognitionMode').dispatchEvent(new Event('change'));render();$('recognitionMode').value==='smart'"));
         }finally{inst.runOnMainSync(activity::finish);}
     }
 }

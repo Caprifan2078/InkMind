@@ -19,6 +19,7 @@ run_test readFixture
 run_test exportBridge
 run_test recognitionReview
 run_test normalizedSingleLine
+run_test smartLineSegmentation
 adb shell am start -W -n org.inkmind.app/.MainActivity
 sleep 3
 adb exec-out screencap -p > android-smoke/after-restart.png

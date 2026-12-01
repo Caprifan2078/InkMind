@@ -11,3 +11,6 @@ All available Russian whole-word recordings; up to 500 original English lines fr
 
 ## 0.26.5 single-line mode
 The old line splitter falsely split 20/333 Russian word recordings and 123/500 English line recordings. A new explicit single-line mode preserves every stroke, normalizes input to a 100-unit height plus padding, preserves aspect ratio and relative time, and leaves original ink untouched. Old modes remain available; this is not a new default for full pages. The fourth paired mode tests the real editor path, not an oracle. The previous benchmark informed its design, so the repeated corpus is a regression set, not independent validation.
+
+## 0.26.6 cautious line mode
+Opt-in experimental whitespace-based grouping. Original pen strokes never split or modified. A new row needs clear vertical separation and horizontal overlap; punctuation-only bands attach to neighbors. Overlapping/ambiguous layouts may stay merged. BRUSH additional authors not in the original 100-writer sample are reported separately. Composed pages translate original human stroke lines into three rows; these are layout stress fixtures, not independently recorded paragraphs. They are excluded from original line CER and WER. Russian corpus remains nine words, not continuous lectures. No claim of independent Russian validation.

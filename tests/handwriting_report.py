@@ -7,8 +7,8 @@ out=Path(sys.argv[1]);rows=[]
 for line in (out/"human-log.txt").read_text(encoding="utf-8").splitlines():
     if "RESULT {" in line:rows.append(json.loads(line.split("RESULT ",1)[1]))
 manifest=json.loads((out/"corpus-manifest.json").read_text())
-modes=("direct","editor-page","editor-lines","editor-single")
-count=manifest["ru"]["samples"]+manifest["en"]["samples"]
+modes=("direct","editor-page","editor-lines","editor-single","editor-smart")
+count=manifest["ru"]["samples"]+manifest["en"]["samples"]+manifest["composed_layout"]["samples"]
 assert len(rows)==len({(r["id"],r["mode"]) for r in rows})==count*len(modes),"duplicate or incomplete results"
 groups=defaultdict(list);pairs=defaultdict(dict)
 for r in rows:
@@ -24,17 +24,25 @@ def stats(g):
     for r in g:by_writer[r["writer"]].append(r)
     writer_cers=[sum(r["char_errors"] for r in w)/max(1,sum(r["chars"] for r in w)) for w in by_writer.values()]
     s["macro_writer_CER"]=statistics.mean(writer_cers)
+    s["line_count_exact_rate"]=sum(r["lines"]==r["expected_lines"] for r in g)/len(g)
     return s
 summary={}
 for (lang,mode),g in groups.items():
-    summary.setdefault(lang,{})[mode]=stats(g)
+    # Never pool composed pages into the original single-line accuracy.
+    original=[r for r in g if r["cohort"]!="composed_layout"]
+    summary.setdefault(lang,{})[mode]=stats(original)
+cohorts={}
+for (lang,mode),g in groups.items():
+    for cohort in sorted({r["cohort"] for r in g}):
+        sub=[r for r in g if r["cohort"]==cohort]
+        cohorts.setdefault(lang,{}).setdefault(cohort,{})[mode]=stats(sub)
 paired={}
 for lang in summary:
     paired[lang]={}
     for mode in modes[1:]:
-        deltas=[g[mode]["char_errors"]-g["direct"]["char_errors"] for (l,_),g in pairs.items() if l==lang]
+        deltas=[g[mode]["char_errors"]-g["direct"]["char_errors"] for (l,_),g in pairs.items() if l==lang and g["direct"]["cohort"]!="composed_layout"]
         paired[lang][mode]={"improved":sum(d<0 for d in deltas),"worse":sum(d>0 for d in deltas),"unchanged":sum(d==0 for d in deltas),"net_char_errors":sum(deltas)}
-result={"corpus":manifest,"results":summary,"paired_vs_direct":paired}
+result={"corpus":manifest,"results":summary,"cohorts":cohorts,"paired_vs_direct":paired}
 (out/"summary.json").write_text(json.dumps(result,ensure_ascii=False,indent=2))
 (out/"samples-metrics.jsonl").write_text("".join(json.dumps(r,ensure_ascii=False)+"\n" for r in rows))
 print(json.dumps(result,ensure_ascii=False,indent=2))

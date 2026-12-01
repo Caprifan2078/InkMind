@@ -77,7 +77,7 @@ def english(archive):
             groups[p.parent.name].append(info)
         rows=[];rng=random.Random(82603)
         writers=sorted(groups);rng.shuffle(writers)
-        for writer in writers[:100]:
+        for index,writer in enumerate(writers[:170]):
             items=sorted(groups[writer],key=lambda x:x.filename);rng.shuffle(items)
             accepted=0
             for info in items:
@@ -93,10 +93,33 @@ def english(archive):
                     if stroke:strokes.append(stroke)
                     row=make_row("brush-"+writer+"-"+PurePosixPath(info.filename).stem,"en-US","en-"+writer,"BRUSH","human_line_recorded_pen_lifts",ref,strokes)
                 except (ValueError,TypeError,pickle.UnpicklingError,IndexError):continue
+                row["cohort"]="regression" if index<100 else "unseen_writer"
                 rows.append(row);accepted+=1
                 if accepted>=5:break
         if len(rows)<300:raise ValueError(f"too few BRUSH lines: {len(rows)}, folders {len(groups)}")
     return rows
+
+def composed_pages(rows):
+    # Layout stress fixture only: actual recorded strokes translated into separate
+    # rows, NOT an originally handwritten multi-line paragraph.
+    groups=defaultdict(list)
+    for r in rows:groups[r["language"],r["writer"]].append(r)
+    pages=[]
+    for (lang,writer),items in sorted(groups.items()):
+        if lang=="en-US":
+            items=[r for r in items if r.get("cohort")=="unseen_writer"]
+        if len(items)<3:continue
+        for start in range(0,min(len(items)-2,6),3):
+            block=items[start:start+3];strokes=[];y=0;time=0;maxx=0
+            for k,row in enumerate(block):
+                xshift=(k%2)*18
+                for st in row["strokes"]:
+                    strokes.append({"points":[[round(x+xshift,3),round(yy+y,3),t+time] for x,yy,t in st["points"]]})
+                maxx=max(maxx,row["width"]+xshift)
+                time=max(p[2] for s in strokes for p in s["points"])+400
+                y+=row["height"]+[20,45,65][(start+k)%3]
+            pages.append(dict(id="layout-"+writer+"-"+str(start),language=lang,writer=writer,source=block[0]["source"],kind="composed_real_stroke_rows",cohort="composed_layout",expected_lines=3,reference="\n".join(r["reference"] for r in block),width=maxx,height=y,strokes=strokes))
+    return pages
 
 def main():
     a=argparse.ArgumentParser();a.add_argument("--ru",type=Path,required=True);a.add_argument("--brush",type=Path);a.add_argument("--out",type=Path,required=True);a.add_argument("--manifest",type=Path,required=True);p=a.parse_args()
@@ -106,9 +129,10 @@ def main():
         except Exception as e:error=str(e)
     else:error="BRUSH download unavailable"
     if not en: raise RuntimeError('English corpus unavailable: '+str(error))
-    rows=ru+en
+    pages=composed_pages(ru+en)
+    rows=ru+en+pages
     p.out.parent.mkdir(parents=True,exist_ok=True)
     p.out.write_text("".join(json.dumps(r,ensure_ascii=False,separators=(",",":"))+"\n" for r in rows),encoding="utf-8")
-    manifest={"ru":{"samples":len(ru),"writers":len({r["writer"] for r in ru}),"words":len({r["reference"] for r in ru}),"source":"10.17632/3h6h5d7xg2.1","pen_lifts":"inferred","selection":"all recorded words"},"en":{"samples":len(en),"writers":len({r["writer"] for r in en}),"source":"BRUSH ECCV 2020","error":error,"selection":"up to five multiword lines per 100 seeded authors"}}
+    manifest={"ru":{"samples":len(ru),"writers":len({r["writer"] for r in ru}),"words":len({r["reference"] for r in ru}),"source":"10.17632/3h6h5d7xg2.1","pen_lifts":"inferred","selection":"all recorded words"},"en":{"samples":len(en),"writers":len({r["writer"] for r in en}),"source":"BRUSH ECCV 2020","error":error,"selection":"up to five lines per 170 seeded authors","unseen_writer_samples":sum(r.get("cohort")=="unseen_writer" for r in en),"unseen_writers":len({r["writer"] for r in en if r.get("cohort")=="unseen_writer"})},"composed_layout":{"samples":len(pages),"ru":sum(r["language"]=="ru" for r in pages),"en":sum(r["language"]=="en-US" for r in pages)}}
     p.manifest.write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding="utf-8");print(json.dumps(manifest,ensure_ascii=False))
 if __name__=="__main__":main()
