@@ -134,5 +134,9 @@ def main():
     p.out.parent.mkdir(parents=True,exist_ok=True)
     p.out.write_text("".join(json.dumps(r,ensure_ascii=False,separators=(",",":"))+"\n" for r in rows),encoding="utf-8")
     manifest={"ru":{"samples":len(ru),"writers":len({r["writer"] for r in ru}),"words":len({r["reference"] for r in ru}),"source":"10.17632/3h6h5d7xg2.1","pen_lifts":"inferred","selection":"all recorded words"},"en":{"samples":len(en),"writers":len({r["writer"] for r in en}),"source":"BRUSH ECCV 2020","error":error,"selection":"up to five lines per 170 seeded authors","unseen_writer_samples":sum(r.get("cohort")=="unseen_writer" for r in en),"unseen_writers":len({r["writer"] for r in en if r.get("cohort")=="unseen_writer"})},"composed_layout":{"samples":len(pages),"ru":sum(r["language"]=="ru" for r in pages),"en":sum(r["language"]=="en-US" for r in pages)}}
+    # A separate metadata-only index allows exact verification of benchmark coverage.
+    index=[{k:r[k] for k in ("id","language","writer","kind")} | {"cohort":r.get("cohort","regression"),"expected_lines":r.get("expected_lines",1)} for r in rows]
+    if len({r["id"] for r in index})!=len(index):raise ValueError("duplicate corpus IDs")
+    p.manifest.with_name("sample-index.json").write_text(json.dumps(index,ensure_ascii=False),encoding="utf-8")
     p.manifest.write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding="utf-8");print(json.dumps(manifest,ensure_ascii=False))
 if __name__=="__main__":main()

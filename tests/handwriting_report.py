@@ -10,6 +10,15 @@ manifest=json.loads((out/"corpus-manifest.json").read_text())
 modes=("direct","editor-page","editor-lines","editor-single","editor-smart")
 count=manifest["ru"]["samples"]+manifest["en"]["samples"]+manifest["composed_layout"]["samples"]
 assert len(rows)==len({(r["id"],r["mode"]) for r in rows})==count*len(modes),"duplicate or incomplete results"
+index=json.loads((out/"sample-index.json").read_text())
+expected={r["id"]:r for r in index}
+assert len(expected)==len(index)==count,"invalid sample index"
+assert {(r["id"],r["mode"]) for r in rows}=={(i,m) for i in expected for m in modes},"sample coverage mismatch"
+for r in rows:
+    for key in ("language","writer","kind","cohort","expected_lines"):
+        assert r[key]==expected[r["id"]][key],"sample metadata mismatch: "+key
+    for key in ("char_errors","word_errors","chars","words","ms","lines","failed_lines"):
+        assert type(r[key]) is int and r[key]>=0,"invalid metric: "+key
 groups=defaultdict(list);pairs=defaultdict(dict)
 for r in rows:
     assert r["mode"] in modes
@@ -42,7 +51,16 @@ for lang in summary:
     for mode in modes[1:]:
         deltas=[g[mode]["char_errors"]-g["direct"]["char_errors"] for (l,_),g in pairs.items() if l==lang and g["direct"]["cohort"]!="composed_layout"]
         paired[lang][mode]={"improved":sum(d<0 for d in deltas),"worse":sum(d>0 for d in deltas),"unchanged":sum(d==0 for d in deltas),"net_char_errors":sum(deltas)}
-result={"corpus":manifest,"results":summary,"cohorts":cohorts,"paired_vs_direct":paired}
+# Protect the validated single-line path on the previous corpus. A small
+# tolerance accommodates minor SDK variation; experimental smart is reported,
+# not promoted automatically based on this regression set.
+gates={}
+for lang in summary:
+    base=cohorts[lang]["regression"]["direct"]
+    actual=cohorts[lang]["regression"]["editor-single"]
+    gates[lang]={"passed":actual["CER"]<=base["CER"]+.005 and actual["failed"]<=base["failed"],"max_CER":base["CER"]+.005,"actual_CER":actual["CER"]}
+result={"corpus":manifest,"results":summary,"cohorts":cohorts,"paired_vs_direct":paired,"quality_gates":gates}
 (out/"summary.json").write_text(json.dumps(result,ensure_ascii=False,indent=2))
 (out/"samples-metrics.jsonl").write_text("".join(json.dumps(r,ensure_ascii=False)+"\n" for r in rows))
 print(json.dumps(result,ensure_ascii=False,indent=2))
+assert all(g["passed"] for g in gates.values()),"single-line quality regression"

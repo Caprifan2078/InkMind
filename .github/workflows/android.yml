@@ -18,6 +18,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Recognition algorithm stress and differential tests
+        run: node tests/recognition_stress.cjs
       - name: Native regression tests
         run: |
           mkdir -p /tmp/ink-java

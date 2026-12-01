@@ -14,3 +14,6 @@ The old line splitter falsely split 20/333 Russian word recordings and 123/500 E
 
 ## 0.26.6 cautious line mode
 Opt-in experimental whitespace-based grouping. Original pen strokes never split or modified. A new row needs clear vertical separation and horizontal overlap; punctuation-only bands attach to neighbors. Overlapping/ambiguous layouts may stay merged. BRUSH additional authors not in the original 100-writer sample are reported separately. Composed pages translate original human stroke lines into three rows; these are layout stress fixtures, not independently recorded paragraphs. They are excluded from original line CER and WER. Russian corpus remains nine words, not continuous lectures. No claim of independent Russian validation.
+
+## 0.26.7
+Linked-band grouping avoids repeated array splices and copying. Differential checks against the prior algorithm (5,000 randomized geometries), 20,000 isolated strokes and 100,000 normalized points run in Android CI. The handwriting report validates every expected sample/mode pair and metadata, then checks the validated single-line path on the original regression cohort against the same-run direct SDK baseline (maximum +0.5 percentage points CER, no extra failed requests). This gate detects regressions, not general model accuracy. Experimental smart remains opt-in.
