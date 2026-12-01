@@ -2,9 +2,9 @@ name: InkMind Android debug APK
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'tests/**', '*.gradle', '.github/workflows/android.yml']
+    paths: ['app/**', 'tests/**', '*.gradle', 'gradle.properties', '.github/workflows/android.yml']
   pull_request:
-    paths: ['app/**', 'tests/**', '*.gradle', '.github/workflows/android.yml']
+    paths: ['app/**', 'tests/**', '*.gradle', 'gradle.properties', '.github/workflows/android.yml']
   workflow_dispatch:
 permissions:
   contents: read
