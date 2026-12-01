@@ -2,7 +2,7 @@ plugins { id 'com.android.application' }
 android {
  namespace 'org.inkmind.app'
  compileSdk 35
- defaultConfig { applicationId 'org.inkmind.app'; minSdk 26; targetSdk 34; versionCode 33; versionName '0.26.7'; testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner' }
+ defaultConfig { applicationId 'org.inkmind.app'; minSdk 26; targetSdk 34; versionCode 34; versionName '0.26.8'; testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner' }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
 dependencies {

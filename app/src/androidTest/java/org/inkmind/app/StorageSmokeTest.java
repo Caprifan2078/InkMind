@@ -259,4 +259,20 @@ public final class StorageSmokeTest {
             assertEquals("true",evaluate(activity,"$('recognitionMode').value='smart';$('recognitionMode').dispatchEvent(new Event('change'));render();$('recognitionMode').value==='smart'"));
         }finally{inst.runOnMainSync(activity::finish);}
     }
+    @Test public void selectedRecognition()throws Exception{
+        MainActivity activity=launch();
+        try{
+            ready(activity);
+            // The editor is real Android WebView. Stub only the first inference
+            // dispatch so this test can inspect the batch before native execution.
+            assertEquals("true",evaluate(activity,"(()=>{let p=curPage(),mk=(x,y,tool='pen')=>({tool,color:'#233b30',width:2,points:[[x,y,1,.5],[x+10,y+20,2,.5]]});let a=mk(10,20),b=mk(60,20),c=mk(10,20,'marker');p.strokes=[a,b,c];p.text='Старый конспект';tool='select';inkSelection=makeSelection([a,c],[]);refreshSelection();window.__qaSelected=a;window.__qaOther=b;window.__qaMarker=c;return !$('recognizeSelection').disabled})()"));
+            assertEquals("true",evaluate(activity,"(()=>{let real=nextRecognition;try{nextRecognition=()=>{};$('recognizeSelection').click();return !!batch&&batch.items.length===1&&batch.items[0].partial&&batch.items[0].sourceRefs.length===1&&batch.items[0].sourceRefs[0]===window.__qaSelected&&batch.items[0].lines.length===1&&batch.items[0].lines[0].strokes.length===1&&batch.items[0].lines[0].strokes[0]!==window.__qaSelected&&$('recognizeSelection').disabled}finally{nextRecognition=real}})()"));
+            assertEquals("true",evaluate(activity,"(()=>{let d=batch;batch=null;recognitionButtons(false);let p=curPage();let item=d.items[0];p.strokes=[window.__qaSelected,window.__qaMarker];if(recognitionSourceChanged(item))return false;p.strokes=[window.__qaOther,window.__qaMarker];if(!recognitionSourceChanged(item))return false;p.strokes=[window.__qaSelected,window.__qaOther,window.__qaMarker];item.lines[0].candidates=['Новая строка'];d.correct=false;showReview(d);return document.querySelector('.reviewcard strong').textContent.includes('выделенный')&&!document.querySelector('#modalContent input[type=checkbox]')})()"));
+            assertEquals("true",evaluate(activity,"$('modalOk').click();curPage().text==='Старый конспект\\nНовая строка'&&curPage().strokes.length===3"));
+            assertEquals("true",evaluate(activity,"(()=>{tool='select';inkSelection=makeSelection([window.__qaMarker],[]);refreshSelection();return $('recognizeSelection').disabled})()"));
+            // Full render during a selection gesture must discard the preview.
+            assertEquals("true",evaluate(activity,"(()=>{drawing={id:99,selection:'move',start:[0,0],end:[10,10]};render();return drawing===null&&inkSelection===null})()"));
+            await(activity,"document.getElementById('saveState').textContent.includes('Сохранено')");
+        }finally{inst.runOnMainSync(activity::finish);}
+    }
 }
