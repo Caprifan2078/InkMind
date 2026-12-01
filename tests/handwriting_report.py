@@ -7,7 +7,7 @@ out=Path(sys.argv[1]);rows=[]
 for line in (out/"human-log.txt").read_text(encoding="utf-8").splitlines():
     if "RESULT {" in line:rows.append(json.loads(line.split("RESULT ",1)[1]))
 manifest=json.loads((out/"corpus-manifest.json").read_text())
-modes=("direct","editor-page","editor-lines")
+modes=("direct","editor-page","editor-lines","editor-single")
 count=manifest["ru"]["samples"]+manifest["en"]["samples"]
 assert len(rows)==len({(r["id"],r["mode"]) for r in rows})==count*len(modes),"duplicate or incomplete results"
 groups=defaultdict(list);pairs=defaultdict(dict)

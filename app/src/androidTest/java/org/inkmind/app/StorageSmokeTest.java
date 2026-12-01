@@ -134,8 +134,8 @@ public final class StorageSmokeTest {
                 while((line=reader.readLine())!=null){
                     org.json.JSONObject row=new org.json.JSONObject(line);
                     // Alternate the order to reduce systematic warm-up effects.
-                    String[] modes=n%2==0?new String[]{"direct","editor-page","editor-lines"}:
-                        new String[]{"editor-lines","editor-page","direct"};
+                    String[] modes=n%2==0?new String[]{"direct","editor-page","editor-lines","editor-single"}:
+                        new String[]{"editor-single","editor-lines","editor-page","direct"};
                     for(String mode:modes) benchmarkOne(activity,row,mode);
                     n++;
                 }
@@ -154,7 +154,7 @@ public final class StorageSmokeTest {
             q="window.__qaInk=null;window.inkRecognitionV2Result=(ok,msg)=>{window.__qaInk={ok,msg:JSON.parse(msg)}};InkNative.recognizeV2("
                 +idQ+","+langQ+","+org.json.JSONObject.quote(payload)+",'',"+row.getDouble("width")+","+row.getDouble("height")+");true";
         }else{
-            String segment=mode.equals("editor-page")?"page":"lines";
+            String segment=mode.equals("editor-page")?"page":mode.equals("editor-single")?"single":"lines";
             q="window.inkRecognitionV2Result=window.__qaOriginalInk;window.__qaInk=null;"+
                 "(()=>{const sample={id:"+idQ+",language:"+langQ+",width:"+row.getDouble("width")+
                 ",strokes:"+payload+".map(s=>({tool:'pen',points:s.points}))};"+
@@ -239,6 +239,15 @@ public final class StorageSmokeTest {
             assertEquals("true",evaluate(activity,"$('modalOk').click();$('modal').open&&curPage().text===window.__qaBefore"));
             assertEquals("true",evaluate(activity,"document.querySelector('.reviewcard textarea').value='исправлено вручную';document.querySelector('.reviewcard textarea').dispatchEvent(new Event('input'));$('modalOk').click();curPage().text.endsWith('исправлено вручную')&&curPage().recognitionHistory.at(-1).raw===''&&curPage().recognitionHistory.at(-1).failedLines===1"));
             await(activity,"document.getElementById('saveState').textContent.includes('Сохранено')");
+        }finally{inst.runOnMainSync(activity::finish);}
+    }
+    @Test public void normalizedSingleLine()throws Exception{
+        MainActivity activity=launch();
+        try{
+            ready(activity);
+            assertEquals("true",evaluate(activity,"(()=>{let s=[{tool:'pen',points:[[10,20,100,.2],[20,40,120,.7]]},{tool:'pen',points:[[35,15,140,.9],[50,35,180,.1]]}];let original=JSON.stringify(s);let n=normalizeRecognitionLine(s);let moved=s.map(st=>({tool:st.tool,points:st.points.map(p=>[p[0]*2+500,p[1]*2+900,p[2]+5000,p[3]])}));let m=normalizeRecognitionLine(moved);return JSON.stringify(n)===JSON.stringify(m)&&JSON.stringify(s)===original&&n.height===120&&n.strokes[0].points[0][2]===0&&n.strokes[1].points[1][2]===80&&n.strokes[0].points[0][3]===.2&&segmentInk(s,'single',800).length===1})()"));
+            assertEquals("true",evaluate(activity,"(()=>{let s=[{tool:'pen',points:[[0,0,0],[3200,0,1]]}];let n=normalizeRecognitionLine(s);return Number.isFinite(n.height)&&n.height>0&&n.width<=1000000})()"));
+            assertEquals("true",evaluate(activity,"$('recognitionMode').value='single';$('recognitionMode').dispatchEvent(new Event('change'));render();$('recognitionMode').value==='single'&&current().recognitionMode==='single'"));
         }finally{inst.runOnMainSync(activity::finish);}
     }
 }

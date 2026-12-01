@@ -8,3 +8,6 @@ Only geometry, timing, language and writing area are given to ML Kit. Reference 
 
 ## Expanded paired run
 All available Russian whole-word recordings; up to 500 original English lines from 100 seeded authors. Three paths per sample: direct, actual editor whole-page mode, and actual editor line segmentation via CorpusCore/nextRecognition. Top-candidate errors are primary; single-line oracle is diagnostic, not model accuracy. Results paired by anonymous ID, strict and case-folded CER, writer-macro CER and p95 latency. Both languages required. No sample-specific correction or mode choice.
+
+## 0.26.5 single-line mode
+The old line splitter falsely split 20/333 Russian word recordings and 123/500 English line recordings. A new explicit single-line mode preserves every stroke, normalizes input to a 100-unit height plus padding, preserves aspect ratio and relative time, and leaves original ink untouched. Old modes remain available; this is not a new default for full pages. The fourth paired mode tests the real editor path, not an oracle. The previous benchmark informed its design, so the repeated corpus is a regression set, not independent validation.
