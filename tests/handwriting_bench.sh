@@ -12,7 +12,15 @@ run_test() {
 }
 adb shell svc wifi enable
 adb shell svc data enable
-run_test prepareModels
+# Retry normal SDK download on transient service/DNS failures.
+prepared=0
+for attempt in 1 2 3; do
+  if run_test prepareModels; then prepared=1; break; fi
+  cp handwriting-results/prepareModels.log "handwriting-results/prepareModels-attempt-$attempt.log"
+  adb shell am force-stop org.inkmind.app
+  sleep 15
+done
+test "$prepared" -eq 1
 adb shell am force-stop org.inkmind.app
 adb shell svc wifi disable
 adb shell svc data disable

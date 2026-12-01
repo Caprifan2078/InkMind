@@ -225,4 +225,20 @@ public final class StorageSmokeTest {
             int[] tmp=prev;prev=next;next=tmp;
         }return prev[b.length];
     }
+    @Test public void recognitionReview()throws Exception{
+        MainActivity activity=launch();
+        try{
+            ready(activity);
+            String fixture="window.__qaReview=(failed)=>{let p=curPage();let s={tool:'pen',points:[[100,100,0],[120,130,10],[160,90,20]]};showReview({note:current().id,lang:'ru',correct:false,items:[{id:p.id,number:1,pageRef:p,oldText:p.text,lines:[{strokes:[s],candidates:failed?[]:['превет','привет'],error:failed?'Нет результата':null}]}]});return true};window.__qaBefore=curPage().text;window.__qaReview(false)";
+            assertEquals("true",evaluate(activity,fixture));
+            assertEquals("true",evaluate(activity,"document.querySelector('.review-line button').click();(()=>{let c=document.querySelector('.review-ink');let p=c.getContext('2d').getImageData(0,0,c.width,c.height).data;return c.width>32&&c.width<=1000&&c.height<=240&&p.some((v,i)=>i%4===0&&v<100)})()"));
+            assertEquals("true",evaluate(activity,"(()=>{let s=document.querySelector('.reviewcard select');s.value='1';s.dispatchEvent(new Event('change'));return document.querySelector('.reviewcard textarea').value==='привет'&&curPage().text===window.__qaBefore})()"));
+            assertEquals("true",evaluate(activity,"$('cancelModal').click();curPage().text===window.__qaBefore"));
+            assertEquals("true",evaluate(activity,"window.__qaReview(true);document.querySelector('.reviewcard textarea').value===''"));
+            assertEquals("true",evaluate(activity,"document.querySelector('.review-line button').click();!!document.querySelector('.review-ink')"));
+            assertEquals("true",evaluate(activity,"$('modalOk').click();$('modal').open&&curPage().text===window.__qaBefore"));
+            assertEquals("true",evaluate(activity,"document.querySelector('.reviewcard textarea').value='исправлено вручную';document.querySelector('.reviewcard textarea').dispatchEvent(new Event('input'));$('modalOk').click();curPage().text.endsWith('исправлено вручную')&&curPage().recognitionHistory.at(-1).raw===''&&curPage().recognitionHistory.at(-1).failedLines===1"));
+            await(activity,"document.getElementById('saveState').textContent.includes('Сохранено')");
+        }finally{inst.runOnMainSync(activity::finish);}
+    }
 }
