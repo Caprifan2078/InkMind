@@ -1,0 +1,7 @@
+# Human handwriting benchmark (research only)
+
+Russian: Dmitriy Yatsenko and Konstantin Smirnov, Russian Handwritings Tracked, DOI 10.17632/3h6h5d7xg2.1, CC BY 4.0. Pin c6629026b1fdef51fd08e3d2fddffd82f97e60a5. Whole pangram words written by people, not individual glyphs. Pen lifts inferred from time gaps and spatial jumps (scanner records no explicit lift). Do not label every word as verified cursive.
+
+English: Atsunobu Kotani, Stefanie Tellex, James Tompkin, Generating Handwriting via Decoupled Style Descriptors, ECCV 2020, BRUSH. Noncommercial research only; test-run use, no raw corpus redistribution or production bundling. Original recordings, multiword lines, recorded end-of-stroke flags, timestamps approximated at 10 ms as documented. A failed download or format conversion is reported as unavailable. No synthetic replacement.
+
+Only geometry, timing, language and writing area are given to ML Kit. Reference is used afterwards to calculate top-1 CER, WER, exact matching and failed requests. NFC/whitespace normalization; case and punctuation retained. Public artifact contains numeric metrics and anonymous sample identifiers, not source text or strokes. Sample counts and author diversity are shown separately. No claim of representative accuracy across all human handwriting. Neither corpus changes ML Kit model weights.

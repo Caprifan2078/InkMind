@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Real handwriting research fixtures. Never put source data in the production APK.
+RU: author-recorded words, CC BY 4.0 dataset DOI 10.17632/3h6h5d7xg2.1.
+EN: BRUSH (Kotani, Tellex, Tompkin, ECCV 2020), noncommercial research only.
+No synthetic letters; no word concatenation. Source text stays in the test APK.
+"""
+import argparse, csv, io, json, math, pickle, random, re, statistics, zipfile
+from collections import defaultdict
+from pathlib import Path, PurePosixPath
+
+def make_row(id,lang,writer,source,kind,ref,strokes):
+    if not ref.strip() or len(ref)>400 or not strokes: raise ValueError("empty or long sample")
+    pts=[p for s in strokes for p in s]
+    if not 3<=len(pts)<=10000 or not all(math.isfinite(v) for p in pts for v in p): raise ValueError("invalid points")
+    x0=min(p[0] for p in pts); y0=min(p[1] for p in pts)
+    w=max(p[0] for p in pts)-x0; h=max(p[1] for p in pts)-y0
+    if w<1 or h<1: raise ValueError("degenerate ink")
+    scale=100/max(h,1);t0=pts[0][2]
+    out=[{"points":[[round((x-x0)*scale+10,3),round((y-y0)*scale+10,3),int(max(0,t-t0))] for x,y,t in s]} for s in strokes if s]
+    return dict(id=id,language=lang,writer=writer,source=source,kind=kind,reference=ref,width=round(w*scale+20,3),height=120,strokes=out)
+
+def csv_nums(path):
+    return [int(x) for x in next(csv.reader(io.StringIO(path.read_text(encoding="utf-8-sig"))))]
+
+def russian(root):
+    groups=defaultdict(list)
+    for folder in sorted(root.glob("w_*")):
+        m=re.fullmatch(r"w_(\d+)_(\d+)",folder.name)
+        if not m: continue
+        writer="ru-"+m[1]
+        for p in sorted((folder/"extra").glob("*")):
+            if not p.is_file() or p.suffix or p.name.endswith("_times"): continue
+            ref=p.name.replace("c","с")
+            if not re.fullmatch(r"[а-яёА-ЯЁ]{2,30}",ref): continue
+            coords=csv_nums(p);times=csv_nums(p.with_name(p.name+"_times"))
+            if len(coords)!=2*len(times): raise ValueError("coordinate/time mismatch")
+            strokes=[];stroke=[];time=0
+            # Scanner records drag points but NOT explicit pen-up. Split on
+            # elapsed gaps; large spatial jumps can also indicate a pen lift.
+            for j,(x,y) in enumerate(zip(coords[::2],coords[1::2])):
+                dt=times[j];time+=max(0,dt) if j else 0
+                point=[x,-y,time] # Pyglet Y points upward, ML Kit Y downward
+                if stroke and (dt>=100 or math.hypot(x-stroke[-1][0],-y-stroke[-1][1])>70):
+                    strokes.append(stroke);stroke=[]
+                stroke.append(point)
+            if stroke:strokes.append(stroke)
+            groups[writer].append(make_row(folder.name+"-"+ref,"ru",writer,"Russian Handwritings Tracked","word_inferred_pen_lifts",ref,strokes))
+    # Sample every author and every unique word at least once, then add a second
+    # recording per author-word where available. Deterministic, no score selection.
+    rows=[]
+    for writer,items in sorted(groups.items()):
+        by_word=defaultdict(list)
+        for item in items:by_word[item["reference"]].append(item)
+        for word,records in sorted(by_word.items()):rows.extend(records[:2])
+    if len(groups)<10 or len(rows)<100:raise ValueError("Russian corpus unexpectedly incomplete")
+    return rows
+
+class NumpyDataOnly(pickle.Unpickler):
+    """Do not allow arbitrary globals from external pickle files."""
+    def find_class(self,module,name):
+        import numpy as np
+        allowed={
+            ("numpy","ndarray"):np.ndarray,("numpy","dtype"):np.dtype,
+            ("numpy.core.multiarray","_reconstruct"):np.core.multiarray._reconstruct,
+            ("numpy._core.multiarray","_reconstruct"):np.core.multiarray._reconstruct,
+            ("numpy.core.multiarray","scalar"):np.core.multiarray.scalar,
+            ("numpy._core.multiarray","scalar"):np.core.multiarray.scalar,
+            ("numpy.core.numeric","_frombuffer"):np.core.numeric._frombuffer,
+            ("numpy._core.numeric","_frombuffer"):np.core.numeric._frombuffer,
+        }
+        if (module,name) not in allowed:raise pickle.UnpicklingError("forbidden pickle global")
+        return allowed[(module,name)]
+
+def english(archive):
+    import numpy as np
+    groups=defaultdict(list)
+    with zipfile.ZipFile(archive) as z:
+        for info in z.infolist():
+            p=PurePosixPath(info.filename)
+            if info.is_dir() or len(p.parts)<2 or info.file_size>8*1024*1024:continue
+            if not re.fullmatch(r"\d+",p.parent.name) or not re.fullmatch(r"\d+(?:\.pkl)?",p.name):continue
+            groups[p.parent.name].append(info)
+        rows=[];rng=random.Random(82603)
+        writers=sorted(groups);rng.shuffle(writers)
+        for writer in writers[:40]:
+            items=sorted(groups[writer],key=lambda x:x.filename);rng.shuffle(items)
+            accepted=0
+            for info in items:
+                try:
+                    ref,drawing,_=NumpyDataOnly(io.BytesIO(z.read(info))).load()
+                    if not isinstance(ref,str) or len(ref.split())<2 or not re.search(r"[A-Za-z]",ref):continue
+                    a=np.asarray(drawing,dtype=float)
+                    if a.ndim!=2 or a.shape[1]!=3 or not 3<=len(a)<=10000 or not np.isfinite(a).all():continue
+                    strokes=[];stroke=[]
+                    for i,(x,y,eos) in enumerate(a):
+                        stroke.append([float(x),float(y),i*10])
+                        if eos==1:strokes.append(stroke);stroke=[]
+                    if stroke:strokes.append(stroke)
+                    row=make_row("brush-"+writer+"-"+PurePosixPath(info.filename).stem,"en-US","en-"+writer,"BRUSH","human_line_recorded_pen_lifts",ref,strokes)
+                except (ValueError,TypeError,pickle.UnpicklingError,IndexError):continue
+                rows.append(row);accepted+=1
+                if accepted>=4:break
+        if len(rows)<40:raise ValueError(f"too few BRUSH lines: {len(rows)}, folders {len(groups)}")
+    return rows
+
+def main():
+    a=argparse.ArgumentParser();a.add_argument("--ru",type=Path,required=True);a.add_argument("--brush",type=Path);a.add_argument("--out",type=Path,required=True);a.add_argument("--manifest",type=Path,required=True);p=a.parse_args()
+    ru=russian(p.ru);en=[];error=None
+    if p.brush:
+        try:en=english(p.brush)
+        except Exception as e:error=str(e)
+    else:error="BRUSH download unavailable"
+    rows=ru+en
+    p.out.parent.mkdir(parents=True,exist_ok=True)
+    p.out.write_text("".join(json.dumps(r,ensure_ascii=False,separators=(",",":"))+"\n" for r in rows),encoding="utf-8")
+    manifest={"ru":{"samples":len(ru),"writers":len({r["writer"] for r in ru}),"words":len({r["reference"] for r in ru}),"source":"10.17632/3h6h5d7xg2.1","pen_lifts":"inferred"},"en":{"samples":len(en),"writers":len({r["writer"] for r in en}),"source":"BRUSH ECCV 2020","error":error}}
+    p.manifest.write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding="utf-8");print(json.dumps(manifest,ensure_ascii=False))
+if __name__=="__main__":main()

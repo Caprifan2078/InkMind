@@ -122,4 +122,65 @@ public final class StorageSmokeTest {
             assertNotNull(files);assertEquals(0,files.length);
         }finally{inst.runOnMainSync(activity::finish);}
     }
+    // Only strokes, language and writing area reach the recognizer. The
+    // ground truth stays in the test process and is never used for correction.
+    @Test public void humanCorpus()throws Exception{
+        MainActivity activity=launch();
+        try{
+            ready(activity);
+            try(java.io.BufferedReader reader=new java.io.BufferedReader(new java.io.InputStreamReader(
+                    inst.getContext().getAssets().open("human-benchmark.jsonl"),java.nio.charset.StandardCharsets.UTF_8))){
+                String line;int n=0;
+                while((line=reader.readLine())!=null){
+                    org.json.JSONObject row=new org.json.JSONObject(line);
+                    String id=row.getString("id"),lang=row.getString("language");
+                    String payload=row.getJSONArray("strokes").toString();
+                    String q="window.__qaInk=null;window.inkRecognitionV2Result=(ok,msg)=>{window.__qaInk={ok,msg:JSON.parse(msg)}};InkNative.recognizeV2("
+                        +org.json.JSONObject.quote(id)+","+org.json.JSONObject.quote(lang)+","+org.json.JSONObject.quote(payload)+",'',"
+                        +row.getDouble("width")+","+row.getDouble("height")+");true";
+                    long start=SystemClock.elapsedRealtime();
+                    evaluate(activity,q);
+                    long deadline=start+90_000;
+                    while(!"true".equals(evaluate(activity,"!!window.__qaInk && window.__qaInk.msg.id==="+org.json.JSONObject.quote(id)))){
+                        if(SystemClock.elapsedRealtime()>deadline)fail("Human benchmark timeout: "+id);
+                        SystemClock.sleep(30);
+                    }
+                    long elapsed=SystemClock.elapsedRealtime()-start;
+                    String raw=evaluate(activity,"JSON.stringify(window.__qaInk)");
+                    org.json.JSONObject response=new org.json.JSONObject(new org.json.JSONArray("["+raw+"]").getString(0));
+                    org.json.JSONArray candidates=response.getJSONObject("msg").optJSONArray("candidates");
+                    boolean ok=response.optBoolean("ok")&&candidates!=null&&candidates.length()>0;
+                    String prediction=ok?candidates.optString(0,""):"";
+                    String ref=normalizeBenchmark(row.getString("reference"));
+                    String pred=normalizeBenchmark(prediction);
+                    int[] rc=ref.codePoints().toArray(),pc=pred.codePoints().toArray();
+                    String[] rw=ref.isEmpty()?new String[0]:ref.split(" "),pw=pred.isEmpty()?new String[0]:pred.split(" ");
+                    int chars=distance(java.util.Arrays.stream(rc).boxed().toArray(Integer[]::new),java.util.Arrays.stream(pc).boxed().toArray(Integer[]::new));
+                    int words=distance(rw,pw);
+                    org.json.JSONObject report=new org.json.JSONObject();
+                    report.put("id",id);report.put("language",lang);report.put("writer",row.getString("writer"));
+                    report.put("source",row.getString("source"));report.put("kind",row.getString("kind"));
+                    report.put("ok",ok);report.put("char_errors",chars);report.put("chars",rc.length);
+                    report.put("word_errors",words);report.put("words",rw.length);report.put("exact",ref.equals(pred));
+                    report.put("ms",elapsed);
+                    // Do not publish licensed corpus text, raw coordinates or predictions.
+                    android.util.Log.i("InkMindHuman","RESULT "+report.toString());n++;
+                }
+                assertTrue("No corpus examples",n>0);
+                android.util.Log.i("InkMindHuman","COUNT "+n);
+            }
+        }finally{inst.runOnMainSync(activity::finish);}
+    }
+    private static String normalizeBenchmark(String text){
+        return java.text.Normalizer.normalize(text,java.text.Normalizer.Form.NFC).replaceAll("[\\s\\p{Z}]+"," ").trim();
+    }
+    private static int distance(Object[] a,Object[] b){
+        int[] prev=new int[b.length+1],next=new int[b.length+1];
+        for(int j=0;j<=b.length;j++)prev[j]=j;
+        for(int i=1;i<=a.length;i++){
+            next[0]=i;
+            for(int j=1;j<=b.length;j++)next[j]=Math.min(Math.min(next[j-1]+1,prev[j]+1),prev[j-1]+(a[i-1].equals(b[j-1])?0:1));
+            int[] tmp=prev;prev=next;next=tmp;
+        }return prev[b.length];
+    }
 }
