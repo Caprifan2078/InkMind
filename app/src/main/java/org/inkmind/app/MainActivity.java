@@ -31,7 +31,10 @@ public class MainActivity extends Activity {
     private boolean exportBusy; // Accessed only from the Activity main thread.
     private final java.util.concurrent.ExecutorService exportExecutor=java.util.concurrent.Executors.newSingleThreadExecutor();
     private SpeechRecognizer speech;
-    private boolean voiceBusy;
+    private final RecognitionGate voiceGate = new RecognitionGate();
+    private final android.os.Handler voiceHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable voiceTimeout;
+    private static final long VOICE_TIMEOUT_MS = 45_000;
     private final RecognitionGate recognitionGate = new RecognitionGate();
     private final java.util.concurrent.ExecutorService pdfExecutor=java.util.concurrent.Executors.newSingleThreadExecutor();
     private final java.util.concurrent.atomic.AtomicBoolean pdfBusy=new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -70,7 +73,7 @@ public class MainActivity extends Activity {
         });
         web.loadUrl(HOME);
     }
-    private void callback(String fn,boolean ok,String text){runOnUiThread(()->{if(!isFinishing()&&web!=null)web.evaluateJavascript("window."+fn+"("+ok+","+JSONObject.quote(text==null?"":text)+")",null);});}
+    private void callback(String fn,boolean ok,String text){runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()&&web!=null)web.evaluateJavascript("window."+fn+"("+ok+","+JSONObject.quote(text==null?"":text)+")",null);});}
     private DigitalInkRecognitionModel model(String lang)throws Exception{
         DigitalInkRecognitionModelIdentifier id=DigitalInkRecognitionModelIdentifier.fromLanguageTag(lang);
         if(id==null)throw new IllegalArgumentException("Язык не поддерживается: "+lang);
@@ -162,7 +165,7 @@ public class MainActivity extends Activity {
             try{pdfExecutor.execute(()->{File temp=null;Bitmap bitmap=null;try{
                 temp=File.createTempFile("inkmind-pdf-",".pdf",getCacheDir());
                 try(FileOutputStream out=new FileOutputStream(temp)){out.write(Base64.decode(b64,Base64.DEFAULT));}
-                try(ParcelFileDescriptor fd=ParcelFileDescriptor.open(temp,ParcelFileDescriptor.MODE_READ_ONLY);PdfRenderer renderer=new PdfRenderer(fd)){
+                try(PdfRenderer renderer=openPdf(temp)){
                     if(pageNumber>renderer.getPageCount())throw new IllegalArgumentException("В PDF "+renderer.getPageCount()+" стр.");
                     try(PdfRenderer.Page pg=renderer.openPage(pageNumber-1)){
                         double scale=Math.min(1600.0/pg.getWidth(),2000.0/pg.getHeight());
@@ -178,6 +181,13 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void print(){runOnUiThread(()->{try{((PrintManager)getSystemService(PRINT_SERVICE)).print("InkMind",web.createPrintDocumentAdapter("InkMind"),null);}catch(Exception e){callback("inkSaveResult",false,e.getMessage());}});}
         @JavascriptInterface public void saveFile(String name,String b64,String mime) {
             runOnUiThread(() -> prepareExport(name,b64,mime));
+        }
+    }
+    private static PdfRenderer openPdf(File file)throws IOException{
+        ParcelFileDescriptor fd=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY);
+        try{return new PdfRenderer(fd);}catch(IOException|RuntimeException e){
+            try{fd.close();}catch(IOException closeError){e.addSuppressed(closeError);}
+            throw e;
         }
     }
     private void prepareExport(String name,String b64,String mime) {
@@ -237,22 +247,51 @@ public class MainActivity extends Activity {
         } catch(Exception e) { source.delete(); exportBusy=false; callback("inkSaveResult",false,e.getMessage()); }
     }
     private void startVoice(String lang){
-        if(voiceBusy)return;
-        if(Build.VERSION.SDK_INT<31||!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)){callback("inkVoiceResult",false,"Локальная диктовка Android недоступна. Используйте клавиатуру или запись аудио.");return;}
-        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},104);callback("inkVoiceResult",false,"Разрешите микрофон и нажмите диктовку снова.");return;}
-        try{voiceBusy=true;speech=SpeechRecognizer.createOnDeviceSpeechRecognizer(this);speech.setRecognitionListener(new RecognitionListener(){
-            public void onReadyForSpeech(Bundle p){}public void onBeginningOfSpeech(){}public void onRmsChanged(float p){}public void onBufferReceived(byte[] p){}public void onEndOfSpeech(){}public void onPartialResults(Bundle p){}public void onEvent(int t,Bundle p){}
-            public void onError(int e){finishVoice(false,"Диктовка: ошибка "+e+". Проверьте локальный языковой пакет.");}
-            public void onResults(Bundle b){ArrayList<String> a=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);finishVoice(a!=null&&!a.isEmpty(),a==null||a.isEmpty()?"Нет результата":a.get(0));}
-        });Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_LANGUAGE,lang).putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);speech.startListening(i);}catch(Exception e){finishVoice(false,e.getMessage());}
+        if (voiceGate.activeToken()!=0) return;
+        if(Build.VERSION.SDK_INT<31||!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)){
+            callback("inkVoiceResult",false,"Локальная диктовка Android недоступна. Используйте клавиатуру или запись аудио.");return;
+        }
+        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},104);
+            callback("inkVoiceResult",false,"Разрешите микрофон и нажмите диктовку снова.");return;
+        }
+        final long token=voiceGate.acquire();
+        if(token==0)return;
+        voiceTimeout=()->finishVoice(token,false,"Диктовка: превышено время ожидания. Повторите попытку.");
+        voiceHandler.postDelayed(voiceTimeout,VOICE_TIMEOUT_MS);
+        try{
+            speech=SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
+            speech.setRecognitionListener(new RecognitionListener(){
+                public void onReadyForSpeech(Bundle p){}public void onBeginningOfSpeech(){}public void onRmsChanged(float p){}public void onBufferReceived(byte[] p){}public void onEndOfSpeech(){}public void onPartialResults(Bundle p){}public void onEvent(int t,Bundle p){}
+                public void onError(int e){finishVoice(token,false,"Диктовка: ошибка "+e+". Проверьте локальный языковой пакет.");}
+                public void onResults(Bundle b){ArrayList<String> a=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);finishVoice(token,a!=null&&!a.isEmpty(),a==null||a.isEmpty()?"Нет результата":a.get(0));}
+            });
+            Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE,lang)
+                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);
+            speech.startListening(i);
+        }catch(Exception e){finishVoice(token,false,e.getMessage());}
     }
-    private void finishVoice(boolean ok,String msg){voiceBusy=false;if(speech!=null){speech.destroy();speech=null;}callback("inkVoiceResult",ok,msg);}
+    private void releaseVoice(){
+        if(voiceTimeout!=null){voiceHandler.removeCallbacks(voiceTimeout);voiceTimeout=null;}
+        SpeechRecognizer old=speech;speech=null;
+        if(old!=null){
+            try{old.cancel();}catch(RuntimeException ignored){}
+            try{old.destroy();}catch(RuntimeException ignored){}
+        }
+    }
+    private void finishVoice(long token,boolean ok,String msg){
+        if(!voiceGate.finish(token))return; // reject a result from a cancelled or previous recognizer
+        releaseVoice();
+        callback("inkVoiceResult",ok,msg);
+    }
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==103&&pendingMic!=null){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)pendingMic.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});else pendingMic.deny();pendingMic=null;}}
     @Override protected void onActivityResult(int r,int c,Intent d) {
         super.onActivityResult(r,c,d);
         if(r==101&&chooser!=null){chooser.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(c,d));chooser=null;}
         if(r==102)finishExport(c,d);
     }
-    @Override protected void onPause(){if(web!=null)web.evaluateJavascript("window.inkJournalLock && window.inkJournalLock(); window.inkFlush && window.inkFlush()",null);super.onPause();}
-    @Override protected void onDestroy(){recognitionGate.close();if(speech!=null)speech.destroy();if(chooser!=null)chooser.onReceiveValue(null);if(pendingMic!=null)pendingMic.deny();if(web!=null){web.removeJavascriptInterface("InkNative");web.destroy();web=null;}clearExport();exportExecutor.shutdownNow();pdfExecutor.shutdownNow();super.onDestroy();}
+    @Override protected void onPause(){long token=voiceGate.activeToken();if(token!=0)finishVoice(token,false,"Диктовка остановлена при сворачивании приложения.");if(web!=null)web.evaluateJavascript("window.inkJournalLock && window.inkJournalLock(); window.inkFlush && window.inkFlush()",null);super.onPause();}
+    @Override protected void onDestroy(){recognitionGate.close();voiceGate.close();releaseVoice();if(chooser!=null)chooser.onReceiveValue(null);if(pendingMic!=null)pendingMic.deny();if(web!=null){web.removeJavascriptInterface("InkNative");web.destroy();web=null;}clearExport();exportExecutor.shutdownNow();pdfExecutor.shutdownNow();super.onDestroy();}
 }

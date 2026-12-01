@@ -19,6 +19,8 @@ final class RecognitionGate {
         return !closed;
     }
 
+    synchronized long activeToken() { return active; }
+
     synchronized void close() {
         closed = true;
         active = 0;
