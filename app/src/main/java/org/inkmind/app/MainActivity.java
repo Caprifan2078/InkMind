@@ -194,13 +194,6 @@ public class MainActivity extends Activity {
                         }).addOnFailureListener(err->finishRecognition(token,requestId,false,null,err.getMessage()))
                           .addOnCanceledListener(()->finishRecognition(token,requestId,false,null,"Распознавание отменено движком"));
                     }catch(Exception err){finishRecognition(token,requestId,false,null,err.getMessage());}
-                }).addOnFailureListener(e -> {
-                                try { r.close(); } finally { finishRecognition(token,requestId,false,null,e.getMessage()); }
-                            }).addOnCanceledListener(() -> {
-                                try { r.close(); } finally { finishRecognition(token,requestId,false,null,"Распознавание отменено движком"); }
-                            });
-                        } catch(Exception e) { r.close(); throw e; }
-                    } catch(Exception e) { finishRecognition(token,requestId,false,null,e.getMessage()); }
                 }).addOnFailureListener(e -> finishRecognition(token,requestId,false,null,e.getMessage()))
                   .addOnCanceledListener(() -> finishRecognition(token,requestId,false,null,"Проверка модели отменена"));
             } catch(Exception e) { finishRecognition(token,requestId,false,null,e.getMessage()); }
