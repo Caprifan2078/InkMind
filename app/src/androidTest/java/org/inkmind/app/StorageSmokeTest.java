@@ -122,54 +122,96 @@ public final class StorageSmokeTest {
             assertNotNull(files);assertEquals(0,files.length);
         }finally{inst.runOnMainSync(activity::finish);}
     }
-    // Only strokes, language and writing area reach the recognizer. The
-    // ground truth stays in the test process and is never used for correction.
+    // Identical human input, three paths; the reference never reaches JS or ML Kit.
     @Test public void humanCorpus()throws Exception{
         MainActivity activity=launch();
         try{
             ready(activity);
+            evaluate(activity,"window.__qaOriginalInk=window.inkRecognitionV2Result;true");
             try(java.io.BufferedReader reader=new java.io.BufferedReader(new java.io.InputStreamReader(
                     inst.getContext().getAssets().open("human-benchmark.jsonl"),java.nio.charset.StandardCharsets.UTF_8))){
                 String line;int n=0;
                 while((line=reader.readLine())!=null){
                     org.json.JSONObject row=new org.json.JSONObject(line);
-                    String id=row.getString("id"),lang=row.getString("language");
-                    String payload=row.getJSONArray("strokes").toString();
-                    String q="window.__qaInk=null;window.inkRecognitionV2Result=(ok,msg)=>{window.__qaInk={ok,msg:JSON.parse(msg)}};InkNative.recognizeV2("
-                        +org.json.JSONObject.quote(id)+","+org.json.JSONObject.quote(lang)+","+org.json.JSONObject.quote(payload)+",'',"
-                        +row.getDouble("width")+","+row.getDouble("height")+");true";
-                    long start=SystemClock.elapsedRealtime();
-                    evaluate(activity,q);
-                    long deadline=start+90_000;
-                    while(!"true".equals(evaluate(activity,"!!window.__qaInk && window.__qaInk.msg.id==="+org.json.JSONObject.quote(id)))){
-                        if(SystemClock.elapsedRealtime()>deadline)fail("Human benchmark timeout: "+id);
-                        SystemClock.sleep(30);
-                    }
-                    long elapsed=SystemClock.elapsedRealtime()-start;
-                    String raw=evaluate(activity,"JSON.stringify(window.__qaInk)");
-                    org.json.JSONObject response=new org.json.JSONObject(new org.json.JSONArray("["+raw+"]").getString(0));
-                    org.json.JSONArray candidates=response.getJSONObject("msg").optJSONArray("candidates");
-                    boolean ok=response.optBoolean("ok")&&candidates!=null&&candidates.length()>0;
-                    String prediction=ok?candidates.optString(0,""):"";
-                    String ref=normalizeBenchmark(row.getString("reference"));
-                    String pred=normalizeBenchmark(prediction);
-                    int[] rc=ref.codePoints().toArray(),pc=pred.codePoints().toArray();
-                    String[] rw=ref.isEmpty()?new String[0]:ref.split(" "),pw=pred.isEmpty()?new String[0]:pred.split(" ");
-                    int chars=distance(java.util.Arrays.stream(rc).boxed().toArray(Integer[]::new),java.util.Arrays.stream(pc).boxed().toArray(Integer[]::new));
-                    int words=distance(rw,pw);
-                    org.json.JSONObject report=new org.json.JSONObject();
-                    report.put("id",id);report.put("language",lang);report.put("writer",row.getString("writer"));
-                    report.put("source",row.getString("source"));report.put("kind",row.getString("kind"));
-                    report.put("ok",ok);report.put("char_errors",chars);report.put("chars",rc.length);
-                    report.put("word_errors",words);report.put("words",rw.length);report.put("exact",ref.equals(pred));
-                    report.put("ms",elapsed);
-                    // Do not publish licensed corpus text, raw coordinates or predictions.
-                    android.util.Log.i("InkMindHuman","RESULT "+report.toString());n++;
+                    // Alternate the order to reduce systematic warm-up effects.
+                    String[] modes=n%2==0?new String[]{"direct","editor-page","editor-lines"}:
+                        new String[]{"editor-lines","editor-page","direct"};
+                    for(String mode:modes) benchmarkOne(activity,row,mode);
+                    n++;
                 }
                 assertTrue("No corpus examples",n>0);
                 android.util.Log.i("InkMindHuman","COUNT "+n);
             }
         }finally{inst.runOnMainSync(activity::finish);}
+    }
+    private void benchmarkOne(MainActivity activity,org.json.JSONObject row,String mode)throws Exception{
+        String id=row.getString("id"),lang=row.getString("language");
+        String payload=row.getJSONArray("strokes").toString();
+        String idQ=org.json.JSONObject.quote(id),langQ=org.json.JSONObject.quote(lang);
+        long start=SystemClock.elapsedRealtime();
+        String q;
+        if(mode.equals("direct")){
+            q="window.__qaInk=null;window.inkRecognitionV2Result=(ok,msg)=>{window.__qaInk={ok,msg:JSON.parse(msg)}};InkNative.recognizeV2("
+                +idQ+","+langQ+","+org.json.JSONObject.quote(payload)+",'',"+row.getDouble("width")+","+row.getDouble("height")+");true";
+        }else{
+            String segment=mode.equals("editor-page")?"page":"lines";
+            q="window.inkRecognitionV2Result=window.__qaOriginalInk;window.__qaInk=null;"+
+                "(()=>{const sample={id:"+idQ+",language:"+langQ+",width:"+row.getDouble("width")+
+                ",strokes:"+payload+".map(s=>({tool:'pen',points:s.points}))};"+
+                "batch=CorpusCore.makeBatch(sample,'"+segment+"',segmentInk,done=>{window.__qaInk={ok:true,msg:{id:sample.id,lines:done.items[0].lines.map(l=>({candidates:l.candidates||[]}))}}},()=>{window.__qaInk={ok:false,msg:{id:sample.id,lines:[]}}});"+
+                "recognitionButtons(true);nextRecognition();return true})()";
+        }
+        assertEquals("start "+mode,"true",evaluate(activity,q));
+        long deadline=start+90_000;
+        while(!"true".equals(evaluate(activity,"!!window.__qaInk && window.__qaInk.msg.id==="+idQ))){
+            if(SystemClock.elapsedRealtime()>deadline)fail("Human benchmark timeout: "+id+" "+mode);
+            SystemClock.sleep(20);
+        }
+        long elapsed=SystemClock.elapsedRealtime()-start;
+        String raw=evaluate(activity,"JSON.stringify(window.__qaInk)");
+        org.json.JSONObject response=new org.json.JSONObject(new org.json.JSONArray("["+raw+"]").getString(0));
+        org.json.JSONObject msg=response.getJSONObject("msg");
+        org.json.JSONArray lines=msg.optJSONArray("lines");
+        if(mode.equals("direct")){
+            org.json.JSONArray candidates=msg.optJSONArray("candidates");
+            lines=new org.json.JSONArray().put(new org.json.JSONObject().put("candidates",candidates==null?new org.json.JSONArray():candidates));
+        }
+        if(lines==null)lines=new org.json.JSONArray();
+        StringBuilder prediction=new StringBuilder();int failures=0;
+        for(int i=0;i<lines.length();i++){
+            org.json.JSONArray c=lines.getJSONObject(i).optJSONArray("candidates");
+            if(i>0)prediction.append('\n');
+            if(c==null||c.length()==0||c.optString(0,"").trim().isEmpty())failures++;
+            else prediction.append(c.optString(0,""));
+        }
+        boolean ok=response.optBoolean("ok")&&lines.length()>0&&failures==0;
+        String ref=normalizeBenchmark(row.getString("reference")),pred=normalizeBenchmark(prediction.toString());
+        String[] rw=ref.isEmpty()?new String[0]:ref.split(" "),pw=pred.isEmpty()?new String[0]:pred.split(" ");
+        int chars=charDistance(ref,pred);
+        int words=distance(rw,pw);
+        org.json.JSONObject report=new org.json.JSONObject();
+        report.put("id",id);report.put("language",lang);report.put("writer",row.getString("writer"));
+        report.put("source",row.getString("source"));report.put("kind",row.getString("kind"));report.put("mode",mode);
+        report.put("ok",ok);report.put("char_errors",chars);report.put("chars",ref.codePointCount(0,ref.length()));
+        report.put("word_errors",words);report.put("words",rw.length);report.put("exact",ref.equals(pred));
+        report.put("casefold_char_errors",charDistance(ref.toLowerCase(java.util.Locale.ROOT),pred.toLowerCase(java.util.Locale.ROOT)));
+        report.put("lines",lines.length());report.put("failed_lines",failures);
+        // Oracle only for a single returned line: how often can a person select
+        // the correct candidate? Never use the reference for actual selection.
+        if(lines.length()==1){
+            org.json.JSONArray c=lines.getJSONObject(0).optJSONArray("candidates");
+            int best=chars;boolean exact=ref.equals(pred);
+            if(c!=null)for(int j=0;j<c.length();j++){
+                String candidate=normalizeBenchmark(c.optString(j,""));
+                best=Math.min(best,charDistance(ref,candidate));exact|=ref.equals(candidate);
+            }
+            report.put("oracle_char_errors",best);report.put("oracle_exact",exact);
+        }
+        report.put("ms",elapsed);
+        android.util.Log.i("InkMindHuman","RESULT "+report.toString());
+    }
+    private static int charDistance(String a,String b){
+        return distance(a.codePoints().boxed().toArray(Integer[]::new),b.codePoints().boxed().toArray(Integer[]::new));
     }
     private static String normalizeBenchmark(String text){
         return java.text.Normalizer.normalize(text,java.text.Normalizer.Form.NFC).replaceAll("[\\s\\p{Z}]+"," ").trim();

@@ -4,7 +4,7 @@ RU: author-recorded words, CC BY 4.0 dataset DOI 10.17632/3h6h5d7xg2.1.
 EN: BRUSH (Kotani, Tellex, Tompkin, ECCV 2020), noncommercial research only.
 No synthetic letters; no word concatenation. Source text stays in the test APK.
 """
-import argparse, csv, io, json, math, pickle, random, re, statistics, zipfile
+import argparse, csv, hashlib, io, json, math, pickle, random, re, statistics, zipfile
 from collections import defaultdict
 from pathlib import Path, PurePosixPath
 
@@ -44,14 +44,9 @@ def russian(root):
                     strokes.append(stroke);stroke=[]
                 stroke.append(point)
             if stroke:strokes.append(stroke)
-            groups[writer].append(make_row(folder.name+"-"+ref,"ru",writer,"Russian Handwritings Tracked","word_inferred_pen_lifts",ref,strokes))
-    # Sample every author and every unique word at least once, then add a second
-    # recording per author-word where available. Deterministic, no score selection.
-    rows=[]
-    for writer,items in sorted(groups.items()):
-        by_word=defaultdict(list)
-        for item in items:by_word[item["reference"]].append(item)
-        for word,records in sorted(by_word.items()):rows.extend(records[:2])
+            groups[writer].append(make_row("ru-"+hashlib.sha256((folder.name+"/"+p.name).encode()).hexdigest()[:20],"ru",writer,"Russian Handwritings Tracked","word_inferred_pen_lifts",ref,strokes))
+    # Include every available whole-word recording. No score-dependent selection.
+    rows=[row for writer,items in sorted(groups.items()) for row in items]
     if len(groups)<10 or len(rows)<100:raise ValueError("Russian corpus unexpectedly incomplete")
     return rows
 
@@ -82,7 +77,7 @@ def english(archive):
             groups[p.parent.name].append(info)
         rows=[];rng=random.Random(82603)
         writers=sorted(groups);rng.shuffle(writers)
-        for writer in writers[:40]:
+        for writer in writers[:100]:
             items=sorted(groups[writer],key=lambda x:x.filename);rng.shuffle(items)
             accepted=0
             for info in items:
@@ -99,8 +94,8 @@ def english(archive):
                     row=make_row("brush-"+writer+"-"+PurePosixPath(info.filename).stem,"en-US","en-"+writer,"BRUSH","human_line_recorded_pen_lifts",ref,strokes)
                 except (ValueError,TypeError,pickle.UnpicklingError,IndexError):continue
                 rows.append(row);accepted+=1
-                if accepted>=4:break
-        if len(rows)<40:raise ValueError(f"too few BRUSH lines: {len(rows)}, folders {len(groups)}")
+                if accepted>=5:break
+        if len(rows)<300:raise ValueError(f"too few BRUSH lines: {len(rows)}, folders {len(groups)}")
     return rows
 
 def main():
@@ -110,9 +105,10 @@ def main():
         try:en=english(p.brush)
         except Exception as e:error=str(e)
     else:error="BRUSH download unavailable"
+    if not en: raise RuntimeError('English corpus unavailable: '+str(error))
     rows=ru+en
     p.out.parent.mkdir(parents=True,exist_ok=True)
     p.out.write_text("".join(json.dumps(r,ensure_ascii=False,separators=(",",":"))+"\n" for r in rows),encoding="utf-8")
-    manifest={"ru":{"samples":len(ru),"writers":len({r["writer"] for r in ru}),"words":len({r["reference"] for r in ru}),"source":"10.17632/3h6h5d7xg2.1","pen_lifts":"inferred"},"en":{"samples":len(en),"writers":len({r["writer"] for r in en}),"source":"BRUSH ECCV 2020","error":error}}
+    manifest={"ru":{"samples":len(ru),"writers":len({r["writer"] for r in ru}),"words":len({r["reference"] for r in ru}),"source":"10.17632/3h6h5d7xg2.1","pen_lifts":"inferred","selection":"all recorded words"},"en":{"samples":len(en),"writers":len({r["writer"] for r in en}),"source":"BRUSH ECCV 2020","error":error,"selection":"up to five multiword lines per 100 seeded authors"}}
     p.manifest.write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding="utf-8");print(json.dumps(manifest,ensure_ascii=False))
 if __name__=="__main__":main()
