@@ -1,6 +1,7 @@
 package org.inkmind.app;
 
 import android.app.Instrumentation;
+import java.io.File;
 import android.content.Intent;
 import android.os.SystemClock;
 import android.view.ViewGroup;
@@ -98,6 +99,27 @@ public final class StorageSmokeTest {
                     android.util.Log.i("InkMindQA","MLKIT "+lang+" attempt="+i+" elapsed_ms="+(SystemClock.elapsedRealtime()-start));
                 }
             }
+        }finally{inst.runOnMainSync(activity::finish);}
+    }
+    @Test public void exportBridge()throws Exception{
+        MainActivity activity=launch();
+        try{
+            ready(activity);
+            assertEquals("true",evaluate(activity,"(()=>{let a=InkNative.beginExport(3);if(!a)return false;let busy=InkNative.beginExport(3);InkNative.abortExport(a);let b=InkNative.beginExport(3);let stale=InkNative.appendExport(a,'YWJj');let good=InkNative.appendExport(b,'YWJj');InkNative.abortExport(b);return !busy&&!!b&&!!stale&&!good})()"));
+            assertEquals("true",evaluate(activity,"(()=>{let a=InkNative.beginExport(6);let err=InkNative.completeExport(a,'broken.txt','text/plain');let b=InkNative.beginExport(0);InkNative.abortExport(b);return !!err&&!!b})()"));
+            // Intercept the system file picker, allowing the real JS -> Java
+            // streaming path to complete while testing user cancellation.
+            android.content.IntentFilter filter=new android.content.IntentFilter(Intent.ACTION_CREATE_DOCUMENT);
+            filter.addCategory(Intent.CATEGORY_OPENABLE);filter.addDataType("application/octet-stream");
+            Instrumentation.ActivityMonitor monitor=inst.addMonitor(filter,new Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED,null),true);
+            try{
+                evaluate(activity,"window.__qaExport=null;let originalSave=window.inkSaveResult;window.inkSaveResult=(ok,msg)=>{originalSave(ok,msg);window.__qaExport={ok,msg}};download(new Blob([new Uint8Array(1024*1024+17)],{type:'application/octet-stream'}),'qa.bin');true");
+                await(activity,"!!window.__qaExport && window.__qaExport.ok===false && !nativeExportBusy");
+                assertTrue("Document picker not reached",monitor.getHits()>0);
+                assertEquals("true",evaluate(activity,"(()=>{let id=InkNative.beginExport(0);InkNative.abortExport(id);return !!id})()"));
+            }finally{inst.removeMonitor(monitor);}
+            File[] files=activity.getCacheDir().listFiles((dir,name)->name.startsWith("inkmind-export-"));
+            assertNotNull(files);assertEquals(0,files.length);
         }finally{inst.runOnMainSync(activity::finish);}
     }
 }

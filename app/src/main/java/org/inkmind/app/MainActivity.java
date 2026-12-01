@@ -28,7 +28,8 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> chooser;
     private PermissionRequest pendingMic;
     private File pendingFile;
-    private boolean exportBusy; // Accessed only from the Activity main thread.
+    private String pendingExportToken;
+    private final ExportTransfer exportTransfer=new ExportTransfer();
     private final java.util.concurrent.ExecutorService exportExecutor=java.util.concurrent.Executors.newSingleThreadExecutor();
     private SpeechRecognizer speech;
     private final RecognitionGate voiceGate = new RecognitionGate();
@@ -219,8 +220,31 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public void dictate(String lang){runOnUiThread(()->startVoice(lang));}
         @JavascriptInterface public void print(){runOnUiThread(()->{try{((PrintManager)getSystemService(PRINT_SERVICE)).print("InkMind",web.createPrintDocumentAdapter("InkMind"),null);}catch(Exception e){callback("inkSaveResult",false,e.getMessage());}});}
-        @JavascriptInterface public void saveFile(String name,String b64,String mime) {
-            runOnUiThread(() -> prepareExport(name,b64,mime));
+        // Synchronous bridge calls are limited to one 192 KiB decoded chunk.
+        @JavascriptInterface public String beginExport(long size){
+            try{return exportTransfer.begin(getCacheDir(),size);}
+            catch(Exception e){return "";}
+        }
+        @JavascriptInterface public String appendExport(String token,String b64){
+            try{exportTransfer.append(token,b64);return "";}
+            catch(Exception e){return e.getMessage()==null?"Ошибка блока экспорта":e.getMessage();}
+        }
+        @JavascriptInterface public void abortExport(String token){exportTransfer.abort(token);}
+        @JavascriptInterface public String completeExport(String token,String name,String mime){
+            try{
+                File ready=exportTransfer.finish(token);
+                runOnUiThread(()->{
+                    if(isFinishing()||isDestroyed()){exportTransfer.release(token);return;}
+                    try{
+                        pendingFile=ready;pendingExportToken=token;
+                        Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType(mime==null||mime.isEmpty()?"application/octet-stream":mime)
+                            .putExtra(Intent.EXTRA_TITLE,name);
+                        startActivityForResult(i,102);
+                    }catch(Exception e){clearExport();callback("inkSaveResult",false,e.getMessage());}
+                });
+                return "";
+            }catch(Exception e){return e.getMessage()==null?"Ошибка завершения экспорта":e.getMessage();}
         }
     }
     private static PdfRenderer openPdf(File file)throws IOException{
@@ -230,61 +254,35 @@ public class MainActivity extends Activity {
             throw e;
         }
     }
-    private void prepareExport(String name,String b64,String mime) {
-        if (exportBusy) { callback("inkSaveResult",false,"Другой экспорт уже выполняется"); return; }
-        if (b64==null || b64.length()>ExportPayload.MAX_ENCODED) { callback("inkSaveResult",false,"Файл слишком большой для экспорта в этой версии"); return; }
-        exportBusy=true;
-        try {
-            exportExecutor.execute(() -> {
-                File temp=null;
-                try {
-                    temp=File.createTempFile("inkmind-export-",".tmp",getCacheDir());
-                    try (OutputStream out=new BufferedOutputStream(new FileOutputStream(temp))) { ExportPayload.decode(b64,out); }
-                    final File ready=temp;
-                    runOnUiThread(() -> {
-                        if (isFinishing() || isDestroyed()) { ready.delete(); return; }
-                        try {
-                            pendingFile=ready;
-                            Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                                .setType(mime==null||mime.isEmpty()?"application/octet-stream":mime).putExtra(Intent.EXTRA_TITLE,name);
-                            startActivityForResult(i,102);
-                        } catch(Exception e) { clearExport(); callback("inkSaveResult",false,e.getMessage()); }
-                    });
-                } catch(Exception e) {
-                    if (temp!=null) temp.delete();
-                    runOnUiThread(() -> { exportBusy=false; callback("inkSaveResult",false,e.getMessage()); });
-                }
-            });
-        } catch(Exception e) { exportBusy=false; callback("inkSaveResult",false,e.getMessage()); }
+    private void clearExport(){
+        exportTransfer.release(pendingExportToken);
+        pendingExportToken=null;pendingFile=null;
     }
-    private void clearExport() {
-        if (pendingFile!=null) pendingFile.delete();
-        pendingFile=null; exportBusy=false;
-    }
-    private void finishExport(int result,Intent data) {
+    private void finishExport(int result,Intent data){
         File source=pendingFile;
-        pendingFile=null;
+        String token=pendingExportToken;
+        pendingFile=null;pendingExportToken=null;
         Uri uri=data==null?null:data.getData();
-        if (result!=RESULT_OK || uri==null || source==null) {
-            if (source!=null) source.delete(); exportBusy=false;
-            callback("inkSaveResult",false,"Экспорт отменён."); return;
+        if(result!=RESULT_OK||uri==null||source==null){
+            exportTransfer.release(token);
+            callback("inkSaveResult",false,"Экспорт отменён.");return;
         }
-        try {
-            exportExecutor.execute(() -> {
+        try{
+            exportExecutor.execute(()->{
                 String failure=null;
-                try (InputStream in=new BufferedInputStream(new FileInputStream(source)); OutputStream out=getContentResolver().openOutputStream(uri,"wt")) {
-                    if (out==null) throw new IOException("Не удалось открыть файл");
-                    byte[] buf=new byte[64*1024]; int n;
-                    while ((n=in.read(buf))!=-1) {
-                        if (Thread.currentThread().isInterrupted()) throw new IOException("Экспорт прерван");
+                try(InputStream in=new BufferedInputStream(new FileInputStream(source));OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+                    if(out==null)throw new IOException("Не удалось открыть файл");
+                    byte[] buf=new byte[64*1024];int n;
+                    while((n=in.read(buf))!=-1){
+                        if(Thread.currentThread().isInterrupted())throw new IOException("Экспорт прерван");
                         out.write(buf,0,n);
                     }
-                } catch(Exception e) { failure="Экспорт не завершён: "+e.getMessage()+". Проверьте файл назначения."; }
-                finally { source.delete(); }
-                final String message=failure;
-                runOnUiThread(() -> { exportBusy=false; callback("inkSaveResult",message==null,message==null?"Файл сохранён.":message); });
+                }catch(Exception e){failure="Экспорт не завершён: "+e.getMessage()+". Проверьте файл назначения.";}
+                finally{exportTransfer.release(token);}
+                String message=failure;
+                callback("inkSaveResult",message==null,message==null?"Файл сохранён.":message);
             });
-        } catch(Exception e) { source.delete(); exportBusy=false; callback("inkSaveResult",false,e.getMessage()); }
+        }catch(Exception e){exportTransfer.release(token);callback("inkSaveResult",false,e.getMessage());}
     }
     private void startVoice(String lang){
         if (voiceGate.activeToken()!=0) return;
@@ -335,5 +333,5 @@ public class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();foreground=true;}
     @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW&&recognitionGate.activeToken()==0)clearInkCache();}
     @Override protected void onPause(){foreground=false;if(recognitionGate.activeToken()==0)clearInkCache();long token=voiceGate.activeToken();if(token!=0)finishVoice(token,false,"Диктовка остановлена при сворачивании приложения.");if(web!=null)web.evaluateJavascript("window.inkJournalLock && window.inkJournalLock(); window.inkFlush && window.inkFlush()",null);super.onPause();}
-    @Override protected void onDestroy(){recognitionGate.close();clearInkCache();voiceGate.close();releaseVoice();if(chooser!=null)chooser.onReceiveValue(null);if(pendingMic!=null)pendingMic.deny();if(web!=null){web.removeJavascriptInterface("InkNative");web.destroy();web=null;}clearExport();exportExecutor.shutdownNow();pdfExecutor.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){recognitionGate.close();clearInkCache();voiceGate.close();releaseVoice();if(chooser!=null)chooser.onReceiveValue(null);if(pendingMic!=null)pendingMic.deny();if(web!=null){web.removeJavascriptInterface("InkNative");web.destroy();web=null;}clearExport();exportTransfer.close();exportExecutor.shutdownNow();pdfExecutor.shutdownNow();super.onDestroy();}
 }
