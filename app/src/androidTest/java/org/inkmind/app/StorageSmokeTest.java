@@ -275,4 +275,19 @@ public final class StorageSmokeTest {
             await(activity,"document.getElementById('saveState').textContent.includes('Сохранено')");
         }finally{inst.runOnMainSync(activity::finish);}
     }
+    @Test public void reviewMergeSafety()throws Exception{
+        MainActivity activity=launch();
+        try{
+            ready(activity);
+            String fixture="(()=>{let p=curPage(),s={tool:'pen',points:[[10,10,0],[30,40,1]]};p.text='Старый текст';showReview({note:current().id,lang:'ru',correct:false,items:[{id:p.id,number:1,pageRef:p,oldText:p.text,lines:[{strokes:[s],candidates:['первая','другая']},{strokes:[s],candidates:['превет','привет']}]}]});return true})()";
+            assertEquals("true",evaluate(activity,fixture));
+            assertEquals("true",evaluate(activity,"(()=>{let a=document.querySelector('.reviewcard textarea');a.value='ручная правка\\nпревет';a.dispatchEvent(new Event('input'));let s=document.querySelectorAll('.reviewcard select')[1];s.value='1';s.dispatchEvent(new Event('change'));return a.value==='ручная правка\\nпривет'})()"));
+            assertEquals("true",evaluate(activity,"(()=>{let s=document.querySelectorAll('.reviewcard select')[0];s.value='1';s.dispatchEvent(new Event('change'));return s.value==='0'&&document.querySelector('.reviewcard textarea').value==='ручная правка\\nпривет'})()"));
+            assertEquals("true",evaluate(activity,"$('modalOk').click();curPage().text==='Старый текст\\nручная правка\\nпривет'&&recognitionPreviousText(curPage())==='Старый текст'"));
+            assertEquals("true",evaluate(activity,"$('originalRecognition').click();!!document.querySelector('.restore-recognition')"));
+            assertEquals("true",evaluate(activity,"(()=>{let old=window.confirm;try{window.confirm=()=>true;document.querySelector('.restore-recognition').click();return curPage().text==='Старый текст'&&curPage().recognitionHistory.at(-1).accepted==='ручная правка\\nпривет'}finally{window.confirm=old}})()"));
+            assertEquals("true",evaluate(activity,"curPage().text+=' добавление';$('originalRecognition').click();!document.querySelector('.restore-recognition')"));
+            evaluate(activity,"$('cancelModal').click();true");
+        }finally{inst.runOnMainSync(activity::finish);}
+    }
 }

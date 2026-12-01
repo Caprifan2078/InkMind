@@ -20,3 +20,6 @@ Linked-band grouping avoids repeated array splices and copying. Differential che
 
 ## 0.26.8 selected recognition
 The selected-ink button uses only selected live pen strokes in original order, ignores markers and objects, and uses the cautious line mode. It appends reviewed text without replacing the entire page. The review warns if original pen strokes changed while inference ran; a full render cancels any transient drawing gesture. The emulator test checks the real editor's batch construction and review commit with synthetic geometry and intercepted first inference dispatch; it is not a new ML Kit accuracy measurement.
+
+## 0.26.9 review safety
+Choosing an alternative updates only generated lines that are still unchanged, preserves unrelated hand edits and refuses ambiguous changes without discarding text. History can restore the previous transcript only when the current transcript exactly matches the last applied result; the handwriting and history stay intact. Pure JS checks plus a real WebView UI test are included. This is a correction workflow improvement, not a change in ML Kit accuracy.
