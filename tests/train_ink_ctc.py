@@ -1,0 +1,177 @@
+"""Experimental offline character recognizer for real online handwriting.
+
+Train only on source traces with verified transcriptions. CTC emits character
+sequences, not a closed list of nine pangram words. No test writer is used for
+training or early stopping. The tiny Russian pilot cannot establish general
+recognition quality; the unseen-word protocol explicitly measures that limit.
+"""
+import argparse
+import hashlib
+import json
+import math
+import random
+from pathlib import Path
+import torch
+from torch import nn
+from torch.nn import functional as F
+from ink_benchmark import load, align
+
+ALPHABETS={"ru":" абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
+           "en":" abcdefghijklmnopqrstuvwxyz"}
+STEPS=128
+FEATURES=8
+SEED=2718
+
+def encode(row):
+    # Preserve chronological point order and pen-up boundaries; normalize scale,
+    # never change labels or use the reference in features.
+    pts=[(float(x),float(y),int(t),i) for i,stroke in enumerate(row["strokes"]) for x,y,t in stroke]
+    if not pts: raise ValueError("Empty strokes")
+    xmin=min(p[0] for p in pts); xmax=max(p[0] for p in pts)
+    ymin=min(p[1] for p in pts); ymax=max(p[1] for p in pts)
+    w=max(1.,xmax-xmin);h=max(1.,ymax-ymin)
+    aspect=math.log(w/h)
+    indices=[round(j*(len(pts)-1)/(STEPS-1)) for j in range(STEPS)]
+    out=[]; prev=None
+    for i in indices:
+        x,y,t,stroke=pts[i]
+        xn=(x-xmin)/w;yn=(y-ymin)/h
+        if prev is None: dx=dy=dt=0.;up=1.
+        else:
+            px,py,pt,ps=prev
+            dx=(x-px)/w;dy=(y-py)/h
+            dt=min(1.,math.log1p(max(0,t-pt))/8.)
+            up=float(ps!=stroke)
+        out.append([xn,yn,dx,dy,dt,up,max(-3.,min(3.,aspect))/3.,i/max(1,len(pts)-1)])
+        prev=(x,y,t,stroke)
+    return torch.tensor(out,dtype=torch.float32)
+
+class InkCTC(nn.Module):
+    def __init__(self,nchars):
+        super().__init__()
+        self.stem=nn.Sequential(nn.Conv1d(FEATURES,48,5,padding=2),nn.GELU(),
+                                nn.Conv1d(48,48,3,padding=1),nn.GELU())
+        self.encoder=nn.GRU(48,64,num_layers=2,batch_first=True,bidirectional=True,dropout=.15)
+        self.head=nn.Linear(128,nchars+1)
+    def forward(self,x):
+        x=self.stem(x.transpose(1,2)).transpose(1,2)
+        x,_=self.encoder(x)
+        return self.head(x).log_softmax(-1)
+
+def decode(logits,alphabet):
+    # CTC blank index 0. Collapse repetitions before removing blanks.
+    output=[]
+    for seq in logits.argmax(-1).cpu().tolist():
+        previous=-1;chars=[]
+        for k in seq:
+            if k!=previous and k!=0:chars.append(alphabet[k-1])
+            previous=k
+        output.append("".join(chars))
+    return output
+
+def normalize(text):
+    return " ".join(text.lower().split())
+
+def partition(rows,unseen_words=False):
+    writers=sorted({r["writer_id"] for r in rows},key=lambda w:hashlib.sha256(("ink-split-v1:"+w).encode()).hexdigest())
+    if len(writers)<5: raise ValueError("At least five independent writers are required")
+    ntest=max(1,len(writers)//5);nval=max(1,len(writers)//5)
+    test=set(writers[:ntest]);val=set(writers[ntest:ntest+nval])
+    held=set()
+    if unseen_words:
+        # Fixed, content-independent hash ranking; never choose according to errors.
+        vocabulary=sorted({normalize(r["text"]) for r in rows},key=lambda w:hashlib.sha256(("ink-word-split-v1:"+w).encode()).hexdigest())
+        if len(vocabulary)<5:raise ValueError("At least five reference texts required")
+        held=set(vocabulary[:max(1,len(vocabulary)//5)])
+    train=[r for r in rows if r["writer_id"] not in test|val and normalize(r["text"]) not in held]
+    validation=[r for r in rows if r["writer_id"] in val and normalize(r["text"]) not in held]
+    testing=[r for r in rows if r["writer_id"] in test and (not held or normalize(r["text"]) in held)]
+    if not train or not validation or not testing:raise ValueError("Empty independent split")
+    assert not ({r["writer_id"] for r in train}&{r["writer_id"] for r in testing})
+    assert not ({r["writer_id"] for r in validation}&{r["writer_id"] for r in testing})
+    if held:assert not ({normalize(r["text"]) for r in train}&{normalize(r["text"]) for r in testing})
+    return train,validation,testing,sorted(held)
+
+def tensors(rows,alphabet):
+    lookup={c:i+1 for i,c in enumerate(alphabet)}
+    x=torch.stack([encode(r) for r in rows])
+    labels=[torch.tensor([lookup[c] for c in normalize(r["text"])],dtype=torch.long) for r in rows]
+    return x,labels
+
+def batch_loss(model,x,labels):
+    logits=model(x).transpose(0,1)
+    return F.ctc_loss(logits,torch.cat(labels),torch.full((len(labels),),STEPS,dtype=torch.long),
+                      torch.tensor([len(y) for y in labels]),blank=0,zero_infinity=False)
+
+def evaluate(model,x,rows,alphabet):
+    model.eval()
+    with torch.no_grad():
+        predictions=[]
+        for i in range(0,len(x),32):predictions.extend(decode(model(x[i:i+32]),alphabet))
+    total_char=errors=correct=0
+    records=[]
+    for r,p in zip(rows,predictions):
+        ref=normalize(r["text"]);s,d,i=align(ref,p)
+        errors+=s+d+i;total_char+=len(ref);correct+=p==ref
+        records.append(dict(id=r["id"],prediction=p))
+    return dict(samples=len(rows),exact_correct=correct,exact_accuracy=correct/len(rows),
+                character_errors=errors,reference_characters=total_char,cer=errors/max(1,total_char)),records
+
+def train_protocol(rows,alphabet,out,name,epochs,unseen_words):
+    torch.manual_seed(SEED);random.seed(SEED)
+    train,val,test,held=partition(rows,unseen_words)
+    tx,ty=tensors(train,alphabet);vx,vy=tensors(val,alphabet);xx,xy=tensors(test,alphabet)
+    model=InkCTC(len(alphabet));optim=torch.optim.AdamW(model.parameters(),lr=.002,weight_decay=.0001)
+    best=float("inf");checkpoint=None;best_epoch=0
+    for epoch in range(1,epochs+1):
+        model.train()
+        order=torch.randperm(len(train))
+        for start in range(0,len(train),24):
+            ids=order[start:start+24];labels=[ty[i] for i in ids.tolist()]
+            optim.zero_grad(set_to_none=True)
+            loss=batch_loss(model,tx[ids],labels)
+            if not torch.isfinite(loss):raise RuntimeError("Nonfinite training loss")
+            loss.backward();nn.utils.clip_grad_norm_(model.parameters(),5.);optim.step()
+        model.eval()
+        with torch.no_grad():
+            validation=float(batch_loss(model,vx,vy))
+        if validation<best:
+            best=validation;best_epoch=epoch
+            checkpoint={k:v.detach().clone() for k,v in model.state_dict().items()}
+        if epoch%10==0 or epoch==1:print(json.dumps(dict(protocol=name,epoch=epoch,validation_loss=validation)),flush=True)
+        if epoch-best_epoch>=15:break
+    if checkpoint is None:raise RuntimeError("No validation checkpoint")
+    model.load_state_dict(checkpoint)
+    report,predictions=evaluate(model,xx,test,alphabet)
+    model_file=out/(name+".pt")
+    torch.save(dict(state_dict=checkpoint,alphabet=alphabet,steps=STEPS,features=FEATURES,seed=SEED),model_file)
+    with (out/(name+"-predictions.jsonl")).open("w",encoding="utf-8") as f:
+        for record in predictions:f.write(json.dumps(record,ensure_ascii=False)+"\n")
+    report.update(protocol=name,train_samples=len(train),validation_samples=len(val),test_samples=len(test),
+        train_writers=sorted({r["writer_id"] for r in train}),validation_writers=sorted({r["writer_id"] for r in val}),
+        test_writers=sorted({r["writer_id"] for r in test}),heldout_texts=held,best_epoch=best_epoch,validation_loss=best,
+        parameters=sum(p.numel() for p in model.parameters()),model_bytes=model_file.stat().st_size,
+        unseen_characters=sorted(set("".join(normalize(r["text"]) for r in test))-set("".join(normalize(r["text"]) for r in train))))
+    return report
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--corpus",required=True);p.add_argument("--output",required=True)
+    p.add_argument("--language",choices=["ru","en"],default="ru")
+    p.add_argument("--epochs",type=int,default=60)
+    a=p.parse_args()
+    torch.set_num_threads(2);torch.set_num_interop_threads(1)
+    alphabet=ALPHABETS[a.language]
+    all_rows=list(load(a.corpus).values())
+    rows=[r for r in all_rows if r["kind"]=="human" and r.get("language","ru")==a.language
+          and normalize(r["text"]) and set(normalize(r["text"]))<=set(alphabet) and len(normalize(r["text"]))<STEPS//2]
+    out=Path(a.output);out.mkdir(parents=True,exist_ok=True)
+    if not rows:raise SystemExit("No usable real handwriting")
+    report=dict(language=a.language,source_samples=len(all_rows),usable_human_samples=len(rows),
+                unique_reference_texts=len({normalize(r["text"]) for r in rows}),
+                scope="Experimental character CTC, not a production replacement. No test writer in training.")
+    for name,holdout in [("writer_holdout",False),("writer_and_word_holdout",True)]:
+        report[name]=train_protocol(rows,alphabet,out,name,a.epochs,holdout)
+    (out/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
+    print(json.dumps(report,ensure_ascii=False),flush=True)
+if __name__=="__main__":main()
