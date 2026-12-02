@@ -71,7 +71,7 @@ def score(rows, predictions):
             s,d,i=align(ref,prediction_words(p["prediction"]))
             c.update(processed_words=len(ref),substitutions=s,deletions=d,insertions=i,correct=len(ref)-s-d)
             c["ms"]+=p.get("ms",0)
-            cs,cd,ci=align(list(" ".join(ref)),list(" ".join(words(p["prediction"]))))
+            cs,cd,ci=align(list(" ".join(ref)),list(" ".join(prediction_words(p["prediction"]))))
             c["character_errors"]+=cs+cd+ci
             c["reference_characters"]+=len(" ".join(ref))
     return {k:dict(c,coverage=c["processed_words"]/c["reference_words"],full_corpus_wer=(c["substitutions"]+c["deletions"]+c["insertions"]+c["unprocessed_words"])/c["reference_words"],not_recognized_words=c["substitutions"]+c["deletions"]+c["unprocessed_words"],incorrect_words=c["substitutions"]+c["deletions"],wer=(c["substitutions"]+c["deletions"]+c["insertions"])/c["processed_words"] if c["processed_words"] else None,cer=c["character_errors"]/c["reference_characters"] if c["reference_characters"] else None) for k,c in groups.items()}
@@ -91,7 +91,7 @@ def selftest():
     assert result["not_recognized_words"]==4 and result["coverage"]==0.99997
     tiny={"x":{"text":"мама","kind":"human","style":"messy"}}
     extra=score(tiny,{"x":{"prediction":"мама extra 123"}})["all"]
-    assert extra["insertions"]==2 and extra["wer"]==2
+    assert extra["insertions"]==2 and extra["wer"]==2 and extra["character_errors"]==10
     empty=score(tiny,{})["all"]
     assert empty["wer"] is None and empty["coverage"]==0 and empty["full_corpus_wer"]==1
     assert score(tiny,{"x":{"error":"timeout"}})["all"]["engine_error_records"]==1
