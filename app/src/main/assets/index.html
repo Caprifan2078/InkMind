@@ -307,26 +307,26 @@ function median(a){let b=a.slice().sort((x,y)=>x-y);return b.length?b[Math.floor
 // An explicit two-column mode: a clear vertical gutter, never a split through ink.
 function inkColumnSplit(items,width,typical){
  if(!Number.isFinite(width)||width<80||items.length<2)return null;
- const intervals=items.map(x=>[x.x0,x.x1]).sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
- const center=width/2,minGap=Math.max(12,typical*.75),lo=width*.35,hi=width*.65;
- let right=intervals[0][1],best=null;
- for(let i=1;i<intervals.length;i++){
-  const [a,b]=intervals[i];
-  const start=Math.max(right,lo),end=Math.min(a,hi);
-  if(a-right>=minGap&&end>=start){
-   const cut=Math.max(start,Math.min(end,center));
-   const score=Math.abs(cut-center);
-   if(!best||score<best.score)best={cut,score,gap:a-right};
+ const sorted=items.slice().sort((a,b)=>a.x0-b.x0||a.x1-b.x1);
+ const n=sorted.length,center=width/2,minGap=Math.max(12,typical*.75),lo=width*.35,hi=width*.65;
+ const suffixMin=new Float64Array(n),suffixMax=new Float64Array(n);
+ for(let i=n-1;i>=0;i--){suffixMin[i]=Math.min(sorted[i].y0,i+1<n?suffixMin[i+1]:Infinity);suffixMax[i]=Math.max(sorted[i].y1,i+1<n?suffixMax[i+1]:-Infinity)}
+ let right=sorted[0].x1,y0=sorted[0].y0,y1=sorted[0].y1,best=null;
+ // Prefer the widest valid gutter over an ordinary word gap near the center.
+ // Validate vertical overlap for every candidate in one sweep.
+ for(let i=1;i<n;i++){
+  const x=sorted[i],gap=x.x0-right,start=Math.max(right,lo),end=Math.min(x.x0,hi);
+  const overlap=Math.min(y1,suffixMax[i])-Math.max(y0,suffixMin[i]);
+  if(gap>=minGap&&end>=start&&overlap>=typical*.3){
+   const cut=Math.max(start,Math.min(end,right+gap/2)),score=Math.abs(cut-center);
+   if(cut>right&&cut<x.x0&&(!best||gap>best.gap||(gap===best.gap&&score<best.score)))best={cut,score,gap};
   }
-  right=Math.max(right,b);
+  right=Math.max(right,x.x1);y0=Math.min(y0,x.y0);y1=Math.max(y1,x.y1);
  }
  if(!best)return null;
- const left=items.filter(x=>x.x1<=best.cut),rightItems=items.filter(x=>x.x0>=best.cut&&x.x1>best.cut);
- if(!left.length||!rightItems.length||left.length+rightItems.length!==items.length)return null;
- const bounds=group=>group.reduce((a,x)=>[Math.min(a[0],x.y0),Math.max(a[1],x.y1)],[Infinity,-Infinity]);
- const a=bounds(left),b=bounds(rightItems);
- if(Math.min(a[1],b[1])-Math.max(a[0],b[0])<typical*.3)return null;
- return {left,right:rightItems,cut:best.cut};
+ // Preserve original pen order; sorted bounds are only used for geometry.
+ const left=items.filter(x=>x.x1<best.cut),rightItems=items.filter(x=>x.x0>best.cut);
+ return left.length&&rightItems.length&&left.length+rightItems.length===n?{left,right:rightItems,cut:best.cut}:null;
 }
 function segmentInk(strokes,mode='lines',writingWidth=800){
  let items=strokes.filter(s=>s.tool==='pen'&&s.points.length).map((s,i)=>({s,i,...inkBounds(s)}));if(!items.length)return [];
