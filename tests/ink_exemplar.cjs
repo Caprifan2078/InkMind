@@ -43,34 +43,42 @@ function descriptor(strokes, budget=POINTS){
  }
  return {points:out,aspect:Math.log((w+1e-6)/(h+1e-6)),strokes:curves.length};
 }
-function distance(a,b,band=8){
+function distance(a,b,band=8,limit=Infinity){
  if(!a||!b||a.points.length!==b.points.length)return Infinity;
  const n=a.points.length;
+ const penalty=.004*Math.min(6,Math.abs(a.aspect-b.aspect))+.002*Math.abs(a.strokes-b.strokes);
+ if(penalty>limit)return Infinity;
+ const ceiling=(limit-penalty)*n+1e-12;
  let prev=new Float64Array(n+1),cur=new Float64Array(n+1);prev.fill(Infinity);prev[0]=0;
  for(let i=1;i<=n;i++){
-  cur.fill(Infinity);
+  cur.fill(Infinity);let rowMin=Infinity;
   for(let j=Math.max(1,i-band);j<=Math.min(n,i+band);j++){
    const x=a.points[i-1],y=b.points[j-1];
    const cost=(x[0]-y[0])**2+(x[1]-y[1])**2+.025*((x[2]-y[2])**2+(x[3]-y[3])**2)+.018*Math.abs(x[4]-y[4]);
    cur[j]=cost+Math.min(prev[j-1],prev[j]+.001,cur[j-1]+.001);
+   rowMin=Math.min(rowMin,cur[j]);
   }
+  if(rowMin>ceiling)return Infinity;
   [prev,cur]=[cur,prev];
  }
- return prev[n]/n+.004*Math.min(6,Math.abs(a.aspect-b.aspect))+.002*Math.abs(a.strokes-b.strokes);
+ const score=prev[n]/n+penalty;return score<=limit?score:Infinity;
 }
-function rank(query,templates){
+function rank(query,templates,limit=Infinity){
  const byWord=new Map();
  for(const t of templates){
-  const d=distance(query,t.features);
   const old=byWord.get(t.word);
+  const d=distance(query,t.features,8,Math.min(limit,old?.distance??Infinity));
   if(!old||d<old.distance)byWord.set(t.word,{word:t.word,distance:d});
  }
  return [...byWord.values()].filter(x=>Number.isFinite(x.distance)).sort((a,b)=>a.distance-b.distance||a.word.localeCompare(b.word));
 }
 function suggest(query,templates,maxDistance,minMargin){
- const items=rank(query,templates),first=items[0],second=items[1];
- // A single stored word cannot establish an unknown-word rejection margin.
- if(!first||!second||first.distance>maxDistance||second.distance-first.distance<minMargin)return null;
+ if(!query||!Number.isFinite(maxDistance)||!Number.isFinite(minMargin)||maxDistance<0||minMargin<0)return null;
+ const eligible=templates.filter(t=>t.features?.points?.length===query.points.length&&Number.isFinite(t.features.aspect)&&Number.isFinite(t.features.strokes));
+ if(new Set(eligible.map(t=>t.word)).size<2)return null;
+ // Distances above this bound cannot affect the acceptance threshold or margin.
+ const items=rank(query,eligible,maxDistance+minMargin+1e-12),first=items[0],second=items[1];
+ if(!first||first.distance>maxDistance||(second&&second.distance-first.distance<minMargin))return null;
  return first;
 }
 // Personal learning: user-confirmed word exemplars only, not a general OCR model.
@@ -96,6 +104,16 @@ function compactFeatures(features){
  return {points,aspect:q(Math.max(-16,Math.min(16,features.aspect))),strokes:features.strokes};
 }
 function featureKey(f){return JSON.stringify(f)}
+// Non-cryptographic integrity tag binds calibration to the exact ordered data.
+// This detects accidental stale/corrupt calibration, not malicious tampering.
+function calibrationTag(items){
+ let a=2166136261,b=0x9e3779b9;
+ for(const item of items){
+  const value=JSON.stringify([item.language,item.word,item.features]);
+  for(let i=0;i<value.length;i++){const c=value.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b^c,2246822519)}
+ }
+ return (a>>>0).toString(16).padStart(8,'0')+(b>>>0).toString(16).padStart(8,'0');
+}
 function cleanPersonal(profile){
  const result={version:PERSONAL_VERSION,items:[],calibration:{ru:null,en:null}};
  if(!profile||profile.version!==PERSONAL_VERSION||!Array.isArray(profile.items))return result;
@@ -108,12 +126,13 @@ function cleanPersonal(profile){
  }
  result.items.reverse();
  for(const lang of ['ru','en']){
-  const c=profile.calibration?.[lang];
+  const c=profile.calibration?.[lang],items=result.items.filter(x=>x.language===lang);
+  if(!c||c.tag!==calibrationTag(items))continue;
   if(c&&Number.isFinite(c.threshold)&&c.threshold>=0&&c.threshold<=.06&&Number.isFinite(c.margin)&&c.margin>=.0005&&c.margin<=.02&&
      Number.isInteger(c.knownCorrect)&&c.knownCorrect>=8&&Number.isInteger(c.knownAccepted)&&c.knownAccepted>=c.knownCorrect&&
      c.knownCorrect/c.knownAccepted>=.95&&Number.isInteger(c.unknownQueries)&&c.unknownQueries>=8&&c.unknownAccepted===0&&
      c.itemCount===counts[lang]&&counts[lang]>=18&&new Set(result.items.filter(x=>x.language===lang).map(x=>x.word)).size>=5)
-    result.calibration[lang]={threshold:c.threshold,margin:c.margin,knownCorrect:c.knownCorrect,knownAccepted:c.knownAccepted,unknownQueries:c.unknownQueries,unknownAccepted:0,itemCount:c.itemCount};
+    result.calibration[lang]={threshold:c.threshold,margin:c.margin,knownCorrect:c.knownCorrect,knownAccepted:c.knownAccepted,unknownQueries:c.unknownQueries,unknownAccepted:0,itemCount:c.itemCount,tag:c.tag};
  }
  return result;
 }
@@ -142,7 +161,7 @@ function personalCalibration(items){
    best={threshold,margin,knownCorrect,knownAccepted,unknownQueries:records.length,unknownAccepted,itemCount:items.length};
   }
  }
- return best;
+ return best?{...best,tag:calibrationTag(items)}:null;
 }
 function learnPersonal(profile,rows,language){
  if(!['ru','en'].includes(language))throw Error('Unsupported personal language');
@@ -161,12 +180,13 @@ function learnPersonal(profile,rows,language){
  if(accepted.length)next.calibration[language]=personalCalibration(items);
  return {profile:next,added:accepted.length,skipped,conflicts,duplicates,total:items.length,calibrated:!!next.calibration[language]};
 }
-function personalHint(profile,strokes,language){
- const clean=cleanPersonal(profile),cal=clean.calibration[language];if(!cal)return null;
+function personalHintValidated(clean,strokes,language){
+ const cal=clean.calibration[language];if(!cal)return null;
  const q=compactFeatures(descriptor(strokes));if(!q)return null;
  const result=suggest(q,clean.items.filter(r=>r.language===language),cal.threshold,cal.margin);
  return result?{word:result.word,distance:result.distance}:null;
 }
+function personalHint(profile,strokes,language){return personalHintValidated(cleanPersonal(profile),strokes,language)}
 function selftest(){
  const assert=require('node:assert/strict');
  const a=[[[0,0],[4,0],[8,0],[8,8]],[[3,-3]]];
@@ -202,7 +222,12 @@ function selftest(){
  assert.equal(learnPersonal(first.profile,[{text:'две строки',strokes:a}],'ru').skipped,1);
  assert.equal(cleanPersonal({version:2,items:first.profile.items}).items.length,0);
  assert.equal(cleanPersonal({version:1,items:[{word:'x',language:'en',features:{points:[]}}]}).items.length,0);
- console.log('PASS: 28 exemplar, local learning, duplicate and corruption checks (shape fixtures, not OCR accuracy)');
+ assert.equal(distance(da,dc,8,0),Infinity);
+ assert.equal(distance(da,db,8,.001),distance(da,db));
+ assert.equal(suggest(da,[{word:'a',features:da},{word:'b',features:dc}],.001,.0005).word,'a');
+ assert.equal(calibrationTag(first.profile.items),calibrationTag(JSON.parse(JSON.stringify(first.profile.items))));
+ assert.ok(calibrationTag(first.profile.items)!==calibrationTag([{...first.profile.items[0],word:'другое'}]));
+ console.log('PASS: 33 exemplar, local learning, duplicate and corruption checks (shape fixtures, not OCR accuracy)');
 }
 if(require.main===module)selftest();
-module.exports={descriptor,distance,rank,suggest,selftest,wordLabel,compactFeatures,cleanPersonal,personalCalibration,learnPersonal,personalHint,PERSONAL_LIMIT};
+module.exports={descriptor,distance,rank,suggest,selftest,wordLabel,compactFeatures,cleanPersonal,personalCalibration,learnPersonal,personalHint,personalHintValidated,calibrationTag,PERSONAL_LIMIT};

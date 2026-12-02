@@ -1,0 +1,11 @@
+{
+  "scope": "Synthetic geometry stress and parity, not handwriting accuracy; same JS runtime, 96 templates, validated profile loaded once",
+  "checks": 33,
+  "parity": 96,
+  "queries": 300,
+  "old_ms": 10569,
+  "new_ms": 4417,
+  "speed_ratio": 2.3928005433552184,
+  "old_stale_accepted": true,
+  "new_stale_accepted": false
+}

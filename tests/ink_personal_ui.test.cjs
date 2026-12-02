@@ -57,4 +57,9 @@ assert.ok(source.includes('Обучить личную модель'));
 assert.ok(source.includes("if(!consent.checked)throw Error('Подтвердите проверку текста.')"));
 assert.ok(source.includes('personalInkReview(line,done.lang)'));
 assert.equal(JSON.stringify(line),snapshot);
+// An old untagged calibration cannot be silently reused.
+const oldProfile=JSON.parse(JSON.stringify(learned.profile));
+oldProfile.calibration.en={threshold:.02,margin:.001,knownCorrect:8,knownAccepted:8,unknownQueries:8,unknownAccepted:0,itemCount:1};
+assert.equal(api.InkExemplarCore.cleanPersonal(oldProfile).calibration.en,null);
+assert.equal(api.InkExemplarCore.cleanPersonal(oldProfile).items.length,1);
 console.log('PASS: personal memory core parity, invalid storage, explicit deletion and non-mutating review checks');
