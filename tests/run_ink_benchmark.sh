@@ -12,9 +12,11 @@ if [[ -f tests/corpus/russian-ink.jsonl ]]; then
 else
   adb shell run-as org.inkmind.app rm -f files/russian-ink.jsonl
 fi
-adb shell run-as org.inkmind.app rm -f files/russian-ink-results.jsonl files/russian-ink-performance.json
+adb shell run-as org.inkmind.app rm -f files/russian-ink-results.jsonl files/russian-ink-performance.json files/russian-ink-bridge.json
 adb shell am instrument -w -r -e class org.inkmind.app.RussianInkBenchmark org.inkmind.app.test/androidx.test.runner.AndroidJUnitRunner | tee benchmark-output/instrumentation.txt
-grep -q 'OK (1 test)' benchmark-output/instrumentation.txt
+grep -q 'OK (2 tests)' benchmark-output/instrumentation.txt
+adb exec-out run-as org.inkmind.app cat files/russian-ink-bridge.json > benchmark-output/bridge.json
+python3 -m json.tool benchmark-output/bridge.json
 if [[ -f tests/corpus/russian-ink.jsonl ]]; then
   adb exec-out run-as org.inkmind.app cat files/russian-ink-results.jsonl > benchmark-output/predictions.jsonl
   python3 tests/ink_benchmark.py --corpus tests/corpus/russian-ink.jsonl --predictions benchmark-output/predictions.jsonl > benchmark-output/report.json

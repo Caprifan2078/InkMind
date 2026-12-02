@@ -19,6 +19,9 @@ final class RecognitionGate {
         return !closed;
     }
 
+    synchronized boolean isActive(long token) { return !closed && token != 0 && active == token; }
+    synchronized boolean isBusy() { return active != 0; }
+
     synchronized void close() {
         closed = true;
         active = 0;
