@@ -8,6 +8,10 @@ import unicodedata
 def words(s):
     return re.findall(r"[а-яё]+", unicodedata.normalize("NFC", s).lower())
 
+def prediction_words(s):
+    # Keep Latin and other unexpected tokens: do not silently forgive hallucinated words.
+    return re.findall(r"[^\W\d_]+|\d+", unicodedata.normalize("NFC", s).lower())
+
 def align(a,b):
     # Return substitutions, deletions, insertions; deterministic tie-break.
     prev=[(j,0,0,j) for j in range(len(b)+1)]
@@ -56,20 +60,21 @@ def score(rows, predictions):
     for k,r in rows.items():
         ref=words(r["text"])
         p=predictions.get(k)
-        for group in ("all",r["kind"]+"/"+r["style"]):
+        for group in ("all",r["kind"],r["kind"]+"/"+r["style"]):
             c=groups[group]
             c["reference_words"]+=len(ref)
             if p is None or "error" in p:
                 c["unprocessed_words"]+=len(ref)
+                c["missing_records" if p is None else "engine_error_records"]+=1
                 continue
             assert isinstance(p["prediction"],str)
-            s,d,i=align(ref,words(p["prediction"]))
+            s,d,i=align(ref,prediction_words(p["prediction"]))
             c.update(processed_words=len(ref),substitutions=s,deletions=d,insertions=i,correct=len(ref)-s-d)
             c["ms"]+=p.get("ms",0)
             cs,cd,ci=align(list(" ".join(ref)),list(" ".join(words(p["prediction"]))))
             c["character_errors"]+=cs+cd+ci
             c["reference_characters"]+=len(" ".join(ref))
-    return {k:dict(c,incorrect_words=c["substitutions"]+c["deletions"],wer=(c["substitutions"]+c["deletions"]+c["insertions"])/c["processed_words"] if c["processed_words"] else None,cer=c["character_errors"]/c["reference_characters"] if c["reference_characters"] else None) for k,c in groups.items()}
+    return {k:dict(c,coverage=c["processed_words"]/c["reference_words"],full_corpus_wer=(c["substitutions"]+c["deletions"]+c["insertions"]+c["unprocessed_words"])/c["reference_words"],not_recognized_words=c["substitutions"]+c["deletions"]+c["unprocessed_words"],incorrect_words=c["substitutions"]+c["deletions"],wer=(c["substitutions"]+c["deletions"]+c["insertions"])/c["processed_words"] if c["processed_words"] else None,cer=c["character_errors"]/c["reference_characters"] if c["reference_characters"] else None) for k,c in groups.items()}
 
 def selftest():
     assert align(["а","б"],["а","в"])==(1,0,0)
@@ -83,6 +88,14 @@ def selftest():
     del preds["1"]
     result=score(rows,preds)["all"]
     assert result["reference_words"]==100000 and result["deletions"]==1 and result["unprocessed_words"]==3 and result["correct"]==99996
+    assert result["not_recognized_words"]==4 and result["coverage"]==0.99997
+    tiny={"x":{"text":"мама","kind":"human","style":"messy"}}
+    extra=score(tiny,{"x":{"prediction":"мама extra 123"}})["all"]
+    assert extra["insertions"]==2 and extra["wer"]==2
+    empty=score(tiny,{})["all"]
+    assert empty["wer"] is None and empty["coverage"]==0 and empty["full_corpus_wer"]==1
+    assert score(tiny,{"x":{"error":"timeout"}})["all"]["engine_error_records"]==1
+    assert score(tiny,{"x":{"prediction":""}})["all"]["deletions"]==1
     print(json.dumps(result,ensure_ascii=False))
 
 if __name__=="__main__":
