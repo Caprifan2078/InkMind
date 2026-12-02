@@ -18,31 +18,54 @@ from ink_benchmark import load, align
 
 ALPHABETS={"ru":" абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
            "en":" abcdefghijklmnopqrstuvwxyz"}
-STEPS=128
+STEPS=256
 FEATURES=8
 SEED=2718
 
+def sample_indices(strokes, budget=STEPS):
+    """Preserve at least one point for dots and both endpoints for every curve."""
+    lengths=[len(s) for s in strokes]
+    if not lengths or not all(lengths): raise ValueError("Empty stroke")
+    minimum=[min(2,n) for n in lengths]
+    if sum(minimum)>budget: raise ValueError("Too many strokes for sequence budget")
+    extra=budget-sum(minimum)
+    weights=[max(0,n-1) for n in lengths]
+    if not sum(weights):weights=[1]*len(lengths)
+    scale=sum(weights)
+    allocation=[extra*w/scale for w in weights]
+    slots=[m+int(v) for m,v in zip(minimum,allocation)]
+    for i in sorted(range(len(slots)),key=lambda i:(-(allocation[i]%1),i))[:budget-sum(slots)]:
+        slots[i]+=1
+    result=[]
+    offset=0
+    for i,(length,count) in enumerate(zip(lengths,slots)):
+        for j in range(count):
+            index=round(j*(length-1)/max(1,count-1))
+            result.append((i,index,offset+index))
+        offset+=length
+    assert len(result)==budget
+    return result
+
 def encode(row):
-    # Preserve chronological point order and pen-up boundaries; normalize scale,
-    # never change labels or use the reference in features.
-    pts=[(float(x),float(y),int(t),i) for i,stroke in enumerate(row["strokes"]) for x,y,t in stroke]
-    if not pts: raise ValueError("Empty strokes")
-    xmin=min(p[0] for p in pts); xmax=max(p[0] for p in pts)
-    ymin=min(p[1] for p in pts); ymax=max(p[1] for p in pts)
+    # Sampling never interpolates across pen-up boundaries or drops detached dots.
+    strokes=row["strokes"]
+    pts=[(float(x),float(y),int(t)) for stroke in strokes for x,y,t in stroke]
+    if not pts:raise ValueError("Empty strokes")
+    xmin=min(p[0] for p in pts);xmax=max(p[0] for p in pts)
+    ymin=min(p[1] for p in pts);ymax=max(p[1] for p in pts)
     w=max(1.,xmax-xmin);h=max(1.,ymax-ymin)
     aspect=math.log(w/h)
-    indices=[round(j*(len(pts)-1)/(STEPS-1)) for j in range(STEPS)]
-    out=[]; prev=None
-    for i in indices:
-        x,y,t,stroke=pts[i]
+    out=[];prev=None
+    for stroke,index,global_index in sample_indices(strokes):
+        x,y,t=pts[global_index]
         xn=(x-xmin)/w;yn=(y-ymin)/h
-        if prev is None: dx=dy=dt=0.;up=1.
+        if prev is None:dx=dy=dt=0.;up=1.
         else:
             px,py,pt,ps=prev
+            up=float(ps!=stroke)
             dx=(x-px)/w;dy=(y-py)/h
             dt=min(1.,math.log1p(max(0,t-pt))/8.)
-            up=float(ps!=stroke)
-        out.append([xn,yn,dx,dy,dt,up,max(-3.,min(3.,aspect))/3.,i/max(1,len(pts)-1)])
+        out.append([xn,yn,dx,dy,dt,up,max(-3.,min(3.,aspect))/3.,global_index/max(1,len(pts)-1)])
         prev=(x,y,t,stroke)
     return torch.tensor(out,dtype=torch.float32)
 
@@ -72,24 +95,29 @@ def decode(logits,alphabet):
 def normalize(text):
     return " ".join(text.lower().split())
 
+def vocabulary(rows):
+    return {w for r in rows for w in normalize(r["text"]).split()}
+
 def partition(rows,unseen_words=False):
     writers=sorted({r["writer_id"] for r in rows},key=lambda w:hashlib.sha256(("ink-split-v1:"+w).encode()).hexdigest())
-    if len(writers)<5: raise ValueError("At least five independent writers are required")
+    if len(writers)<5:raise ValueError("At least five independent writers are required")
     ntest=max(1,len(writers)//5);nval=max(1,len(writers)//5)
     test=set(writers[:ntest]);val=set(writers[ntest:ntest+nval])
     held=set()
     if unseen_words:
-        # Fixed, content-independent hash ranking; never choose according to errors.
-        vocabulary=sorted({normalize(r["text"]) for r in rows},key=lambda w:hashlib.sha256(("ink-word-split-v1:"+w).encode()).hexdigest())
-        if len(vocabulary)<5:raise ValueError("At least five reference texts required")
-        held=set(vocabulary[:max(1,len(vocabulary)//5)])
-    train=[r for r in rows if r["writer_id"] not in test|val and normalize(r["text"]) not in held]
-    validation=[r for r in rows if r["writer_id"] in val and normalize(r["text"]) not in held]
-    testing=[r for r in rows if r["writer_id"] in test and (not held or normalize(r["text"]) in held)]
+        # Select actual WORDS, not whole sentences. Never select by model errors.
+        pool=sorted(vocabulary([r for r in rows if r["writer_id"] in test]),key=lambda w:hashlib.sha256(("ink-word-split-v2:"+w).encode()).hexdigest())
+        if len(pool)<5:raise ValueError("At least five distinct test words required")
+        fraction=.20 if all(len(normalize(r["text"]).split())==1 for r in rows) else .05
+        held=set(pool[:max(1,int(len(pool)*fraction))])
+    contains=lambda r:bool(set(normalize(r["text"]).split())&held)
+    train=[r for r in rows if r["writer_id"] not in test|val and not contains(r)]
+    validation=[r for r in rows if r["writer_id"] in val and not contains(r)]
+    testing=[r for r in rows if r["writer_id"] in test and (not held or contains(r))]
     if not train or not validation or not testing:raise ValueError("Empty independent split")
     assert not ({r["writer_id"] for r in train}&{r["writer_id"] for r in testing})
     assert not ({r["writer_id"] for r in validation}&{r["writer_id"] for r in testing})
-    if held:assert not ({normalize(r["text"]) for r in train}&{normalize(r["text"]) for r in testing})
+    assert not (held & (vocabulary(train)|vocabulary(validation)))
     return train,validation,testing,sorted(held)
 
 def tensors(rows,alphabet):
@@ -125,7 +153,8 @@ def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,charact
     # Character pretraining is restricted to training writers, never validation/test authors.
     training_writers={r["writer_id"] for r in train}
     glyphs=[r for r in characters if r["writer_id"] in training_writers and r.get("sample_unit")=="isolated_character"
-            and len(normalize(r["text"]))==1 and normalize(r["text"]) in alphabet]
+            and len(normalize(r["text"]))==1 and normalize(r["text"]) in alphabet
+            and all(r["strokes"]) and sum(min(2,len(stroke)) for stroke in r["strokes"])<=STEPS]
     if glyphs and character_epochs:
         gx,gy=tensors(glyphs,alphabet)
         for epoch in range(1,character_epochs+1):
@@ -161,12 +190,14 @@ def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,charact
     model.load_state_dict(checkpoint)
     report,predictions=evaluate(model,xx,test,alphabet)
     model_file=out/(name+".pt")
-    torch.save(dict(state_dict=checkpoint,alphabet=alphabet,steps=STEPS,features=FEATURES,seed=SEED),model_file)
+    torch.save(dict(state_dict=checkpoint,alphabet=alphabet,steps=STEPS,features=FEATURES,seed=SEED,feature_version="stroke-endpoints-v2"),model_file)
     with (out/(name+"-predictions.jsonl")).open("w",encoding="utf-8") as f:
         for record in predictions:f.write(json.dumps(record,ensure_ascii=False)+"\n")
     report.update(protocol=name,train_samples=len(train),validation_samples=len(val),test_samples=len(test),
         train_writers=sorted({r["writer_id"] for r in train}),validation_writers=sorted({r["writer_id"] for r in val}),
-        test_writers=sorted({r["writer_id"] for r in test}),heldout_texts=held,best_epoch=best_epoch,validation_loss=best,
+        test_writers=sorted({r["writer_id"] for r in test}),heldout_words=held,test_ids=[r["id"] for r in test],best_epoch=best_epoch,validation_loss=best,
+        train_unique_words=len(vocabulary(train)),test_unique_words=len(vocabulary(test)),
+        unseen_test_words=len(vocabulary(test)-vocabulary(train)-vocabulary(val)),
         pretraining_glyph_samples=len(glyphs),pretraining_glyph_epochs=character_epochs if glyphs else 0,
         parameters=sum(p.numel() for p in model.parameters()),model_bytes=model_file.stat().st_size,
         unseen_characters=sorted(set("".join(normalize(r["text"]) for r in test))-set("".join(normalize(r["text"]) for r in train))))
@@ -185,7 +216,8 @@ def main():
     all_rows=list(load(a.corpus).values())
     characters=[r for r in load(a.characters).values() if r["kind"]=="human" and r.get("language","ru")==a.language] if a.characters else []
     rows=[r for r in all_rows if r["kind"]=="human" and r.get("language","ru")==a.language
-          and normalize(r["text"]) and set(normalize(r["text"]))<=set(alphabet) and len(normalize(r["text"]))<STEPS//2]
+          and normalize(r["text"]) and set(normalize(r["text"]))<=set(alphabet) and len(normalize(r["text"]))<STEPS//2
+          and sum(min(2,len(stroke)) for stroke in r["strokes"])<=STEPS and all(r["strokes"])]
     out=Path(a.output);out.mkdir(parents=True,exist_ok=True)
     if not rows:raise SystemExit("No usable real handwriting")
     report=dict(language=a.language,source_samples=len(all_rows),usable_human_samples=len(rows),
