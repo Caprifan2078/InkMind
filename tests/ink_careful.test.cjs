@@ -311,3 +311,7 @@ assert.equal(api.recognitionContext([{column:1,candidates:['первая']},{col
 assert.ok(source.includes('value="columns"'));
 assert.ok(source.includes("['page','careful','columns']"));
 console.log('PASS: 13 explicit column segmentation and context isolation checks');
+
+assert.ok(source.includes("$('recognitionMode').value==='columns'?'columns':'lines'"));
+assert.ok(source.includes("Не удалось разделить колонки для обучения"));
+console.log('PASS: training export uses explicit column order and refuses ambiguous layout');

@@ -758,7 +758,8 @@ function personalInkReview(line,lang){
 function openTrainingExport(){
  const p=curPage();if(!p||drawing||batch)return;
  if(!inkBudget(p.strokes,100000,10000).ok){status('Слишком много точек для экспорта обучающих образцов. Разделите страницу.');return}
- const lines=segmentInk(p.strokes,'lines',pageSize(p).w);
+ const lines=segmentInk(p.strokes,$('recognitionMode').value==='columns'?'columns':'lines',pageSize(p).w);
+ if(lines.some(l=>l.layoutWarning)){status('Не удалось разделить колонки для обучения. Выберите обычный режим или разделите страницу.');return}
  if(!lines.length){status('Сначала напишите что-нибудь от руки.');return}
  if(lines.length>100){status('Разделите большую рукопись на страницы до 100 строк.');return}
  // One captured snapshot; reference fields are deliberately blank, not engine guesses.
@@ -771,7 +772,7 @@ function openTrainingExport(){
  div.append(el('p','Создайте проверенный набор для обучения: прочитайте оригинальную рукопись и вручную введите точный текст. Пустые строки не экспортируются. Не включайте личные или чужие конфиденциальные данные. Файл остаётся на устройстве до вашего решения о передаче.','muted'),el('label','Язык'),language,el('label','Стиль почерка'),style,el('label','Анонимный код автора (одинаковый для одного автора)'),writer);
  const entries=[],holder=el('div');holder.style.maxHeight='48vh';holder.style.overflow='auto';
  samples.forEach((line,i)=>{
-  const card=el('div',undefined,'reviewcard'),input=el('textarea');input.placeholder='Точный текст строки '+(i+1)+' — вручную';input.maxLength=4000;input.spellcheck=false;input.rows=2;
+  const card=el('div',undefined,'reviewcard'),input=el('textarea');input.placeholder=(line.column?'Колонка '+line.column+' · ':'')+'Точный текст строки '+(i+1)+' — вручную';input.maxLength=4000;input.spellcheck=false;input.rows=2;
   const show=el('details');show.append(el('summary','Строка '+(i+1)+' · показать оригинал'));
   let preview=null;
   show.ontoggle=()=>{
