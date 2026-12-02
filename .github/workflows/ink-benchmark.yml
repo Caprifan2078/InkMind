@@ -25,7 +25,7 @@ jobs:
         run: python3 tests/ink_benchmark.py --selftest
       - name: Check difficult handwriting logic
         run: node tests/ink_careful.test.cjs
-      - name: Fetch only public pangram word traces (pinned revision)
+      - name: Fetch only public word and isolated letter traces (pinned revision)
         uses: actions/checkout@v4
         with:
           repository: Skvayzer/russian_handwritings_tracked
@@ -54,6 +54,138 @@ jobs:
             /w_*/extra/выпей_times
             /w_*/extra/чаю
             /w_*/extra/чаю_times
+            /w_*/а
+            /w_*/а_times
+            /w_*/б
+            /w_*/б_times
+            /w_*/в
+            /w_*/в_times
+            /w_*/г
+            /w_*/г_times
+            /w_*/д
+            /w_*/д_times
+            /w_*/е
+            /w_*/е_times
+            /w_*/ё
+            /w_*/ё_times
+            /w_*/ж
+            /w_*/ж_times
+            /w_*/з
+            /w_*/з_times
+            /w_*/и
+            /w_*/и_times
+            /w_*/й
+            /w_*/й_times
+            /w_*/к
+            /w_*/к_times
+            /w_*/л
+            /w_*/л_times
+            /w_*/м
+            /w_*/м_times
+            /w_*/н
+            /w_*/н_times
+            /w_*/о
+            /w_*/о_times
+            /w_*/п
+            /w_*/п_times
+            /w_*/р
+            /w_*/р_times
+            /w_*/с
+            /w_*/с_times
+            /w_*/т
+            /w_*/т_times
+            /w_*/у
+            /w_*/у_times
+            /w_*/ф
+            /w_*/ф_times
+            /w_*/х
+            /w_*/х_times
+            /w_*/ц
+            /w_*/ц_times
+            /w_*/ч
+            /w_*/ч_times
+            /w_*/ш
+            /w_*/ш_times
+            /w_*/щ
+            /w_*/щ_times
+            /w_*/ъ
+            /w_*/ъ_times
+            /w_*/ы
+            /w_*/ы_times
+            /w_*/ь
+            /w_*/ь_times
+            /w_*/э
+            /w_*/э_times
+            /w_*/ю
+            /w_*/ю_times
+            /w_*/я
+            /w_*/я_times
+            /w_*/А
+            /w_*/А_times
+            /w_*/Б
+            /w_*/Б_times
+            /w_*/В
+            /w_*/В_times
+            /w_*/Г
+            /w_*/Г_times
+            /w_*/Д
+            /w_*/Д_times
+            /w_*/Е
+            /w_*/Е_times
+            /w_*/Ё
+            /w_*/Ё_times
+            /w_*/Ж
+            /w_*/Ж_times
+            /w_*/З
+            /w_*/З_times
+            /w_*/И
+            /w_*/И_times
+            /w_*/Й
+            /w_*/Й_times
+            /w_*/К
+            /w_*/К_times
+            /w_*/Л
+            /w_*/Л_times
+            /w_*/М
+            /w_*/М_times
+            /w_*/Н
+            /w_*/Н_times
+            /w_*/О
+            /w_*/О_times
+            /w_*/П
+            /w_*/П_times
+            /w_*/Р
+            /w_*/Р_times
+            /w_*/С
+            /w_*/С_times
+            /w_*/Т
+            /w_*/Т_times
+            /w_*/У
+            /w_*/У_times
+            /w_*/Ф
+            /w_*/Ф_times
+            /w_*/Х
+            /w_*/Х_times
+            /w_*/Ц
+            /w_*/Ц_times
+            /w_*/Ч
+            /w_*/Ч_times
+            /w_*/Ш
+            /w_*/Ш_times
+            /w_*/Щ
+            /w_*/Щ_times
+            /w_*/Ъ
+            /w_*/Ъ_times
+            /w_*/Ы
+            /w_*/Ы_times
+            /w_*/Ь
+            /w_*/Ь_times
+            /w_*/Э
+            /w_*/Э_times
+            /w_*/Ю
+            /w_*/Ю_times
+            /w_*/Я
+            /w_*/Я_times
       - name: Prepare real handwriting and experimental neural training
         uses: actions/setup-python@v5
         with:
@@ -63,8 +195,8 @@ jobs:
       - name: Train CTC character recognizer on actual pen trajectories
         run: |
           mkdir -p benchmark-output
-          python3 tests/import_tracked_words.py _tracked_words tests/corpus/russian-ink.jsonl | tee benchmark-output/corpus-source.json
-          python3 tests/train_ink_ctc.py --corpus tests/corpus/russian-ink.jsonl --output benchmark-output/neural-ctc --epochs 60
+          python3 tests/import_tracked_words.py _tracked_words tests/corpus/russian-ink.jsonl --characters-output tests/corpus/russian-characters.jsonl | tee benchmark-output/training-source.jsonl
+          python3 tests/train_ink_ctc.py --corpus tests/corpus/russian-ink.jsonl --output benchmark-output/neural-ctc --epochs 60 --characters tests/corpus/russian-characters.jsonl --character-epochs 8
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
