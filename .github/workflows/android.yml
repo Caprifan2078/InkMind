@@ -21,6 +21,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Worksheet and backup regression
+        run: |
+          node tests/worksheet_image_cache.test.cjs
+          node tests/library_import_utf8.test.cjs
       - name: Native regression tests
         run: |
           mkdir -p /tmp/ink-java
