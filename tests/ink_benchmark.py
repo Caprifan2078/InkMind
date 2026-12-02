@@ -5,8 +5,9 @@ import math
 import re
 import unicodedata
 
-def words(s):
-    return re.findall(r"[а-яё]+", unicodedata.normalize("NFC", s).lower())
+def words(s, lang="ru"):
+    if lang not in ("ru","en"): raise ValueError("Unsupported benchmark language")
+    return prediction_words(s)
 
 def prediction_words(s):
     # Keep Latin and other unexpected tokens: do not silently forgive hallucinated words.
@@ -42,7 +43,8 @@ def validate(rows):
     for r in rows.values():
         assert r["kind"] in ("human","augmented","synthetic")
         assert r["style"] in ("neat","ordinary","messy","fast","unknown")
-        assert words(r["text"]), "Missing Russian reference"
+        assert r.get("language","ru") in ("ru","en"), "Unsupported language"
+        assert words(r["text"],r.get("language","ru")), "Missing reference"
         assert isinstance(r["writer_id"],str) and r["writer_id"]
         assert isinstance(r["source"],str) and r["source"]
         assert isinstance(r["license"],str) and r["license"]
@@ -53,13 +55,14 @@ def validate(rows):
             for x,y,t in stroke:
                 assert all(math.isfinite(v) for v in (x,y,t)) and isinstance(t,int) and t>=last and t>=0
                 last=t
-    return sum(len(words(r["text"])) for r in rows.values())
+    return sum(len(words(r["text"],r.get("language","ru"))) for r in rows.values())
 
 def score(rows, predictions):
     assert not (predictions.keys()-rows.keys()), "Unknown prediction IDs"
     groups=collections.defaultdict(collections.Counter)
     for k,r in rows.items():
-        ref=words(r["text"])
+        lang=r.get("language","ru")
+        ref=words(r["text"],lang)
         p=predictions.get(k)
         c=collections.Counter(reference_words=len(ref))
         if p is None or "error" in p:
@@ -75,7 +78,7 @@ def score(rows, predictions):
             cs,cd,ci=align(chars," ".join(pred))
             c["character_errors"]=cs+cd+ci
             c["reference_characters"]=len(chars)
-        keys=["all",r["kind"],r["kind"]+"/"+r["style"]]
+        keys=["all",r["kind"],r["kind"]+"/"+r["style"],"language/"+lang,"language/"+lang+"/"+r["kind"]+"/"+r["style"]]
         if r.get("source_revision") and len(ref)==1:
             keys.extend(["word/"+ref[0],"writer/"+r["writer_id"]])
         for group in keys:
@@ -102,6 +105,10 @@ def selftest():
     assert empty["wer"] is None and empty["coverage"]==0 and empty["full_corpus_wer"]==1
     assert score(tiny,{"x":{"error":"timeout"}})["all"]["engine_error_records"]==1
     assert score(tiny,{"x":{"prediction":""}})["all"]["deletions"]==1
+    en={"e":{"text":"Hello world","language":"en","kind":"human","style":"messy"}}
+    eng=score(en,{"e":{"prediction":"Hello мир"}})["language/en"]
+    assert eng["reference_words"]==2 and eng["substitutions"]==1 and eng["wer"]==0.5
+    assert words("English 2026", "en")==["english","2026"]
     print(json.dumps(result,ensure_ascii=False))
 
 if __name__=="__main__":
