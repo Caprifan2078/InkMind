@@ -376,12 +376,16 @@ public class RussianInkBenchmark {
             while(!"true".equals(evaluate(inst,web,"Boolean(document.querySelector('#modalContent details[data-ink-original] canvas'))"))){
                 assertTrue("Original preview not rendered",android.os.SystemClock.elapsedRealtime()<deadline);Thread.sleep(50);
             }
-            String metrics="JSON.stringify((()=>{const dialog=document.getElementById('modal'),r=dialog.getBoundingClientRect(),c=dialog.querySelector('canvas'),s=dialog.querySelector('select[data-ink-review-line=\"1\"]');return {textPreserved:window.__reviewUiTest.textPreserved,selected:window.__reviewUiTest.selected,viewport:innerWidth,dialogWidth:r.width,dialogHeight:r.height,screenFit:r.left>=-1&&r.right<=innerWidth+1&&r.top>=-1&&r.bottom<=innerHeight+1,canvasWidth:c.width,canvasHeight:c.height,selection:s.value}})())";
+            String metrics="JSON.stringify((()=>{const dialog=document.getElementById('modal'),r=dialog.getBoundingClientRect(),c=dialog.querySelector('canvas'),s=dialog.querySelector('select[data-ink-review-line=\"1\"]'),label=dialog.querySelector('.review-check'),check=label.querySelector('input'),lr=label.getBoundingClientRect(),cr=check.getBoundingClientRect(),css=getComputedStyle(label);return {textPreserved:window.__reviewUiTest.textPreserved,selected:window.__reviewUiTest.selected,viewport:innerWidth,dialogWidth:r.width,dialogHeight:r.height,screenFit:r.left>=-1&&r.right<=innerWidth+1&&r.top>=-1&&r.bottom<=innerHeight+1,canvasWidth:c.width,canvasHeight:c.height,selection:s.value,checkWidth:cr.width,checkHeight:cr.height,labelHeight:lr.height,labelDisplay:css.display,horizontalFit:dialog.scrollWidth<=dialog.clientWidth+1}})())";
             Object raw=new JSONTokener(evaluate(inst,web,metrics)).nextValue();
             assertTrue(raw instanceof String);JSONObject report=new JSONObject((String)raw);
             assertTrue("Dialog extends outside viewport",report.getBoolean("screenFit"));
             assertTrue(report.getInt("canvasWidth")>1&&report.getInt("canvasHeight")>1);
             assertEquals("1",report.getString("selection"));
+            assertEquals("flex",report.getString("labelDisplay"));
+            assertTrue("Checkbox stretched",report.getDouble("checkWidth")<=24 && report.getDouble("checkWidth")>=16);
+            assertTrue("Touch target too small",report.getDouble("labelHeight")>=44);
+            assertTrue("Review horizontal overflow",report.getBoolean("horizontalFit"));
             android.graphics.Bitmap screenshot=captureReview(inst,activity,web,report);
             assertNotNull("Screenshot unavailable",screenshot);
             try(FileOutputStream out=new FileOutputStream(new File(inst.getTargetContext().getFilesDir(),"ink-review-ui.png"))){

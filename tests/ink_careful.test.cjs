@@ -257,3 +257,10 @@ assert.ok(source.includes('chooseRecognitionRange(n,options,plan)'));
 assert.ok(source.includes('if(!inkBudget(p.strokes,100000,10000).ok)'));
 assert.ok(source.includes('while(batch.index<batch.items.length&&batch.line>=batch.items[batch.index].lines.length)'));
 console.log('PASS: 13 recognition budget and safe range checks');
+
+assert.ok(source.includes("el('div',undefined,'ink-transcript-review')"));
+assert.ok(source.includes("el('label',undefined,'review-check')"));
+assert.ok(source.includes('.review-check input[type=checkbox]{width:18px;height:18px;'));
+assert.ok(source.includes('.review-check{display:flex;align-items:center;gap:8px;min-height:44px;'));
+assert.ok(source.includes('card.append(area,details,info,wordReview)'));
+console.log('PASS: 5 review layout and touch target contracts (actual layout checked separately on Android)');
