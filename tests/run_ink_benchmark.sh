@@ -21,12 +21,28 @@ fi
 adb shell run-as org.inkmind.app rm -f files/russian-ink-results.jsonl files/russian-ink-performance.json files/russian-ink-bridge.json files/english-ink-results.jsonl files/english-ink-performance.json
 status=0
 run_case() {
-  local name="$1" method="$2"
-  adb shell am force-stop org.inkmind.app || true
-  adb logcat -c || true
-  if ! adb shell am instrument -w -r -e class "org.inkmind.app.RussianInkBenchmark#$method" org.inkmind.app.test/androidx.test.runner.AndroidJUnitRunner | tee "benchmark-output/$name-instrumentation.txt"; then status=1; fi
-  if ! grep -q 'OK (1 test)' "benchmark-output/$name-instrumentation.txt"; then status=1; fi
-  adb logcat -d > "benchmark-output/$name-logcat.txt" 2>&1 || true
+  local name="$1" method="$2" attempt log
+  for attempt in 1 2; do
+    log="benchmark-output/$name-attempt-$attempt"
+    adb shell am force-stop org.inkmind.app || true
+    adb logcat -b all -c || true
+    adb shell am instrument -w -r -e class "org.inkmind.app.RussianInkBenchmark#$method" org.inkmind.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$log-instrumentation.txt" || true
+    adb logcat -b all -d > "$log-logcat.txt" 2>&1 || true
+    if grep -q 'OK (1 test)' "$log-instrumentation.txt"; then
+      cp "$log-instrumentation.txt" "benchmark-output/$name-instrumentation.txt"
+      return 0
+    fi
+    # Retry only the known external process death, never assertion failures.
+    if [[ "$attempt" == 1 ]] && grep -q 'Process crashed' "$log-instrumentation.txt" && grep -E 'Killing .*org\.inkmind\.app.*depends on provider com\.google\.android\.gms.*dying proc' "$log-logcat.txt"; then
+      echo "$name: Google Play Services dependency restarted; one isolated retry"
+      sleep 15
+    else
+      status=1
+      return 0
+    fi
+  done
+  status=1
+  return 0
 }
 pull_result() {
   local source="$1" target="$2"
@@ -63,4 +79,9 @@ else
 fi
 run_case bridge testNativeBridgeAndWarmClient
 pull_result russian-ink-bridge.json bridge.json || status=1
+for report in report.json english-report.json; do
+  if [[ -s "benchmark-output/$report" ]]; then
+    python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["all"],ensure_ascii=False))' "benchmark-output/$report"
+  fi
+done
 exit "$status"
