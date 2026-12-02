@@ -16,6 +16,7 @@ from torch import nn
 from torch.nn import functional as F
 from ink_benchmark import load, align
 from ink_ctc_decode import prefix_beam
+from ink_training_integrity import geometry_key, deduplicate
 
 ALPHABETS={"ru":" абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
            "en":" abcdefghijklmnopqrstuvwxyz"}
@@ -65,7 +66,7 @@ def encode(row):
             px,py,pt,ps=prev
             up=float(ps!=stroke)
             dx=(x-px)/w;dy=(y-py)/h
-            dt=min(1.,math.log1p(max(0,t-pt))/8.)
+            dt=0. if str(row.get('timestamp_source','')).startswith('synthetic') else min(1.,math.log1p(max(0,t-pt))/8.)
         out.append([xn,yn,dx,dy,dt,up,max(-3.,min(3.,aspect))/3.,global_index/max(1,len(pts)-1)])
         prev=(x,y,t,stroke)
     return torch.tensor(out,dtype=torch.float32)
@@ -119,6 +120,8 @@ def partition(rows,unseen_words=False):
     assert not ({r["writer_id"] for r in train}&{r["writer_id"] for r in testing})
     assert not ({r["writer_id"] for r in validation}&{r["writer_id"] for r in testing})
     assert not (held & (vocabulary(train)|vocabulary(validation)))
+    groups=[{geometry_key(r) for r in split} for split in (train,validation,testing)]
+    assert not (groups[0]&groups[1] or groups[0]&groups[2] or groups[1]&groups[2]), "Geometry leakage"
     return train,validation,testing,sorted(held)
 
 def tensors(rows,alphabet):
@@ -126,6 +129,16 @@ def tensors(rows,alphabet):
     x=torch.stack([encode(r) for r in rows])
     labels=[torch.tensor([lookup[c] for c in normalize(r["text"])],dtype=torch.long) for r in rows]
     return x,labels
+
+def augment_features(x):
+    # Train-only mild affine shear and vertical scaling. Preserve stroke markers,
+    # timestamps and ordering. Never count these transformations as human data.
+    y=x.clone()
+    shear=(torch.rand((len(x),1),device=x.device)-.5)*.16
+    vertical=.92+torch.rand((len(x),1),device=x.device)*.16
+    y[:,:,1]=vertical*x[:,:,1]+shear*(x[:,:,0]-.5)
+    y[:,:,3]=vertical*x[:,:,3]+shear*x[:,:,2]
+    return y
 
 def batch_loss(model,x,labels):
     logits=model(x).transpose(0,1)
@@ -156,9 +169,12 @@ def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,charact
     model=InkCTC(len(alphabet));optim=torch.optim.AdamW(model.parameters(),lr=.002,weight_decay=.0001)
     # Character pretraining is restricted to training writers, never validation/test authors.
     training_writers={r["writer_id"] for r in train}
-    glyphs=[r for r in characters if r["writer_id"] in training_writers and r.get("sample_unit")=="isolated_character"
+    held_geometry={geometry_key(r) for r in val+test}
+    glyphs=[r for r in characters if r["writer_id"] in training_writers and geometry_key(r) not in held_geometry and r.get("sample_unit")=="isolated_character"
             and len(normalize(r["text"]))==1 and normalize(r["text"]) in alphabet
             and all(r["strokes"]) and sum(min(2,len(stroke)) for stroke in r["strokes"])<=STEPS]
+    glyphs,glyph_integrity=deduplicate(glyphs)
+    gx=gy=None
     if glyphs and character_epochs:
         gx,gy=tensors(glyphs,alphabet)
         for epoch in range(1,character_epochs+1):
@@ -166,20 +182,25 @@ def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,charact
             for start in range(0,len(glyphs),32):
                 ids=order[start:start+32];labels=[gy[i] for i in ids.tolist()]
                 optim.zero_grad(set_to_none=True)
-                loss=batch_loss(model,gx[ids],labels)
+                loss=batch_loss(model,augment_features(gx[ids]),labels)
                 if not torch.isfinite(loss):raise RuntimeError("Nonfinite character pretraining loss")
                 loss.backward();nn.utils.clip_grad_norm_(model.parameters(),5.);optim.step()
                 total+=float(loss.detach())*len(ids)
             print(json.dumps(dict(protocol=name,phase="real_isolated_character_pretraining",epoch=epoch,loss=total/len(glyphs))),flush=True)
         optim=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.0001)
-    best=float("inf");checkpoint=None;best_epoch=0
+    best=float("inf");checkpoint=None;best_epoch=0;replay_batches=0
     for epoch in range(1,epochs+1):
         model.train()
         order=torch.randperm(len(train))
         for start in range(0,len(train),24):
             ids=order[start:start+24];labels=[ty[i] for i in ids.tolist()]
             optim.zero_grad(set_to_none=True)
-            loss=batch_loss(model,tx[ids],labels)
+            loss=batch_loss(model,augment_features(tx[ids]),labels)
+            # Replay only training authors' real isolated letters to reduce forgetting.
+            if gx is not None and (start//24)%4==0:
+                gi=torch.randint(len(glyphs),(min(16,len(glyphs)),))
+                loss=loss+.25*batch_loss(model,augment_features(gx[gi]),[gy[i] for i in gi.tolist()])
+                replay_batches+=1
             if not torch.isfinite(loss):raise RuntimeError("Nonfinite training loss")
             loss.backward();nn.utils.clip_grad_norm_(model.parameters(),5.);optim.step()
         model.eval()
@@ -207,8 +228,10 @@ def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,charact
         train_unique_words=len(vocabulary(train)),test_unique_words=len(vocabulary(test)),
         unseen_test_words=len(vocabulary(test)-vocabulary(train)-vocabulary(val)),
         pretraining_glyph_samples=len(glyphs),pretraining_glyph_epochs=character_epochs if glyphs else 0,
+        glyph_integrity=glyph_integrity,replay_batches=replay_batches,train_augmentation='mild affine shear and scale',
         parameters=sum(p.numel() for p in model.parameters()),model_bytes=model_file.stat().st_size,
-        unseen_characters=sorted(set("".join(normalize(r["text"]) for r in test))-set("".join(normalize(r["text"]) for r in train))))
+        unseen_characters=sorted(set("".join(normalize(r["text"]) for r in test))-set("".join(normalize(r["text"]) for r in train))),
+        unseen_characters_after_glyph_pretraining=sorted(set("".join(normalize(r["text"]) for r in test))-set("".join(normalize(r["text"]) for r in train+(glyphs if gx is not None else [])))))
     return report
 
 def main():
@@ -226,10 +249,11 @@ def main():
     rows=[r for r in all_rows if r["kind"]=="human" and r.get("language","ru")==a.language
           and normalize(r["text"]) and set(normalize(r["text"]))<=set(alphabet) and len(normalize(r["text"]))<STEPS//2
           and sum(min(2,len(stroke)) for stroke in r["strokes"])<=STEPS and all(r["strokes"])]
+    rows,integrity=deduplicate(rows)
     out=Path(a.output);out.mkdir(parents=True,exist_ok=True)
     if not rows:raise SystemExit("No usable real handwriting")
     report=dict(language=a.language,source_samples=len(all_rows),usable_human_samples=len(rows),
-                unique_reference_texts=len({normalize(r["text"]) for r in rows}),
+                unique_reference_texts=len({normalize(r["text"]) for r in rows}),geometry_integrity=integrity,
                 scope="Experimental character CTC, not a production replacement. No test writer in training.")
     for name,holdout in [("writer_holdout",False),("writer_and_word_holdout",True)]:
         report[name]=train_protocol(rows,alphabet,out,name,a.epochs,holdout,characters,a.character_epochs)
