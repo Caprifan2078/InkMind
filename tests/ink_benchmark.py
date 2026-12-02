@@ -110,13 +110,18 @@ def diagnostics(rows,predictions):
             if r.get("language","ru")=="ru":
                 c["ru_samples"]+=1
                 c["exact_yo_optional"]+=[w.replace("ё","е") for w in actual]==[w.replace("ё","е") for w in ref]
-            candidates=p.get("candidates",[p["prediction"]])[:5]
-            c["exact_top5_oracle"]+=any(prediction_words(x)==ref for x in candidates)
+            candidates=p.get("candidates")
+            if isinstance(candidates,list):
+                c["candidate_lists_available"]+=1
+                c["exact_top5_oracle"]+=any(prediction_words(x)==ref for x in candidates[:5])
+            else:
+                c["exact_top5_oracle"]+=actual==ref
             c["ms"]+=p.get("ms",0)
         if c["samples"]:
             report[mode]=dict(c,exact_top1_rate=c["exact_top1"]/c["samples"],
               exact_top5_oracle_rate=c["exact_top5_oracle"]/c["samples"],
-              scope="Top5 is availability of the right answer, not automatic accuracy; ё-optional is supplementary")
+              candidate_list_coverage=c["candidate_lists_available"]/c["samples"],
+              scope="Top5 is a lower bound when candidate lists are missing, not automatic accuracy; ё-optional is supplementary")
     return report
 
 def selftest():
@@ -147,6 +152,8 @@ def selftest():
     assert d["baseline"]["exact_top1"]==0 and d["baseline"]["exact_top5_oracle"]==1
     assert d["gap60"]["exact_top1"]==1
     assert diagnostics(tiny,{})["baseline"]["unprocessed_samples"]==1
+    assert diagnostics(tiny,{"x":{"prediction":"мама"}})["baseline"]["candidate_list_coverage"]==0
+    assert d["baseline"]["candidate_list_coverage"]==1
     print(json.dumps(result,ensure_ascii=False))
 
 if __name__=="__main__":

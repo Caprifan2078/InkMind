@@ -65,7 +65,8 @@ public class RussianInkBenchmark {
                 while ((line=in.readLine())!=null) {
                     JSONObject row=new JSONObject(line);
                     assertEquals(language,row.optString("language","ru"));
-                    Ink ink=buildInk(row.getJSONArray("strokes"),0);
+                    boolean hasRealTime=!row.optString("timestamp_source").startsWith("synthetic");
+                    Ink ink=buildInk(row.getJSONArray("strokes"),0,hasRealTime);
                     JSONObject result=new JSONObject().put("id",row.getString("id")).put("language",language);
                     long start=android.os.SystemClock.elapsedRealtime();
                     try {
@@ -105,13 +106,28 @@ public class RussianInkBenchmark {
                         double step=Math.max(2,Math.min(8,row.getDouble("height")/12));
                         JSONArray dense=densifiedStrokes(row.getJSONArray("strokes"),step,24000);
                         RecognitionContext context=RecognitionContext.builder().setPreContext(row.optString("pre_context","")).setWritingArea(new WritingArea((float)row.getDouble("width"),(float)row.getDouble("height"))).build();
-                        var recognized=Tasks.await(recognizer.recognize(buildInk(dense,0),context),60,TimeUnit.SECONDS);
+                        var recognized=Tasks.await(recognizer.recognize(buildInk(dense,0,hasRealTime),context),60,TimeUnit.SECONDS);
                         JSONArray candidates=new JSONArray();
                         for(int j=0;j<Math.min(5,recognized.getCandidates().size());j++)candidates.put(recognized.getCandidates().get(j).getText());
                         denseResult.put("prediction",candidates.length()==0?"":candidates.getString(0)).put("candidates",candidates);
                     } catch(Exception e){denseResult.put("error",e.getClass().getSimpleName());}
                     denseResult.put("ms",android.os.SystemClock.elapsedRealtime()-denseStart);
                     variants.put("denseGeometry",denseResult);
+                    // When a source lacks timing, compare explicit no-time input against
+                    // the legacy synthetic clock. Do not select variants by reference.
+                    if(!hasRealTime){
+                        JSONObject clockResult=new JSONObject();
+                        long clockStart=android.os.SystemClock.elapsedRealtime();
+                        try {
+                            RecognitionContext context=RecognitionContext.builder().setPreContext(row.optString("pre_context","")).setWritingArea(new WritingArea((float)row.getDouble("width"),(float)row.getDouble("height"))).build();
+                            var recognized=Tasks.await(recognizer.recognize(buildInk(row.getJSONArray("strokes"),0,true),context),60,TimeUnit.SECONDS);
+                            JSONArray candidates=new JSONArray();
+                            for(int k=0;k<Math.min(5,recognized.getCandidates().size());k++)candidates.put(recognized.getCandidates().get(k).getText());
+                            clockResult.put("prediction",candidates.length()==0?"":candidates.getString(0)).put("candidates",candidates);
+                        } catch(Exception e){clockResult.put("error",e.getClass().getSimpleName());}
+                        clockResult.put("ms",android.os.SystemClock.elapsedRealtime()-clockStart);
+                        variants.put("placeholderClock",clockResult);
+                    }
                     result.put("variants",variants);
                     out.write(result.toString());out.newLine();out.flush();count++;
                 }
@@ -142,7 +158,8 @@ public class RussianInkBenchmark {
         }
         return result;
     }
-    private Ink buildInk(JSONArray strokes,int gap) throws JSONException {
+    private Ink buildInk(JSONArray strokes,int gap) throws JSONException {return buildInk(strokes,gap,true);}
+    private Ink buildInk(JSONArray strokes,int gap,boolean measuredTime) throws JSONException {
         Ink.Builder ink=Ink.builder();
         Ink.Stroke.Builder st=null;
         float previousX=0,previousY=0;
@@ -155,7 +172,7 @@ public class RussianInkBenchmark {
                 long t=p.getLong(2);
                 boolean boundary=st==null||(gap==0?j==0:(t-previousTime>=gap&&Math.hypot(x-previousX,y-previousY)>=3));
                 if(boundary){if(st!=null)ink.addStroke(st.build());st=Ink.Stroke.builder();}
-                st.addPoint(Ink.Point.create(x,y,t));previousX=x;previousY=y;previousTime=t;
+                st.addPoint(measuredTime?Ink.Point.create(x,y,t):Ink.Point.create(x,y));previousX=x;previousY=y;previousTime=t;
             }
         }
         if(st!=null)ink.addStroke(st.build());

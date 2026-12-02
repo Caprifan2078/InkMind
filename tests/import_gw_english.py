@@ -3,7 +3,10 @@
 Source: cwiep/gw-online-dataset, revision dedfc7f6b44cd7a203fd04de8d4d4d406f8eb11c.
 Wieprecht, Rothacker, Fink, Word Spotting in Historical Document Collections
 with Online-Handwritten Queries (DAS 2016). One modern writer copied the text.
-The original coordinates have Y upwards and an end-of-stroke flag, no timestamps.
+The source README describes Y upwards, but its original renderer uses inverted
+plot axes and direct visual inspection of the word letters confirms Y-down.
+The recorded coordinates already follow screen orientation. Pen-up flags are real;
+point timestamps were not collected.
 Do not distribute converted data, train a production model, or report invented
 timing as measured. The sequential clock below is a transport placeholder only.
 """
@@ -34,20 +37,24 @@ def convert(text,relative_path):
     if max(xmax-xmin,ymax-ymin)>999992:raise ValueError("Invalid dimensions")
     strokes=[];current=[]
     for i,(x,y,flag) in enumerate(pts):
-        current.append([x-xmin+4,ymax-y+4,i*10])
+        current.append([x-xmin+4,y-ymin+4,i*10])
         if flag:strokes.append(current);current=[]
     if current:strokes.append(current)
     if len(strokes)>20000:raise ValueError("Too many strokes")
     return dict(id="gw/"+relative_path,text=label,language="en",kind="human",style="unknown",
         writer_id="gw-single-writer",source=SOURCE,source_revision=REV,
         license="Non-commercial research and educational use only",sample_unit="word",
-        timestamp_source="synthetic_sequential_placeholder_not_measured",
+        timestamp_source="synthetic_sequential_placeholder_not_measured",coordinate_orientation="screen_y_down_verified",
         stroke_boundaries="recorded",width=xmax-xmin+8,height=ymax-ymin+8,strokes=strokes)
 
 def selftest():
     r=convert("letters\n10 20 0\n20 30 1\n25 25 1\n","2700270/1.txt")
-    assert r["strokes"]==[[[4.,14.,0],[14.,4.,10]],[[19.,9.,20]]]
+    assert r["strokes"]==[[[4.,4.,0],[14.,14.,10]],[[19.,9.,20]]]
     assert r["width"]==23 and r["height"]==18
+    assert r["coordinate_orientation"]=="screen_y_down_verified"
+    # Ascender above baseline in the actual source convention.
+    ascender=convert("l\n10 40 0\n10 10 0\n12 40 1\n","fixture")
+    assert ascender["strokes"][0][1][1]<ascender["strokes"][0][0][1]
     assert r["language"]=="en" and r["writer_id"]=="gw-single-writer"
     assert r["stroke_boundaries"]=="recorded" and r["timestamp_source"].startswith("synthetic")
     for bad in ["\n1 2 1","word\n1 2 3","word\nnan 2 1","word"]:
@@ -76,5 +83,5 @@ def main():
     from ink_benchmark import words
     tokens=[w for r in rows for w in words(r["text"],"en")]
     print(json.dumps(dict(samples=len(rows),real_words=len(tokens),unique_words=len(set(tokens)),writers=1,skipped=skipped,
-        source=SOURCE,revision=REV,scope="single-writer research; real geometry, placeholder timing"),ensure_ascii=False))
+        source=SOURCE,revision=REV,scope="single-writer research; screen Y-down verified; no measured timestamps"),ensure_ascii=False))
 if __name__=="__main__":main()
