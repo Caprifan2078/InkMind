@@ -5,6 +5,7 @@ EXPECTED_WORDS="${INK_EXPECTED_WORDS:-100000}"
 if [[ "${INK_REAL_TRACKED:-0}" == 1 ]]; then
   python3 tests/import_tracked_words.py _tracked_words tests/corpus/russian-ink.jsonl | tee benchmark-output/corpus-source.json
   EXPECTED_WORDS=$(wc -l < tests/corpus/russian-ink.jsonl)
+  node tests/ink_column_real.test.cjs tests/corpus/russian-ink.jsonl | tee benchmark-output/column-layout.json
 fi
 EN_EXPECTED_WORDS="${INK_EXPECTED_EN_WORDS:-100000}"
 if [[ "${INK_ENGLISH_GW:-0}" == 1 ]]; then
