@@ -22,8 +22,18 @@ jobs:
       - name: Download only real handwritten subset
         run: |
           python - <<'PY'
-          from huggingface_hub import snapshot_download
-          snapshot_download("Omar-2002/ru_benchmark_data",repo_type="dataset",revision="6393ebdbe71b405057fb29f188e463b351151aa0",allow_patterns=["handwritten_real_data/**"],local_dir="/tmp/russian-ocr")
+          from huggingface_hub import HfApi, snapshot_download
+          from pathlib import Path
+          repo="Omar-2002/ru_benchmark_data"
+          api=HfApi()
+          revision=api.dataset_info(repo).sha
+          files=api.list_repo_files(repo,repo_type="dataset",revision=revision)
+          images=[x for x in files if x.startswith("handwritten_real_data/images/") and x.lower().endswith(".jpg")]
+          if len(images)<199:raise RuntimeError(f"Dataset revision {revision} has only {len(images)} handwritten image files")
+          Path("russian-image-results").mkdir(exist_ok=True)
+          Path("russian-image-results/source-revision.txt").write_text(revision+"\n")
+          print(f"Resolved {revision}: {len(images)} actual image files")
+          snapshot_download(repo,repo_type="dataset",revision=revision,allow_patterns=["handwritten_real_data/**"],local_dir="/tmp/russian-ocr")
           PY
       - name: Offline local OCR benchmark (no source text or images uploaded)
         run: python tests/handwriting_image_ocr.py /tmp/russian-ocr/handwritten_real_data russian-image-results
