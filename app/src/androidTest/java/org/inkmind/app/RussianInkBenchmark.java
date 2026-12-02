@@ -78,10 +78,10 @@ public class RussianInkBenchmark {
                         result.put("error",e.getClass().getSimpleName()+": "+e.getMessage());
                     }
                     result.put("ms",android.os.SystemClock.elapsedRealtime()-start);
+                    JSONObject variants=new JSONObject();
                     // Diagnostic only: this dataset omits explicit pen-up events.
                     // Try two fixed thresholds without selecting by the answer key.
                     if ("inferred_gap_120ms".equals(row.optString("stroke_boundaries"))) {
-                        JSONObject variants=new JSONObject();
                         for(int gap:new int[]{60,240}){
                             JSONObject variant=new JSONObject();
                             long started=android.os.SystemClock.elapsedRealtime();
@@ -96,13 +96,51 @@ public class RussianInkBenchmark {
                             variant.put("ms",android.os.SystemClock.elapsedRealtime()-started);
                             variants.put("gap"+gap,variant);
                         }
-                        result.put("variants",variants);
                     }
+                    // Measure the actual recognizer on the same source with denser geometry.
+                    // This is a fixed paired experiment, not a reference-selected answer.
+                    JSONObject denseResult=new JSONObject();
+                    long denseStart=android.os.SystemClock.elapsedRealtime();
+                    try {
+                        double step=Math.max(2,Math.min(8,row.getDouble("height")/12));
+                        JSONArray dense=densifiedStrokes(row.getJSONArray("strokes"),step,24000);
+                        RecognitionContext context=RecognitionContext.builder().setPreContext(row.optString("pre_context","")).setWritingArea(new WritingArea((float)row.getDouble("width"),(float)row.getDouble("height"))).build();
+                        var recognized=Tasks.await(recognizer.recognize(buildInk(dense,0),context),60,TimeUnit.SECONDS);
+                        JSONArray candidates=new JSONArray();
+                        for(int j=0;j<Math.min(5,recognized.getCandidates().size());j++)candidates.put(recognized.getCandidates().get(j).getText());
+                        denseResult.put("prediction",candidates.length()==0?"":candidates.getString(0)).put("candidates",candidates);
+                    } catch(Exception e){denseResult.put("error",e.getClass().getSimpleName());}
+                    denseResult.put("ms",android.os.SystemClock.elapsedRealtime()-denseStart);
+                    variants.put("denseGeometry",denseResult);
+                    result.put("variants",variants);
                     out.write(result.toString());out.newLine();out.flush();count++;
                 }
                 assertTrue("Empty corpus",count>0);
             }
         }
+    }
+    private JSONArray densifiedStrokes(JSONArray strokes,double step,int limit) throws JSONException {
+        JSONArray result=new JSONArray();int count=0;
+        for(int i=0;i<strokes.length();i++){
+            JSONArray input=strokes.getJSONArray(i),output=new JSONArray();
+            if(input.length()==0)throw new JSONException("Empty stroke");
+            output.put(input.getJSONArray(0));if(++count>limit)throw new JSONException("Point budget");
+            for(int j=1;j<input.length();j++){
+                JSONArray a=input.getJSONArray(j-1),b=input.getJSONArray(j);
+                double dx=b.getDouble(0)-a.getDouble(0),dy=b.getDouble(1)-a.getDouble(1);
+                long ta=a.getLong(2),tb=b.getLong(2);
+                if(tb<ta)throw new JSONException("Nonmonotonic timestamps");
+                int parts=Math.min(32,Math.max(1,(int)Math.ceil(Math.hypot(dx,dy)/step)));
+                if(count+parts>limit)throw new JSONException("Point budget");
+                for(int k=1;k<parts;k++){
+                    double t=(double)k/parts;
+                    output.put(new JSONArray().put(a.getDouble(0)+dx*t).put(a.getDouble(1)+dy*t).put(Math.round(ta+(tb-ta)*t)));
+                }
+                output.put(b);count+=parts;
+            }
+            result.put(output);
+        }
+        return result;
     }
     private Ink buildInk(JSONArray strokes,int gap) throws JSONException {
         Ink.Builder ink=Ink.builder();
