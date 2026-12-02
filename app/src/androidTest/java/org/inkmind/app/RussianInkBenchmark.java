@@ -356,6 +356,12 @@ public class RussianInkBenchmark {
             while(!"true".equals(evaluate(inst,web,"Boolean(typeof showReview==='function' && typeof state!=='undefined' && state && document.readyState==='complete')"))){
                 assertTrue("Editor did not start",android.os.SystemClock.elapsedRealtime()<deadline);Thread.sleep(100);
             }
+            // Exercise the new layout mode in the actual WebView, not only in Node.
+            String columnFixture="(()=>{const p=(x,y)=>({tool:'pen',points:[[x,y,0],[x+10,y+20,10]]});"
+                +"const strokes=[p(20,0),p(440,0),p(20,45),p(440,45),p(60,0),p(480,0),p(60,45),p(480,45)];"
+                +"const lines=segmentInk(strokes,'columns',800);if(lines.length!==4||lines.map(l=>l.column).join(',')!=='1,1,2,2')return false;"
+                +"lines[1].candidates=['левая колонка'];return recognitionContext(lines,2)===''&&new Set(lines.flatMap(l=>l.strokes)).size===strokes.length&&Boolean(document.querySelector('#recognitionMode option[value=columns]'))})()";
+            assertEquals("true",evaluate(inst,web,columnFixture));
             // Controlled UI fixture; deliberately not an accuracy test or personal note.
             String script="(()=>{const make=(candidates)=>({candidates,strokes:[{tool:'pen',color:'#223366',width:2,points:[[15,20,0,.5],[28,10,5,.5],[40,30,10,.5],[50,15,20,.5]]}],width:60,height:40});"
                 +"const lines=[make(['Первая строка','Первая строчка']),make(['Цена 15 рублей','Цена 150 рублей']),make(['Третья строка','Третья строчка'])];"

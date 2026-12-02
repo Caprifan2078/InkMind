@@ -1,0 +1,33 @@
+{
+  "scope": "Real word trajectories rearranged into a synthetic two-column page, not end-to-end OCR",
+  "source": "https://github.com/Skvayzer/russian_handwritings_tracked",
+  "revision": "c6629026b1fdef51fd08e3d2fddffd82f97e60a5",
+  "samples": 4,
+  "points": 1001,
+  "strokes": 27,
+  "baseline_groups": [
+    [
+      "ещё",
+      "булок"
+    ],
+    [
+      "французских",
+      "мягких"
+    ]
+  ],
+  "column_groups": [
+    [
+      "ещё"
+    ],
+    [
+      "французских"
+    ],
+    [
+      "булок"
+    ],
+    [
+      "мягких"
+    ]
+  ],
+  "all_strokes_preserved": true
+}
