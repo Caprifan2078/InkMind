@@ -24,6 +24,10 @@ jobs:
           gradle-version: '8.9'
       - name: Validate scoring with 100000 reference tokens
         run: python3 tests/ink_benchmark.py --selftest
+      - name: Validate vocabulary auditing and lexicon-free decoder
+        run: |
+          python3 tests/ink_diversity.py --selftest
+          python3 tests/ink_ctc_decode.py
       - name: Check difficult handwriting logic
         run: node tests/ink_careful.test.cjs
       - name: Fetch only public word and isolated letter traces (pinned revision)
