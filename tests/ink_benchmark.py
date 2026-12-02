@@ -1,0 +1,116 @@
+import argparse
+import collections
+import json
+import math
+import re
+import unicodedata
+
+def words(s):
+    return re.findall(r"[а-яё]+", unicodedata.normalize("NFC", s).lower())
+
+def prediction_words(s):
+    # Keep Latin and other unexpected tokens: do not silently forgive hallucinated words.
+    return re.findall(r"[^\W\d_]+|\d+", unicodedata.normalize("NFC", s).lower())
+
+def align(a,b):
+    # Return substitutions, deletions, insertions; deterministic tie-break.
+    if a==b: return (0,0,0)
+    prev=[(j,0,0,j) for j in range(len(b)+1)]
+    for i,x in enumerate(a,1):
+        cur=[(i,0,i,0)]
+        for j,y in enumerate(b,1):
+            if x==y:
+                cur.append(prev[j-1])
+            else:
+                d,s,k,l=prev[j-1]
+                e,t,m,n=prev[j]
+                f,u,p,q=cur[-1]
+                cur.append(min((d+1,s+1,k,l),(e+1,t,m+1,n),(f+1,u,p,q+1)))
+        prev=cur
+    return prev[-1][1:]
+
+def load(path):
+    rows={}
+    with open(path,encoding="utf-8") as f:
+        for line in f:
+            r=json.loads(line)
+            assert isinstance(r["id"],str) and r["id"] and r["id"] not in rows, "Duplicate or invalid ID"
+            rows[r["id"]]=r
+    return rows
+
+def validate(rows):
+    for r in rows.values():
+        assert r["kind"] in ("human","augmented","synthetic")
+        assert r["style"] in ("neat","ordinary","messy","fast")
+        assert words(r["text"]), "Missing Russian reference"
+        assert isinstance(r["writer_id"],str) and r["writer_id"]
+        assert isinstance(r["source"],str) and r["source"]
+        assert isinstance(r["license"],str) and r["license"]
+        assert all(math.isfinite(r[k]) and r[k]>0 for k in ("width","height"))
+        assert r["strokes"] and all(r["strokes"])
+        last=-1
+        for stroke in r["strokes"]:
+            for x,y,t in stroke:
+                assert all(math.isfinite(v) for v in (x,y,t)) and isinstance(t,int) and t>=last and t>=0
+                last=t
+    return sum(len(words(r["text"])) for r in rows.values())
+
+def score(rows, predictions):
+    assert not (predictions.keys()-rows.keys()), "Unknown prediction IDs"
+    groups=collections.defaultdict(collections.Counter)
+    for k,r in rows.items():
+        ref=words(r["text"])
+        p=predictions.get(k)
+        c=collections.Counter(reference_words=len(ref))
+        if p is None or "error" in p:
+            c["unprocessed_words"]=len(ref)
+            c["missing_records" if p is None else "engine_error_records"]=1
+        else:
+            assert isinstance(p["prediction"],str)
+            pred=prediction_words(p["prediction"])
+            s,d,i=align(ref,pred)
+            c.update(processed_words=len(ref),substitutions=s,deletions=d,insertions=i,correct=len(ref)-s-d)
+            c["ms"]=p.get("ms",0)
+            chars=" ".join(ref)
+            cs,cd,ci=align(chars," ".join(pred))
+            c["character_errors"]=cs+cd+ci
+            c["reference_characters"]=len(chars)
+        for group in ("all",r["kind"],r["kind"]+"/"+r["style"]):
+            groups[group].update(c)
+    return {k:dict(c,coverage=c["processed_words"]/c["reference_words"],full_corpus_wer=(c["substitutions"]+c["deletions"]+c["insertions"]+c["unprocessed_words"])/c["reference_words"],not_recognized_words=c["substitutions"]+c["deletions"]+c["unprocessed_words"],incorrect_words=c["substitutions"]+c["deletions"],wer=(c["substitutions"]+c["deletions"]+c["insertions"])/c["processed_words"] if c["processed_words"] else None,cer=c["character_errors"]/c["reference_characters"] if c["reference_characters"] else None) for k,c in groups.items()}
+
+def selftest():
+    assert align(["а","б"],["а","в"])==(1,0,0)
+    assert align(["а","б"],["а"])==(0,1,0)
+    assert align(["а"],["а","б"])==(0,0,1)
+    assert words("Ёж, ТЕСТ!") == ["ёж","тест"]
+    rows={str(i):{"text":"мама мыла раму","kind":"human","style":"messy"} for i in range(33333)}
+    rows["last"]={"text":"дом","kind":"human","style":"messy"}
+    preds={k:{"prediction":r["text"]} for k,r in rows.items()}
+    preds["0"]={"prediction":"мама мыла"}
+    del preds["1"]
+    result=score(rows,preds)["all"]
+    assert result["reference_words"]==100000 and result["deletions"]==1 and result["unprocessed_words"]==3 and result["correct"]==99996
+    assert result["not_recognized_words"]==4 and result["coverage"]==0.99997
+    tiny={"x":{"text":"мама","kind":"human","style":"messy"}}
+    extra=score(tiny,{"x":{"prediction":"мама extra 123"}})["all"]
+    assert extra["insertions"]==2 and extra["wer"]==2 and extra["character_errors"]==10
+    empty=score(tiny,{})["all"]
+    assert empty["wer"] is None and empty["coverage"]==0 and empty["full_corpus_wer"]==1
+    assert score(tiny,{"x":{"error":"timeout"}})["all"]["engine_error_records"]==1
+    assert score(tiny,{"x":{"prediction":""}})["all"]["deletions"]==1
+    print(json.dumps(result,ensure_ascii=False))
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser()
+    p.add_argument("--selftest",action="store_true")
+    p.add_argument("--corpus")
+    p.add_argument("--predictions")
+    p.add_argument("--expected",type=int,default=100000)
+    a=p.parse_args()
+    if a.selftest: selftest()
+    else:
+        rows=load(a.corpus)
+        assert validate(rows)==a.expected, "Wrong corpus word count"
+        if a.predictions: print(json.dumps(score(rows,load(a.predictions)),ensure_ascii=False,indent=2))
+        else: print("Corpus validated:",a.expected)

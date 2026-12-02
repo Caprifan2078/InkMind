@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p benchmark-output
+trap 'rc=$?; echo "$rc" > benchmark-output/exit-code.txt; adb logcat -d -t 1500 > benchmark-output/logcat.txt 2>&1 || true; exit "$rc"' EXIT
+gradle :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon 2>&1 | tee benchmark-output/build.txt
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+if [[ -f tests/corpus/russian-ink.jsonl ]]; then
+  python3 tests/ink_benchmark.py --corpus tests/corpus/russian-ink.jsonl
+  adb shell run-as org.inkmind.app mkdir -p files
+  adb shell -T 'run-as org.inkmind.app sh -c "cat > files/russian-ink.jsonl"' < tests/corpus/russian-ink.jsonl
+else
+  adb shell run-as org.inkmind.app rm -f files/russian-ink.jsonl
+fi
+adb shell run-as org.inkmind.app rm -f files/russian-ink-results.jsonl files/russian-ink-performance.json
+adb shell am instrument -w -r -e class org.inkmind.app.RussianInkBenchmark org.inkmind.app.test/androidx.test.runner.AndroidJUnitRunner | tee benchmark-output/instrumentation.txt
+grep -q 'OK (1 test)' benchmark-output/instrumentation.txt
+if [[ -f tests/corpus/russian-ink.jsonl ]]; then
+  adb exec-out run-as org.inkmind.app cat files/russian-ink-results.jsonl > benchmark-output/predictions.jsonl
+  python3 tests/ink_benchmark.py --corpus tests/corpus/russian-ink.jsonl --predictions benchmark-output/predictions.jsonl > benchmark-output/report.json
+else
+  adb exec-out run-as org.inkmind.app cat files/russian-ink-performance.json > benchmark-output/performance.json
+  python3 -m json.tool benchmark-output/performance.json
+  echo 'Smoke/performance only: no handwriting corpus. No accuracy measured.' > benchmark-output/status.txt
+fi
