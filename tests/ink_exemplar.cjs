@@ -73,6 +73,100 @@ function suggest(query,templates,maxDistance,minMargin){
  if(!first||!second||first.distance>maxDistance||second.distance-first.distance<minMargin)return null;
  return first;
 }
+// Personal learning: user-confirmed word exemplars only, not a general OCR model.
+const PERSONAL_LIMIT=96,PERSONAL_VERSION=1;
+function wordLabel(text,language){
+ if(!['ru','en'].includes(language))return null;
+ const s=String(text??'').normalize('NFC').trim().toLowerCase();
+ if(s.length<1||s.length>40)return null;
+ const re=language==='ru'?/^[а-яё]+(?:[-'][а-яё]+)*$/u:/^[a-z]+(?:[-'][a-z]+)*$/u;
+ return re.test(s)?s:null;
+}
+function compactFeatures(features){
+ if(!features||!Array.isArray(features.points)||features.points.length!==POINTS||
+    !Number.isFinite(features.aspect)||!Number.isInteger(features.strokes)||features.strokes<1||features.strokes>MAX_STROKES)return null;
+ const q=v=>Math.round(v*10000)/10000;
+ const points=[];
+ for(const p of features.points){
+  if(!Array.isArray(p)||p.length!==5||p.some(x=>!Number.isFinite(x))||
+     p[0]<0||p[0]>1.00001||p[1]<0||p[1]>1.00001||Math.abs(p[2])>1.00001||Math.abs(p[3])>1.00001||![0,1].includes(p[4]))return null;
+  points.push(p.map(q));
+ }
+ if(points.filter(p=>p[4]===1).length!==features.strokes)return null;
+ return {points,aspect:q(Math.max(-16,Math.min(16,features.aspect))),strokes:features.strokes};
+}
+function featureKey(f){return JSON.stringify(f)}
+function cleanPersonal(profile){
+ const result={version:PERSONAL_VERSION,items:[],calibration:{ru:null,en:null}};
+ if(!profile||profile.version!==PERSONAL_VERSION||!Array.isArray(profile.items))return result;
+ const seen=new Set(),counts={ru:0,en:0};
+ for(const item of profile.items.slice(-PERSONAL_LIMIT*2).reverse()){
+  const word=wordLabel(item?.word,item?.language),features=compactFeatures(item?.features);
+  if(!word||!features||counts[item.language]>=PERSONAL_LIMIT)continue;
+  const key=item.language+':'+featureKey(features);if(seen.has(key))continue;
+  seen.add(key);counts[item.language]++;result.items.push({language:item.language,word,features});
+ }
+ result.items.reverse();
+ for(const lang of ['ru','en']){
+  const c=profile.calibration?.[lang];
+  if(c&&Number.isFinite(c.threshold)&&c.threshold>=0&&c.threshold<=.06&&Number.isFinite(c.margin)&&c.margin>=.0005&&c.margin<=.02&&
+     Number.isInteger(c.knownCorrect)&&c.knownCorrect>=8&&Number.isInteger(c.knownAccepted)&&c.knownAccepted>=c.knownCorrect&&
+     c.knownCorrect/c.knownAccepted>=.95&&Number.isInteger(c.unknownQueries)&&c.unknownQueries>=8&&c.unknownAccepted===0&&
+     c.itemCount===counts[lang]&&counts[lang]>=18&&new Set(result.items.filter(x=>x.language===lang).map(x=>x.word)).size>=5)
+    result.calibration[lang]={threshold:c.threshold,margin:c.margin,knownCorrect:c.knownCorrect,knownAccepted:c.knownAccepted,unknownQueries:c.unknownQueries,unknownAccepted:0,itemCount:c.itemCount};
+ }
+ return result;
+}
+function personalCalibration(items){
+ if(items.length<18||new Set(items.map(x=>x.word)).size<5)return null;
+ // Leave each exact exemplar out; also remove its entire word class for unknown-word simulation.
+ const records=[];
+ const indices=Array.from({length:Math.min(36,items.length)},(_,i)=>Math.floor(i*items.length/Math.min(36,items.length)));
+ for(const i of indices){
+  const q=items[i],others=items.filter((_,j)=>i!==j),ranked=rank(q.features,others);
+  const known=others.some(x=>x.word===q.word),unknown=ranked.filter(x=>x.word!==q.word);
+  const top=(r,correct)=>({distance:r[0]?.distance??Infinity,margin:r.length>1?r[1].distance-r[0].distance:-Infinity,correct});
+  records.push({known:known?top(ranked,ranked[0]?.word===q.word):null,unknown:top(unknown,false)});
+ }
+ let best=null;
+ const accepted=(r,threshold,margin)=>r&&r.distance<=threshold&&r.margin>=margin;
+ for(const threshold of [.003,.005,.008,.012,.018,.025,.04,.06])for(const margin of [.0005,.001,.002,.004,.008,.012,.02]){
+  let knownAccepted=0,knownCorrect=0,unknownAccepted=0;
+  for(const r of records){
+   if(accepted(r.known,threshold,margin)){knownAccepted++;knownCorrect+=Number(r.known.correct)}
+   if(accepted(r.unknown,threshold,margin))unknownAccepted++;
+  }
+  if(knownCorrect<8||knownCorrect/knownAccepted<.95||unknownAccepted)continue;
+  if(!best||knownCorrect>best.knownCorrect||(knownCorrect===best.knownCorrect&&(knownAccepted<best.knownAccepted||
+      (knownAccepted===best.knownAccepted&&(threshold<best.threshold||(threshold===best.threshold&&margin>best.margin)))))){
+   best={threshold,margin,knownCorrect,knownAccepted,unknownQueries:records.length,unknownAccepted,itemCount:items.length};
+  }
+ }
+ return best;
+}
+function learnPersonal(profile,rows,language){
+ if(!['ru','en'].includes(language))throw Error('Unsupported personal language');
+ const next=cleanPersonal(profile),old=next.items.filter(r=>r.language===language),other=next.items.filter(r=>r.language!==language);
+ const known=new Map(old.map(r=>[featureKey(r.features),r])),accepted=[];
+ let skipped=0,conflicts=0,duplicates=0;
+ for(const row of rows.slice(0,100)){
+  const word=wordLabel(row.text,language),features=compactFeatures(descriptor(row.strokes));
+  if(!word||!features){skipped++;continue}
+  const key=featureKey(features),prior=known.get(key);
+  if(prior){if(prior.word!==word)conflicts++;else duplicates++;continue}
+  const item={language,word,features};known.set(key,item);accepted.push(item);
+ }
+ const items=[...old,...accepted].slice(-PERSONAL_LIMIT);
+ next.items=[...other,...items];
+ if(accepted.length)next.calibration[language]=personalCalibration(items);
+ return {profile:next,added:accepted.length,skipped,conflicts,duplicates,total:items.length,calibrated:!!next.calibration[language]};
+}
+function personalHint(profile,strokes,language){
+ const clean=cleanPersonal(profile),cal=clean.calibration[language];if(!cal)return null;
+ const q=compactFeatures(descriptor(strokes));if(!q)return null;
+ const result=suggest(q,clean.items.filter(r=>r.language===language),cal.threshold,cal.margin);
+ return result?{word:result.word,distance:result.distance}:null;
+}
 function selftest(){
  const assert=require('node:assert/strict');
  const a=[[[0,0],[4,0],[8,0],[8,8]],[[3,-3]]];
@@ -92,7 +186,23 @@ function selftest(){
  assert.equal(suggest(da,[{word:'a',features:da}],1,0),null);
  assert.equal(suggest(da,[{word:'a',features:da},{word:'b',features:dc}],.1,.001).word,'a');
  assert.equal(suggest(da,[{word:'a',features:da},{word:'b',features:da}],1,.001),null);
- console.log('PASS: 12 trajectory retrieval checks; shape fixtures, not OCR accuracy');
+ assert.equal(wordLabel('Ёж','ru'),'ёж');
+ assert.equal(wordLabel('English','en'),'english');
+ assert.equal(wordLabel('тест test','ru'),null);
+ assert.equal(wordLabel('2026','en'),null);
+ assert.equal(wordLabel('first-word','en'),'first-word');
+ assert.equal(compactFeatures({points:[]}),null);
+ assert.equal(personalCalibration([]),null);
+ const first=learnPersonal(null,[{text:'слово',strokes:a}],'ru');
+ assert.equal(first.added,1);
+ assert.equal(first.calibrated,false);
+ assert.equal(personalHint(first.profile,a,'ru'),null);
+ const dupe=learnPersonal(first.profile,[{text:'слово',strokes:b},{text:'другое',strokes:b}],'ru');
+ assert.equal(dupe.duplicates,1);assert.equal(dupe.conflicts,1);assert.equal(dupe.added,0);
+ assert.equal(learnPersonal(first.profile,[{text:'две строки',strokes:a}],'ru').skipped,1);
+ assert.equal(cleanPersonal({version:2,items:first.profile.items}).items.length,0);
+ assert.equal(cleanPersonal({version:1,items:[{word:'x',language:'en',features:{points:[]}}]}).items.length,0);
+ console.log('PASS: 28 exemplar, local learning, duplicate and corruption checks (shape fixtures, not OCR accuracy)');
 }
 if(require.main===module)selftest();
-module.exports={descriptor,distance,rank,suggest,selftest};
+module.exports={descriptor,distance,rank,suggest,selftest,wordLabel,compactFeatures,cleanPersonal,personalCalibration,learnPersonal,personalHint,PERSONAL_LIMIT};
