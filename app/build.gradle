@@ -2,7 +2,11 @@ plugins { id 'com.android.application' }
 android {
  namespace 'org.inkmind.app'
  compileSdk 35
- defaultConfig { applicationId 'org.inkmind.app'; minSdk 26; targetSdk 34; versionCode 26; versionName '0.26.0' }
+ defaultConfig { applicationId 'org.inkmind.app'; minSdk 26; targetSdk 34; versionCode 37; versionName '0.27.1'; testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner' }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
-dependencies { implementation 'com.google.mlkit:digital-ink-recognition:19.0.0' }
+dependencies {
+ implementation 'com.google.mlkit:digital-ink-recognition:19.0.0'
+ androidTestImplementation 'androidx.test:runner:1.6.2'
+ androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+}

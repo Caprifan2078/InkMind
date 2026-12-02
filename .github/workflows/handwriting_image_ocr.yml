@@ -1,0 +1,44 @@
+name: Russian 10000 words - image OCR research
+on:
+  pull_request:
+    paths: ['tests/handwriting_image_ocr.py', '.github/workflows/handwriting_image_ocr.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  image-ocr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OMP_THREAD_LIMIT: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install CPU research baseline
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-rus
+          python -m pip install 'huggingface_hub>=0.26,<2' 'Pillow>=10,<13' 'rapidfuzz>=3,<4'
+          tesseract --version
+      - name: Download only real handwritten subset
+        run: |
+          python - <<'PY'
+          from huggingface_hub import HfApi, snapshot_download
+          from pathlib import Path
+          repo="Omar-2002/ru_benchmark_data"
+          api=HfApi()
+          revision=api.dataset_info(repo).sha
+          files=api.list_repo_files(repo,repo_type="dataset",revision=revision)
+          images=[x for x in files if x.startswith("handwritten_real_data/images/") and x.lower().endswith(".jpg")]
+          if len(images)<199:raise RuntimeError(f"Dataset revision {revision} has only {len(images)} handwritten image files")
+          Path("russian-image-results").mkdir(exist_ok=True)
+          Path("russian-image-results/source-revision.txt").write_text(revision+"\n")
+          print(f"Resolved {revision}: {len(images)} actual image files")
+          snapshot_download(repo,repo_type="dataset",revision=revision,allow_patterns=["handwritten_real_data/**"],local_dir="/tmp/russian-ocr")
+          PY
+      - name: Offline local OCR benchmark (no source text or images uploaded)
+        run: python tests/handwriting_image_ocr.py /tmp/russian-ocr/handwritten_real_data russian-image-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: russian-image-ocr-metrics-only
+          path: russian-image-results/

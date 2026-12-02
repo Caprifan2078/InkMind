@@ -17,6 +17,15 @@ public final class RecognitionGateTest {
             start.countDown();for(Future<?> job:jobs)job.get();
             if(wins.get()!=1||g.acquire()!=0||g.finish(token[0]+1)||!g.finish(token[0])||g.finish(token[0])) throw new AssertionError("gate race");
         }
+        // Timeout/cancel followed by a new request: late old callbacks must not
+        // clear the new recognizer or unlock its gate.
+        for(int i=0;i<10000;i++){
+            long old=g.acquire();
+            if(old==0||g.activeToken()!=old||!g.finish(old))throw new AssertionError("cancel");
+            long fresh=g.acquire();
+            if(fresh==0||fresh==old||g.finish(old)||g.activeToken()!=fresh||!g.finish(fresh)||g.activeToken()!=0)
+                throw new AssertionError("stale callback");
+        }
         long t=g.acquire();g.close();if(g.finish(t)||g.acquire()!=0)throw new AssertionError("closed gate");
         pool.shutdown();System.out.println("PASS: 500 rounds / 6000 concurrent acquisitions, stale completion and shutdown");
     }
