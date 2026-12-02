@@ -1,0 +1,110 @@
+{
+  "date": "2026-12-02",
+  "scope": "Local JavaScript research experiments; not Android/ML Kit end-to-end recognition",
+  "source": {
+    "english_repository": "cwiep/gw-online-dataset",
+    "revision": "c2f3e230260933960d7b5fca9b59da9d68f145b4",
+    "records_returned": 300,
+    "valid_records": 253,
+    "eligible_letter_words": 243,
+    "authors": 1,
+    "usage": "Research-only; no raw samples, labels, or derived weights distributed",
+    "russian_repository": "Skvayzer/russian_handwritings_tracked",
+    "russian_revision": "c6629026b1fdef51fd08e3d2fddffd82f97e60a5"
+  },
+  "english_exemplar": {
+    "commit": "9d0b1b8751c94a268eb13736d9e73625d94e43de",
+    "distinct_words": 138,
+    "train": 147,
+    "validation": 48,
+    "test": 48,
+    "calibration": {
+      "distance": 0.012,
+      "margin": 0.0005,
+      "correct": 23,
+      "incorrect": 0
+    },
+    "test_correct_hints": 25,
+    "test_incorrect_hints": 0,
+    "test_abstentions": 23,
+    "test_unknown": 19,
+    "test_unknown_accepted": 0,
+    "limitations": "Single writer; templates cannot recognize novel vocabulary; 25/48 total correct."
+  },
+  "russian_small_exemplar": {
+    "samples": 9,
+    "words": 3,
+    "authors": 3,
+    "train": 3,
+    "validation": 3,
+    "test": 3,
+    "correct_hints": 3,
+    "incorrect_hints": 0,
+    "unknown_test_words": 0,
+    "limitations": "Tiny exploratory test, inferred stroke boundaries; no generalization or unseen-word rejection claim."
+  },
+  "english_tiny_ctc": {
+    "split": "Word-disjoint; same single author",
+    "train_samples": 147,
+    "train_words": 84,
+    "validation_samples": 49,
+    "validation_words": 27,
+    "test_samples": 47,
+    "test_words": 27,
+    "first": {
+      "commit": "74083e15da0a2b6989b58e1b4debc7eb5970118d",
+      "epochs": 24,
+      "parameters": 1107,
+      "best_epoch": 0,
+      "correct": 0,
+      "cer": 0.966824644549763
+    },
+    "second": {
+      "commit": "2de236a8067fe022e182ff217291cd033550a435",
+      "epochs": 40,
+      "parameters": 1787,
+      "best_epoch": 40,
+      "correct": 0,
+      "cer": 0.7867298578199052,
+      "character_errors": 166,
+      "reference_characters": 211,
+      "decoder": {
+        "mode": "greedy",
+        "blank_penalty": 2.25
+      }
+    },
+    "decision": "Do not deploy tiny neural model; insufficient accuracy; keep ML Kit."
+  },
+  "personal_memory": {
+    "commit": "869906b86e7d6a48b0e2986aa96fbac200383176",
+    "training": 96,
+    "internal_calibration": {
+      "known_correct": 14,
+      "known_accepted": 14,
+      "unknown_queries": 36,
+      "unknown_accepted": 0,
+      "distance": 0.012,
+      "margin": 0.012
+    },
+    "independent_test": {
+      "samples": 48,
+      "correct_hints": 19,
+      "incorrect_hints": 0,
+      "abstentions": 29,
+      "unknown": 20,
+      "unknown_accepted": 0
+    },
+    "serialized_profile_bytes": 152525,
+    "limitations": "Single-author pilot; only explicit manual suggestions; no automatic replacement; actual local user needs own calibration."
+  },
+  "regression": {
+    "source_commit": "e30f8bd3457aeb14b1f7257a78cf50ab1ac2977f",
+    "previous_helpers": 142,
+    "exemplar": 28,
+    "tiny_ctc": 15,
+    "personal_ui_adapter": 27,
+    "total": 212,
+    "failed": 0,
+    "scope": "Actual repository JS source executed with minimal adapters, not Node/WebView or Android instrumentation."
+  }
+}
