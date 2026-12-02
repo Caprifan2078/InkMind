@@ -75,7 +75,10 @@ def score(rows, predictions):
             cs,cd,ci=align(chars," ".join(pred))
             c["character_errors"]=cs+cd+ci
             c["reference_characters"]=len(chars)
-        for group in ("all",r["kind"],r["kind"]+"/"+r["style"]):
+        keys=["all",r["kind"],r["kind"]+"/"+r["style"]]
+        if r.get("source_revision") and len(ref)==1:
+            keys.extend(["word/"+ref[0],"writer/"+r["writer_id"]])
+        for group in keys:
             groups[group].update(c)
     return {k:dict(c,coverage=c["processed_words"]/c["reference_words"],full_corpus_wer=(c["substitutions"]+c["deletions"]+c["insertions"]+c["unprocessed_words"])/c["reference_words"],not_recognized_words=c["substitutions"]+c["deletions"]+c["unprocessed_words"],incorrect_words=c["substitutions"]+c["deletions"],wer=(c["substitutions"]+c["deletions"]+c["insertions"])/c["processed_words"] if c["processed_words"] else None,cer=c["character_errors"]/c["reference_characters"] if c["reference_characters"] else None) for k,c in groups.items()}
 
