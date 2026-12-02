@@ -1,6 +1,7 @@
-name: Russian ink benchmark
+name: InkMind handwriting benchmark
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: ['app/**', 'tests/**', '.github/workflows/ink-benchmark.yml']
   workflow_dispatch:
 concurrency:
