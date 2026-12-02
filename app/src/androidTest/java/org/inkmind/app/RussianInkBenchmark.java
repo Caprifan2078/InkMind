@@ -30,7 +30,31 @@ public class RussianInkBenchmark {
                 st.addPoint(Ink.Point.create(10,10,0));
                 st.addPoint(Ink.Point.create(20,40,100));
                 Ink input = Ink.builder().addStroke(st.build()).build();
+                // Performance only: synthetic stroke, never accuracy.
+                long[] samples=new long[40];
+                long cpuStart=android.os.Process.getElapsedCpuTime();
+                android.os.Debug.MemoryInfo before=new android.os.Debug.MemoryInfo();
+                android.os.Debug.getMemoryInfo(before);
+                long coldStart=android.os.SystemClock.elapsedRealtimeNanos();
                 assertNotNull(Tasks.await(recognizer.recognize(input),60,TimeUnit.SECONDS));
+                long coldMs=(android.os.SystemClock.elapsedRealtimeNanos()-coldStart)/1000000;
+                for(int i=0;i<samples.length;i++){
+                    long start=android.os.SystemClock.elapsedRealtimeNanos();
+                    assertNotNull(Tasks.await(recognizer.recognize(input),60,TimeUnit.SECONDS));
+                    samples[i]=(android.os.SystemClock.elapsedRealtimeNanos()-start)/1000000;
+                }
+                android.os.Debug.MemoryInfo after=new android.os.Debug.MemoryInfo();
+                android.os.Debug.getMemoryInfo(after);
+                java.util.Arrays.sort(samples);
+                JSONObject perf=new JSONObject().put("scope","synthetic stroke; warm recognizer; not accuracy")
+                    .put("requests",samples.length).put("cold_ms",coldMs)
+                    .put("warm_p50_ms",samples[19]).put("warm_p95_ms",samples[37])
+                    .put("warm_max_ms",samples[39]).put("process_cpu_ms",android.os.Process.getElapsedCpuTime()-cpuStart)
+                    .put("pss_before_kib",before.getTotalPss()).put("pss_after_kib",after.getTotalPss());
+                try (Writer out=new OutputStreamWriter(new FileOutputStream(new File(dir,"russian-ink-performance.json")),StandardCharsets.UTF_8)){
+                    out.write(perf.toString());
+                }
+                android.util.Log.i("InkBenchmark",perf.toString());
                 return;
             }
             try (BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(corpus),StandardCharsets.UTF_8));
