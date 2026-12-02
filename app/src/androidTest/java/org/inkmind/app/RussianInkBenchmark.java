@@ -257,4 +257,58 @@ public class RussianInkBenchmark {
         } finally {inst.runOnMainSync(activity::finish);}
     }
 
+    @Test public void testReviewUiPreservesEdits() throws Exception {
+        android.app.Instrumentation inst=InstrumentationRegistry.getInstrumentation();
+        MainActivity activity=(MainActivity)inst.startActivitySync(new android.content.Intent(inst.getTargetContext(),MainActivity.class)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            java.util.concurrent.atomic.AtomicReference<android.webkit.WebView> view=new java.util.concurrent.atomic.AtomicReference<>();
+            inst.runOnMainSync(()->{
+                android.view.ViewGroup root=activity.findViewById(android.R.id.content);
+                view.set((android.webkit.WebView)root.getChildAt(0));
+            });
+            android.webkit.WebView web=view.get();assertNotNull(web);
+            long deadline=android.os.SystemClock.elapsedRealtime()+30000;
+            while(!"true".equals(evaluate(inst,web,"Boolean(typeof showReview==='function' && typeof state!=='undefined' && state && document.readyState==='complete')"))){
+                assertTrue("Editor did not start",android.os.SystemClock.elapsedRealtime()<deadline);Thread.sleep(100);
+            }
+            // Controlled UI fixture; deliberately not an accuracy test or personal note.
+            String script="(()=>{const make=(candidates)=>({candidates,strokes:[{tool:'pen',color:'#223366',width:2,points:[[15,20,0,.5],[28,10,5,.5],[40,30,10,.5],[50,15,20,.5]]}],width:60,height:40});"
+                +"const lines=[make(['Первая строка','Первая строчка']),make(['Цена 15 рублей','Цена 150 рублей']),make(['Третья строка','Третья строчка'])];"
+                +"showReview({items:[{id:'review-fixture',number:1,lines}],note:'not-a-real-note',total:3,started:performance.now(),lang:'ru',rules:[]});"
+                +"const content=document.getElementById('modalContent'),area=content.querySelector('textarea');"
+                +"const select=content.querySelector('select[data-ink-review-line=\"1\"]');"
+                +"if(!area||!select)return false;"
+                +"area.value='Моя первая правка\\nЦена 15 рублей\\nМоя третья правка';area.dispatchEvent(new Event('input',{bubbles:true}));"
+                +"select.value='1';select.dispatchEvent(new Event('change',{bubbles:true}));"
+                +"if(area.value!=='Моя первая правка\\nЦена 150 рублей\\nМоя третья правка')return false;"
+                +"if(lines[1].choice!==1)return false;"
+                +"area.blur();content.querySelectorAll('details').forEach(x=>{if(x.querySelector('select'))x.open=true});"
+                +"const original=content.querySelector('details[data-ink-original]');if(!original)return false;original.open=true;"
+                +"window.__reviewUiTest={textPreserved:true,selected:lines[1].choice};return true})()";
+            assertEquals("true",evaluate(inst,web,script));
+            // Opening details schedules canvas creation; wait for its actual rendered DOM.
+            deadline=android.os.SystemClock.elapsedRealtime()+5000;
+            while(!"true".equals(evaluate(inst,web,"Boolean(document.querySelector('#modalContent details[data-ink-original] canvas'))"))){
+                assertTrue("Original preview not rendered",android.os.SystemClock.elapsedRealtime()<deadline);Thread.sleep(50);
+            }
+            String metrics="JSON.stringify((()=>{const dialog=document.getElementById('modal'),r=dialog.getBoundingClientRect(),c=dialog.querySelector('canvas'),s=dialog.querySelector('select[data-ink-review-line=\"1\"]');return {textPreserved:window.__reviewUiTest.textPreserved,selected:window.__reviewUiTest.selected,viewport:innerWidth,dialogWidth:r.width,dialogHeight:r.height,screenFit:r.left>=-1&&r.right<=innerWidth+1&&r.top>=-1&&r.bottom<=innerHeight+1,canvasWidth:c.width,canvasHeight:c.height,selection:s.value}})())";
+            Object raw=new JSONTokener(evaluate(inst,web,metrics)).nextValue();
+            assertTrue(raw instanceof String);JSONObject report=new JSONObject((String)raw);
+            assertTrue("Dialog extends outside viewport",report.getBoolean("screenFit"));
+            assertTrue(report.getInt("canvasWidth")>1&&report.getInt("canvasHeight")>1);
+            assertEquals("1",report.getString("selection"));
+            inst.waitForIdleSync();
+            android.graphics.Bitmap screenshot=inst.getUiAutomation().takeScreenshot();
+            assertNotNull("Screenshot unavailable",screenshot);
+            try(FileOutputStream out=new FileOutputStream(new File(inst.getTargetContext().getFilesDir(),"ink-review-ui.png"))){
+                assertTrue(screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out));
+            }finally{screenshot.recycle();}
+            try(Writer writer=new OutputStreamWriter(new FileOutputStream(new File(inst.getTargetContext().getFilesDir(),"ink-review-ui.json")),StandardCharsets.UTF_8)){
+                writer.write(report.toString());
+            }
+            evaluate(inst,web,"document.getElementById('modal').close();true");
+        } finally {inst.runOnMainSync(activity::finish);}
+    }
+
 }

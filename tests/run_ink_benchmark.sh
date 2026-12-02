@@ -23,7 +23,7 @@ else
   adb shell run-as org.inkmind.app rm -f files/russian-ink.jsonl
 fi
 # Run each test in a fresh instrumentation process, retain evidence even if one crashes.
-adb shell run-as org.inkmind.app rm -f files/russian-ink-results.jsonl files/russian-ink-performance.json files/russian-ink-bridge.json files/english-ink-results.jsonl files/english-ink-performance.json
+adb shell run-as org.inkmind.app rm -f files/russian-ink-results.jsonl files/russian-ink-performance.json files/russian-ink-bridge.json files/english-ink-results.jsonl files/english-ink-performance.json files/ink-review-ui.png files/ink-review-ui.json
 status=0
 run_case() {
   local name="$1" method="$2" attempt log command_ok
@@ -46,6 +46,7 @@ run_case() {
         russian) adb shell run-as org.inkmind.app rm -f files/russian-ink-results.jsonl files/russian-ink-performance.json ;;
         english) adb shell run-as org.inkmind.app rm -f files/english-ink-results.jsonl files/english-ink-performance.json ;;
         bridge) adb shell run-as org.inkmind.app rm -f files/russian-ink-bridge.json ;;
+        review) adb shell run-as org.inkmind.app rm -f files/ink-review-ui.png files/ink-review-ui.json ;;
       esac
       sleep 15
     else
@@ -91,6 +92,9 @@ else
 fi
 run_case bridge testNativeBridgeAndWarmClient
 pull_result russian-ink-bridge.json bridge.json || status=1
+run_case review testReviewUiPreservesEdits
+pull_result ink-review-ui.png review-ui.png || status=1
+pull_result ink-review-ui.json review-ui.json || status=1
 # Report actual vocabulary coverage independently from overall recognition accuracy.
 for lang in russian english; do
   corpus="tests/corpus/$lang-ink.jsonl"
