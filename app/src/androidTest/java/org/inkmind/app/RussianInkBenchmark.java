@@ -1,6 +1,8 @@
 package org.inkmind.app;
 
-import android.test.InstrumentationTestCase;
+import androidx.test.platform.app.InstrumentationRegistry;
+import org.junit.Test;
+import static org.junit.Assert.*;
 import com.google.android.gms.tasks.Tasks;
 import com.google.mlkit.common.model.DownloadConditions;
 import com.google.mlkit.common.model.RemoteModelManager;
@@ -10,9 +12,9 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 
-public class RussianInkBenchmark extends InstrumentationTestCase {
-    public void testRecognition() throws Exception {
-        File dir = getInstrumentation().getTargetContext().getFilesDir();
+public class RussianInkBenchmark {
+    @Test public void testRecognition() throws Exception {
+        File dir = InstrumentationRegistry.getInstrumentation().getTargetContext().getFilesDir();
         File corpus = new File(dir,"russian-ink.jsonl");
         File output = new File(dir,"russian-ink-results.jsonl");
         DigitalInkRecognitionModelIdentifier id = DigitalInkRecognitionModelIdentifier.fromLanguageTag("ru");
