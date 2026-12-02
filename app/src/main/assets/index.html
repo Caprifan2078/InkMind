@@ -1422,8 +1422,36 @@ $('addAttachment').onclick=()=>$('attachmentInput').click();$('attachmentInput')
 function assetBlob(a){return new Blob([dataBytes(a.data)],{type:a.type})}
 function previewAsset(a){let div=el('div');if(isImage(a)){let img=el('img',undefined,'assetpreview');img.src=a.data;img.alt=a.name;div.append(img)}else if(isText(a)){try{div.append(el('pre',decodeText(a),'assettext'))}catch(e){div.append(el('p',e.message))}}else div.append(el('p','Этот формат хранится в оригинале. Скачайте его для открытия во внешнем приложении.'));div.append(btn('Скачать оригинал',()=>download(assetBlob(a),a.name)));ask(a.name,div,()=>true);$('modalOk').classList.add('hidden')}
 function findAsset(p){if(!p?.worksheet||!state)return null;for(let n of state.notes){let a=attachments(n).find(a=>a.id===p.worksheet);if(a)return a}return null}
-function loadImage(a){if(!a||!isImage(a))return Promise.reject(Error('Формат изображения не поддерживается'));let cached=imageCache.get(a.id);if(cached&&cached.data===a.data){imageCache.delete(a.id);imageCache.set(a.id,cached);return cached.promise}let img=new Image(),entry={data:a.data,img,ready:false};entry.promise=new Promise((ok,no)=>{img.onload=()=>{if(!img.naturalWidth||!img.naturalHeight||img.naturalWidth*img.naturalHeight>25000000){imageCache.delete(a.id);no(Error('Изображение слишком большое: до 25 Мп'));return}entry.ready=true;ok(img);if(curPage()&&curPage().worksheet===a.id){invalidate();draw()}};img.onerror=()=>{imageCache.delete(a.id);no(Error('Не удалось декодировать изображение'))};img.src=a.data});imageCache.set(a.id,entry);while(imageCache.size>3)imageCache.delete(imageCache.keys().next().value);return entry.promise}
-function worksheetImage(p){let a=findAsset(p);if(!a)return null;let entry=imageCache.get(a.id);if(entry?.ready&&entry.data===a.data)return entry.img;loadImage(a).catch(e=>{if(curPage()===p)status(e.message)});return null}
+function loadImage(a){
+ if(!a||!isImage(a))return Promise.reject(Error('Формат изображения не поддерживается'));
+ let cached=imageCache.get(a.id);
+ if(cached&&cached.data===a.data){imageCache.delete(a.id);imageCache.set(a.id,cached);return cached.promise}
+ const img=new Image(),entry={data:a.data,img,ready:false,error:null};
+ entry.promise=new Promise((ok,no)=>{
+   const fail=message=>{entry.error=Error(message);entry.img=null;no(entry.error)};
+   img.onload=()=>{
+     if(!img.naturalWidth||!img.naturalHeight||img.naturalWidth*img.naturalHeight>25000000){fail('Изображение слишком большое: до 25 Мп');return}
+     entry.ready=true;ok(img);
+     if(imageCache.get(a.id)===entry&&findAsset(curPage())?.data===entry.data&&curPage()?.worksheet===a.id){invalidate();draw()}
+   };
+   img.onerror=()=>fail('Не удалось декодировать изображение');
+ });
+ imageCache.set(a.id,entry);while(imageCache.size>3)imageCache.delete(imageCache.keys().next().value);
+ img.src=a.data;
+ return entry.promise;
+}
+function worksheetImage(p){
+ const a=findAsset(p);if(!a)return null;
+ const entry=imageCache.get(a.id);
+ if(entry?.data===a.data){
+   if(entry.ready)return entry.img;
+   if(entry.error)return null;
+   // Pending requests already have a completion handler; avoid one per frame.
+   return null;
+ }
+ loadImage(a).catch(e=>{if(curPage()===p&&findAsset(p)?.data===a.data)status(e.message)});
+ return null;
+}
 async function createWorksheet(a,n=current()){try{let img=await loadImage(a);if(!state.notes.includes(n)||!attachments(n).some(x=>x.id===a.id))throw Error('Материал удалён');let scale=Math.min(1600/img.naturalWidth,2200/img.naturalHeight,Math.max(1,800/img.naturalWidth)),iw=Math.max(1,Math.round(img.naturalWidth*scale)),ih=Math.max(1,Math.round(img.naturalHeight*scale));let p=page();p.width=Math.max(800,iw);p.height=Math.max(1000,ih);p.worksheet=a.id;p.worksheetW=iw;p.worksheetH=ih;p.paper='blank';n.pages.push(p);n.updated=now();selectNote(n.id);goto(n.pages.length-1);setView('write');changed();status('Лист задания создан. Пишите поверх оригинала.')}catch(e){status(e.message)}}
 // Keep assets referenced by pages; destructive deletion is blocked.
 function removeAsset(n,a){if(recoverablePage(n)&&(lastDeletedPage.page.worksheet===a.id||materialIds(lastDeletedPage.page).includes(a.id))){status('Файл нужен для восстановления удалённой страницы. Восстановите страницу или закройте приложение перед удалением файла.');return false;}if(n.pages.some(p=>p.worksheet===a.id||materialIds(p).includes(a.id))){status('Файл используется на странице. Сначала уберите его из книги или удалите рабочий лист.');return false}if(!confirm('Удалить вложение «'+a.name+'»?'))return false;n.attachments=attachments(n).filter(x=>x.id!==a.id);imageCache.delete(a.id);changed();renderMaterials();renderTimeline();return true}
@@ -1542,7 +1570,7 @@ function portableBase(n){return 'InkMind/'+folderSegments(state.folders.find(f=>
 async function extractMaterials(n){let out=new Map();for(let id of new Set(n.pages.flatMap(materialIds))){let a=attachments(n).find(x=>x.id===id);if(!a)continue;try{if(officeKind(a))out.set(id,await openOffice(a));else if(isText(a))out.set(id,{blocks:[{kind:'p',text:decodeText(a)}],truncated:false})}catch(e){out.set(id,{blocks:[{kind:'p',text:'[Встроенное чтение не удалось: '+e.message+']'}],truncated:true})}}return out}
 async function portableArchive(notes,folders){let entries=archiveEntries(notes,folders);for(let n of notes){let base=portableBase(n);entries.push([base+'lecture.docx',new Uint8Array(await docx([n],await extractMaterials(n),true).arrayBuffer())])}let result=zip(entries);if(result.size>zipLimits.library)throw Error('Архив превышает 150 МБ. Экспортируйте библиотеку по предметам.');return result}
 async function prepareBookPrint(notes){let area=$('printArea');area.replaceChildren();for(let n of notes){let cache=await extractMaterials(n);for(let [i,p] of n.pages.entries()){let d=el('section',undefined,'printpage');d.append(el('h2',n.title),el('div','Страница '+(i+1)));for(let id of materialIds(p)){let a=attachments(n).find(x=>x.id===id);if(!a)continue;d.append(el('h3',a.name));if(isImage(a)){let img=el('img');img.src=a.data;d.append(img)}else if(cache.has(id))renderOfficeBlocks(d,cache.get(id));else d.append(el('p','Оригинальный файл доступен в материалах. Для печати самого PDF создайте рабочий лист.'))}if(p.strokes.length||objects(p).length||p.worksheet){let img=el('img');img.src=pagePNG(p);d.append(img)}if(p.text)d.append(el('p',p.text));area.append(d)}for(let a of attachments(n)){if(n.pages.some(p=>p.worksheet===a.id||materialIds(p).includes(a.id)))continue;let d=el('section',undefined,'printpage');d.append(el('h2',n.title),el('h3',a.name));if(isImage(a)){let img=el('img');img.src=a.data;d.append(img)}else if(isText(a)){try{d.append(el('p',decodeText(a)))}catch(e){d.append(el('p',e.message))}}else d.append(el('p','Оригинал хранится в материалах.'));area.append(d)}}}
-async function replaceLibrary(s){if(audioCapture.busy())throw Error('Сначала завершите аудиозапись.');if(!valid(s))throw Error('Некорректная библиотека');if(!db)throw Error('Локальное хранилище недоступно');let candidate={folders:s.folders,notes:s.notes,dictionary:typeof s.dictionary==='string'?s.dictionary.slice(0,150000):''};let layout=document.querySelector('.layout');layout.inert=true;try{clearTimeout(saveTimer);await saveQueue.catch(()=>{});await dbWrite(candidate);lastDeletedPage=null;state=candidate;saveRevision++;savedRevision=saveRevision;fi=state.folders[0]?.id;ni=state.notes.find(n=>n.folderId===fi)?.id||state.notes[0]?.id;if(ni)fi=current().folderId;pi=0;undo=[];redo=[];drawing=null;render();rememberPosition();$('saveState').textContent='✓ Сохранено локально'}catch(e){if(savedRevision!==saveRevision)await save();throw e}finally{layout.inert=false}}
+async function replaceLibrary(s){if(audioCapture.busy())throw Error('Сначала завершите аудиозапись.');if(!valid(s))throw Error('Некорректная библиотека');if(!db)throw Error('Локальное хранилище недоступно');let candidate={folders:s.folders,notes:s.notes,dictionary:typeof s.dictionary==='string'?s.dictionary.slice(0,150000):''};let layout=document.querySelector('.layout');layout.inert=true;try{clearTimeout(saveTimer);await saveQueue.catch(()=>{});await dbWrite(candidate);lastDeletedPage=null;imageCache.clear();state=candidate;saveRevision++;savedRevision=saveRevision;fi=state.folders[0]?.id;ni=state.notes.find(n=>n.folderId===fi)?.id||state.notes[0]?.id;if(ni)fi=current().folderId;pi=0;undo=[];redo=[];drawing=null;render();rememberPosition();$('saveState').textContent='✓ Сохранено локально'}catch(e){if(savedRevision!==saveRevision)await save();throw e}finally{layout.inert=false}}
 async function readLibraryFile(f){if(f.size>zipLimits.library)throw Error('Файл больше 150 МБ');if(/\.zip$/i.test(f.name)){let z=indexZip(new Uint8Array(await f.arrayBuffer()));return JSON.parse(new TextDecoder().decode(await zipPart(z,'library.json',zipLimits.library)))}return JSON.parse(await f.text())}
 $('bookTab').onclick=()=>setView('book');$('bookPrev').onclick=()=>goto(pi-1);$('bookNext').onclick=()=>goto(pi+1);$('bookWrite').onclick=()=>setView('write');$('bookAdd').onclick=()=>{setView('files');status('Выберите материал и нажмите «В книгу».')};
 
