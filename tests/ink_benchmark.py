@@ -85,6 +85,40 @@ def score(rows, predictions):
             groups[group].update(c)
     return {k:dict(c,coverage=c["processed_words"]/c["reference_words"],full_corpus_wer=(c["substitutions"]+c["deletions"]+c["insertions"]+c["unprocessed_words"])/c["reference_words"],not_recognized_words=c["substitutions"]+c["deletions"]+c["unprocessed_words"],incorrect_words=c["substitutions"]+c["deletions"],wer=(c["substitutions"]+c["deletions"]+c["insertions"])/c["processed_words"] if c["processed_words"] else None,cer=c["character_errors"]/c["reference_characters"] if c["reference_characters"] else None) for k,c in groups.items()}
 
+def diagnostics(rows,predictions):
+    """Exact sample and oracle candidate coverage, not automatic accuracy.
+    Every variant is scored on the same unique source records.
+    """
+    modes={"baseline"}
+    for p in predictions.values():
+        modes.update(p.get("variants",{}))
+    report={}
+    for mode in sorted(modes):
+        c=collections.Counter()
+        for k,r in rows.items():
+            ref=words(r["text"],r.get("language","ru"))
+            if not ref: continue
+            c["samples"]+=1
+            base=predictions.get(k,{})
+            p=base if mode=="baseline" else base.get("variants",{}).get(mode,{})
+            if "prediction" not in p or "error" in p:
+                c["unprocessed_samples"]+=1
+                continue
+            c["processed_samples"]+=1
+            actual=prediction_words(p["prediction"])
+            c["exact_top1"]+=actual==ref
+            if r.get("language","ru")=="ru":
+                c["ru_samples"]+=1
+                c["exact_yo_optional"]+=[w.replace("ё","е") for w in actual]==[w.replace("ё","е") for w in ref]
+            candidates=p.get("candidates",[p["prediction"]])[:5]
+            c["exact_top5_oracle"]+=any(prediction_words(x)==ref for x in candidates)
+            c["ms"]+=p.get("ms",0)
+        if c["samples"]:
+            report[mode]=dict(c,exact_top1_rate=c["exact_top1"]/c["samples"],
+              exact_top5_oracle_rate=c["exact_top5_oracle"]/c["samples"],
+              scope="Top5 is availability of the right answer, not automatic accuracy; ё-optional is supplementary")
+    return report
+
 def selftest():
     assert align(["а","б"],["а","в"])==(1,0,0)
     assert align(["а","б"],["а"])==(0,1,0)
@@ -109,6 +143,10 @@ def selftest():
     eng=score(en,{"e":{"prediction":"Hello мир"}})["language/en"]
     assert eng["reference_words"]==2 and eng["substitutions"]==1 and eng["wer"]==0.5
     assert words("English 2026", "en")==["english","2026"]
+    d=diagnostics(tiny,{"x":{"prediction":"рама","candidates":["рама","мама"],"variants":{"gap60":{"prediction":"мама","candidates":["мама"]}}}})
+    assert d["baseline"]["exact_top1"]==0 and d["baseline"]["exact_top5_oracle"]==1
+    assert d["gap60"]["exact_top1"]==1
+    assert diagnostics(tiny,{})["baseline"]["unprocessed_samples"]==1
     print(json.dumps(result,ensure_ascii=False))
 
 if __name__=="__main__":
@@ -122,5 +160,9 @@ if __name__=="__main__":
     else:
         rows=load(a.corpus)
         assert validate(rows)==a.expected, "Wrong corpus word count"
-        if a.predictions: print(json.dumps(score(rows,load(a.predictions)),ensure_ascii=False,indent=2))
+        if a.predictions:
+            preds=load(a.predictions)
+            result=score(rows,preds)
+            result["diagnostics"]=diagnostics(rows,preds)
+            print(json.dumps(result,ensure_ascii=False,indent=2))
         else: print("Corpus validated:",a.expected)
