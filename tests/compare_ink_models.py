@@ -36,9 +36,13 @@ def main():
     for protocol in ("writer_holdout","writer_and_word_holdout"):
         trained=training[protocol]
         learned=load(a.neural/(protocol+"-predictions.jsonl"))
-        held={k:r for k,r in source.items() if r["writer_id"] in trained["test_writers"] and
-            (not trained["heldout_texts"] or normalize(r["text"]) in trained["heldout_texts"])}
-        assert held and set(learned)==set(held)
+        # Reconstruct the exact selected records, not all sentences containing an unseen word.
+        ids=trained["test_ids"]
+        assert len(ids)==len(set(ids)) and set(ids)==set(learned) and set(ids)<=set(source)
+        held={k:source[k] for k in ids}
+        assert held and all(r["writer_id"] in trained["test_writers"] for r in held.values())
+        unseen=set(trained["heldout_words"])
+        assert not unseen or all(unseen & set(normalize(r["text"]).split()) for r in held.values())
         assert not set(trained["train_writers"])&set(trained["test_writers"])
         assert not set(trained["validation_writers"])&set(trained["test_writers"])
         before=metric(held,baseline);after=metric(held,learned)
