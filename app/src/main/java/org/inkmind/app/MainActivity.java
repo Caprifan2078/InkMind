@@ -156,7 +156,7 @@ public class MainActivity extends Activity {
                         runRecognition(token,requestId,cached,input,context);
                         return;
                     }
-                    RemoteModelManager.getInstance().isModelDownloaded(m).addOnSuccessListener(ready -> {
+                    try { RemoteModelManager.getInstance().isModelDownloaded(m).addOnSuccessListener(ready -> {
                         if (!recognitionGate.isActive(token)) return;
                         if (!ready) {
                             finishRecognition(token,requestId,false,null,"Сначала загрузите модель выбранного языка.");
@@ -169,6 +169,7 @@ public class MainActivity extends Activity {
                         } catch(Exception e) { finishRecognition(token,requestId,false,null,e.getMessage()); }
                     }).addOnFailureListener(e -> finishRecognition(token,requestId,false,null,e.getMessage()))
                       .addOnCanceledListener(() -> finishRecognition(token,requestId,false,null,"Проверка модели отменена"));
+                    } catch(Exception e) { finishRecognition(token,requestId,false,null,e.getMessage()); }
                 });
             } catch(Exception e) { finishRecognition(token,requestId,false,null,e.getMessage()); }
                 }).addOnFailureListener(e -> finishRecognition(token,requestId,false,null,e.getMessage()))
@@ -302,5 +303,6 @@ public class MainActivity extends Activity {
         if(r==102)finishExport(c,d);
     }
     @Override protected void onPause(){if(web!=null)web.evaluateJavascript("window.inkJournalLock && window.inkJournalLock(); window.inkFlush && window.inkFlush()",null);super.onPause();}
+    @Override protected void onStop(){if(!recognitionGate.isBusy()){recognitionHandler.removeCallbacks(expireRecognizer);recognitionClients.clear();}super.onStop();}
     @Override protected void onDestroy(){recognitionGate.close();recognitionHandler.removeCallbacks(expireRecognizer);recognitionClients.clear();if(speech!=null)speech.destroy();if(chooser!=null)chooser.onReceiveValue(null);if(pendingMic!=null)pendingMic.deny();if(web!=null){web.removeJavascriptInterface("InkNative");web.destroy();web=null;}clearExport();exportExecutor.shutdownNow();pdfExecutor.shutdownNow();super.onDestroy();}
 }
