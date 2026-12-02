@@ -257,6 +257,90 @@ public class RussianInkBenchmark {
         } finally {inst.runOnMainSync(activity::finish);}
     }
 
+    /** Reject uniform/blank content independently of status/navigation bars. */
+    private int[] screenshotContrast(android.graphics.Bitmap bitmap, android.graphics.Rect area) {
+        int left=Math.max(0,area.left),top=Math.max(0,area.top);
+        int right=Math.min(bitmap.getWidth(),area.right),bottom=Math.min(bitmap.getHeight(),area.bottom);
+        int[] bins=new int[16];int total=0;
+        for(int y=top;y<bottom;y+=3)for(int x=left;x<right;x+=3){
+            int p=bitmap.getPixel(x,y);
+            int luma=(77*android.graphics.Color.red(p)+150*android.graphics.Color.green(p)+29*android.graphics.Color.blue(p))>>8;
+            bins[luma>>4]++;total++;
+        }
+        int populated=0,dominant=0,low=16,high=-1;
+        for(int i=0;i<bins.length;i++){
+            dominant=Math.max(dominant,bins[i]);
+            if(bins[i]>=Math.max(3,total/2000)){populated++;low=Math.min(low,i);high=i;}
+        }
+        return new int[]{total,dominant,populated,high-low};
+    }
+
+    private boolean hasRenderedContent(int[] stats){
+        return stats[0]>100 && stats[0]-stats[1]>=Math.max(20,stats[0]/100) && stats[2]>=3 && stats[3]>=4;
+    }
+
+    private android.graphics.Bitmap captureReview(android.app.Instrumentation inst,MainActivity activity,
+            android.webkit.WebView web,JSONObject report) throws Exception {
+        java.util.concurrent.CountDownLatch visual=new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicReference<android.graphics.Rect> bounds=new java.util.concurrent.atomic.AtomicReference<>();
+        inst.runOnMainSync(()->{
+            int[] xy=new int[2];web.getLocationOnScreen(xy);
+            bounds.set(new android.graphics.Rect(xy[0],xy[1],xy[0]+web.getWidth(),xy[1]+web.getHeight()));
+            web.postVisualStateCallback(42,new android.webkit.WebView.VisualStateCallback(){
+                @Override public void onComplete(long requestId){web.invalidate();visual.countDown();}
+            });
+        });
+        assertTrue("WebView did not submit visual state",visual.await(10,TimeUnit.SECONDS));
+        long until=android.os.SystemClock.elapsedRealtime()+5000;
+        android.graphics.Bitmap last=null;
+        while(android.os.SystemClock.elapsedRealtime()<until){
+            inst.waitForIdleSync();Thread.sleep(150);
+            android.graphics.Bitmap current=inst.getUiAutomation().takeScreenshot();
+            if(current==null)continue;
+            if(last!=null)last.recycle();last=current;
+            int[] stats=screenshotContrast(current,bounds.get());
+            if(hasRenderedContent(stats)){
+                report.put("screenshotMethod","display").put("contrast",new JSONArray(stats));
+                return current;
+            }
+        }
+        // Keep a failed display frame as evidence. PixelCopy captures the actual
+        // Activity window surface, not a reconstruction or a mock HTML image.
+        if(last!=null){
+            try(FileOutputStream out=new FileOutputStream(new File(inst.getTargetContext().getFilesDir(),"ink-review-ui-blank.png"))){
+                last.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);
+            }finally{last.recycle();}
+        }
+        java.util.concurrent.atomic.AtomicReference<android.graphics.Bitmap> target=new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicInteger copyResult=new java.util.concurrent.atomic.AtomicInteger(-1);
+        java.util.concurrent.CountDownLatch copy=new java.util.concurrent.CountDownLatch(1);
+        inst.runOnMainSync(()->{
+            android.view.View decor=activity.getWindow().getDecorView();
+            int w=decor.getWidth(),h=decor.getHeight();
+            if(w<=0||h<=0||((long)w*h)>8000000){copy.countDown();return;}
+            android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(w,h,android.graphics.Bitmap.Config.ARGB_8888);
+            target.set(bitmap);
+            try{android.view.PixelCopy.request(activity.getWindow(),bitmap,result->{copyResult.set(result);copy.countDown();},
+                new android.os.Handler(android.os.Looper.getMainLooper()));}
+            catch(Exception e){copy.countDown();}
+        });
+        assertTrue("PixelCopy callback missing",copy.await(10,TimeUnit.SECONDS));
+        android.graphics.Bitmap window=target.get();
+        if(window==null||copyResult.get()!=android.view.PixelCopy.SUCCESS){
+            if(window!=null)window.recycle();
+            throw new AssertionError("Display capture blank; PixelCopy error "+copyResult.get());
+        }
+        int[] stats=screenshotContrast(window,new android.graphics.Rect(0,0,window.getWidth(),window.getHeight()));
+        report.put("screenshotMethod","window_pixelcopy").put("contrast",new JSONArray(stats));
+        if(!hasRenderedContent(stats)){
+            try(FileOutputStream out=new FileOutputStream(new File(inst.getTargetContext().getFilesDir(),"ink-review-ui-blank.png"))){
+                window.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);
+            }finally{window.recycle();}
+            throw new AssertionError("Both Android display and window capture lack visible content");
+        }
+        return window;
+    }
+
     @Test public void testReviewUiPreservesEdits() throws Exception {
         android.app.Instrumentation inst=InstrumentationRegistry.getInstrumentation();
         MainActivity activity=(MainActivity)inst.startActivitySync(new android.content.Intent(inst.getTargetContext(),MainActivity.class)
@@ -298,8 +382,7 @@ public class RussianInkBenchmark {
             assertTrue("Dialog extends outside viewport",report.getBoolean("screenFit"));
             assertTrue(report.getInt("canvasWidth")>1&&report.getInt("canvasHeight")>1);
             assertEquals("1",report.getString("selection"));
-            inst.waitForIdleSync();
-            android.graphics.Bitmap screenshot=inst.getUiAutomation().takeScreenshot();
+            android.graphics.Bitmap screenshot=captureReview(inst,activity,web,report);
             assertNotNull("Screenshot unavailable",screenshot);
             try(FileOutputStream out=new FileOutputStream(new File(inst.getTargetContext().getFilesDir(),"ink-review-ui.png"))){
                 assertTrue(screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out));
