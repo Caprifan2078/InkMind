@@ -113,3 +113,18 @@ assert.throws(()=>sample({strokes:[{tool:'pen',points:[[0,0,NaN]]}]},'слово
 assert.ok(!JSON.stringify(rec).includes('0.4'));
 assert.ok(source.includes('id="trainingExport"'));
 console.log('PASS: 18 verified export assertions; no automatic labels, no source modification');
+
+const local=vm.runInNewContext(range('function localLineInk(', 'function nextRecognition(')+'\nlocalLineInk');
+const originalLine={width:800,height:50,strokes:[{tool:'pen',points:[[100,240,1000,.4],[140,260,1020,.6]]},{tool:'pen',points:[[120,232,1030,.5]]}]};
+const beforeLocal=JSON.stringify(originalLine),cropped=local(originalLine);
+assert.equal(JSON.stringify(originalLine),beforeLocal);
+assert.equal(cropped.strokes.length,2);
+assert.equal(cropped.width,44);
+assert.equal(cropped.height,32);
+assert.deepEqual(JSON.parse(JSON.stringify(cropped.strokes[0].points[0])),[2,10,1000,.4]);
+assert.deepEqual(JSON.parse(JSON.stringify(cropped.strokes[1].points[0])),[22,2,1030,.5]);
+assert.equal(local({strokes:[]}),null);
+assert.equal(local({strokes:[{points:[[NaN,2,0]]}]}),null);
+assert.equal(local({strokes:[{points:[[1,2,0]]}]}).width,8);
+assert.ok(source.includes('line.candidates=candidates;line.retryWithoutContext=true'));
+console.log('PASS: 10 local line geometry and partial recognition retention assertions');
