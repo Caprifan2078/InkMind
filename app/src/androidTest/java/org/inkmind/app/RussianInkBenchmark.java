@@ -19,7 +19,7 @@ public class RussianInkBenchmark {
         File dir = InstrumentationRegistry.getInstrumentation().getTargetContext().getFilesDir();
         File corpus = new File(dir,prefix+"-ink.jsonl");
         File output = new File(dir,prefix+"-ink-results.jsonl");
-        DigitalInkRecognitionModelIdentifier id = DigitalInkRecognitionModelIdentifier.fromLanguageTag(language);
+        DigitalInkRecognitionModelIdentifier id = DigitalInkRecognitionModelIdentifier.fromLanguageTag(language.equals("en") ? "en-US" : language);
         assertNotNull(id);
         DigitalInkRecognitionModel model = DigitalInkRecognitionModel.builder(id).build();
         RemoteModelManager manager = RemoteModelManager.getInstance();
