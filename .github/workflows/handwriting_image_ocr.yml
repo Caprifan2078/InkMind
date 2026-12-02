@@ -1,0 +1,34 @@
+name: Russian 10000 words - image OCR research
+on:
+  pull_request:
+    paths: ['tests/handwriting_image_ocr.py', '.github/workflows/handwriting_image_ocr.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  image-ocr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OMP_THREAD_LIMIT: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install CPU research baseline
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-rus
+          python -m pip install 'huggingface_hub>=0.26,<2' 'Pillow>=10,<13' 'rapidfuzz>=3,<4'
+          tesseract --version
+      - name: Download only real handwritten subset
+        run: |
+          python - <<'PY'
+          from huggingface_hub import snapshot_download
+          snapshot_download("Omar-2002/ru_benchmark_data",repo_type="dataset",revision="6393ebdbe71b405057fb29f188e463b351151aa0",allow_patterns=["handwritten_real_data/**"],local_dir="/tmp/russian-ocr")
+          PY
+      - name: Offline local OCR benchmark (no source text or images uploaded)
+        run: python tests/handwriting_image_ocr.py /tmp/russian-ocr/handwritten_real_data russian-image-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: russian-image-ocr-metrics-only
+          path: russian-image-results/
