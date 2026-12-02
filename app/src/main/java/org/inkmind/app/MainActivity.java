@@ -33,6 +33,15 @@ public class MainActivity extends Activity {
     private SpeechRecognizer speech;
     private boolean voiceBusy;
     private final RecognitionGate recognitionGate = new RecognitionGate();
+    private final RecognitionClientCache<DigitalInkRecognizer> recognitionClients = new RecognitionClientCache<>();
+    private final android.os.Handler recognitionHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable expireRecognizer = () -> {
+        if (!recognitionGate.isBusy()) recognitionClients.clear();
+    };
+    private void scheduleRecognizerExpiry() {
+        recognitionHandler.removeCallbacks(expireRecognizer);
+        recognitionHandler.postDelayed(expireRecognizer, 15000L);
+    }
     private final java.util.concurrent.ExecutorService pdfExecutor=java.util.concurrent.Executors.newSingleThreadExecutor();
     private final java.util.concurrent.atomic.AtomicBoolean pdfBusy=new java.util.concurrent.atomic.AtomicBoolean(false);
     private static final String HOME="https://inkmind.local/index.html";
@@ -89,10 +98,21 @@ public class MainActivity extends Activity {
             }catch(Exception e){callback("inkLanguagesResult",false,e.getMessage());}
         }
         @JavascriptInterface public void modelStatus(String lang){try{DigitalInkRecognitionModel m=model(lang);RemoteModelManager.getInstance().isModelDownloaded(m).addOnSuccessListener(ready->callback("inkModelResult",true,lang+": "+(ready?"модель доступна офлайн":"модель не загружена"))).addOnFailureListener(e->callback("inkModelResult",false,e.getMessage()));}catch(Exception e){callback("inkModelResult",false,e.getMessage());}}
-        @JavascriptInterface public void deleteModel(String lang){try{RemoteModelManager.getInstance().deleteDownloadedModel(model(lang)).addOnSuccessListener(x->callback("inkModelResult",true,lang+": модель удалена")).addOnFailureListener(e->callback("inkModelResult",false,e.getMessage()));}catch(Exception e){callback("inkModelResult",false,e.getMessage());}}
+        @JavascriptInterface public void deleteModel(String lang){runOnUiThread(()->{
+            final long token=recognitionGate.acquire();
+            if(token==0){callback("inkModelResult",false,"Дождитесь окончания распознавания.");return;}
+            recognitionHandler.removeCallbacks(expireRecognizer);
+            recognitionClients.clear();
+            try{RemoteModelManager.getInstance().deleteDownloadedModel(model(lang))
+                .addOnCompleteListener(t->{recognitionGate.finish(token);callback("inkModelResult",t.isSuccessful(),t.isSuccessful()?lang+": модель удалена":"Не удалось удалить модель");});
+            }catch(Exception e){recognitionGate.finish(token);callback("inkModelResult",false,e.getMessage());}
+        });}
         private void recognitionReply(String id,boolean ok,JSONArray candidates,String error){try{JSONObject obj=new JSONObject();obj.put("id",id);if(candidates!=null)obj.put("candidates",candidates);if(error!=null)obj.put("error",error);callback("inkRecognitionV2Result",ok,obj.toString());}catch(JSONException e){callback("inkRecognitionV2Result",false,"{}");}}
         private void finishRecognition(long token, String id, boolean ok, JSONArray candidates, String error) {
-            if (recognitionGate.finish(token)) recognitionReply(id, ok, candidates, error);
+            if (recognitionGate.finish(token)) {
+                scheduleRecognizerExpiry();
+                recognitionReply(id, ok, candidates, error);
+            }
         }
         @JavascriptInterface public void recognizeV2(String requestId,String lang,String json,String preContext,double width,double height) {
             final long token = recognitionGate.acquire();
@@ -107,20 +127,19 @@ public class MainActivity extends Activity {
                 JSONArray strokes = new JSONArray(json);
                 Ink.Builder ink = Ink.builder();
                 int count = 0;
+                InkTimeline timeline = new InkTimeline();
                 if (strokes.length() > 20_000) throw new IllegalArgumentException("Слишком много штрихов");
                 for (int i=0; i<strokes.length(); i++) {
                     JSONArray points=strokes.getJSONObject(i).getJSONArray("points");
                     if (points.length()==0) continue;
                     Ink.Stroke.Builder st=Ink.Stroke.builder();
-                    long last=0;
                     for (int j=0; j<points.length(); j++) {
                         if (++count > 100_000) throw new IllegalArgumentException("Слишком много точек: разделите страницу");
                         JSONArray p=points.getJSONArray(j);
                         double x=p.getDouble(0), y=p.getDouble(1);
                         if (!Double.isFinite(x)||!Double.isFinite(y)||Math.abs(x)>1_000_000||Math.abs(y)>1_000_000)
                             throw new IllegalArgumentException("Некорректные координаты пера");
-                        last=Math.max(last,p.getLong(2));
-                        st.addPoint(Ink.Point.create((float)x,(float)y,last));
+                        st.addPoint(Ink.Point.create((float)x,(float)y,timeline.add(p.getLong(2))));
                     }
                     ink.addStroke(st.build());
                 }
@@ -129,31 +148,60 @@ public class MainActivity extends Activity {
                 String ctx=preContext==null?"":preContext.substring(Math.max(0,preContext.length()-20));
                 if (!ctx.isEmpty() && Character.isLowSurrogate(ctx.charAt(0))) ctx=ctx.substring(1);
                 RecognitionContext context=RecognitionContext.builder().setPreContext(ctx).setWritingArea(new WritingArea((float)width,(float)height)).build();
-                RemoteModelManager.getInstance().isModelDownloaded(m).addOnSuccessListener(ready -> {
-                    if (!ready) {
-                        finishRecognition(token,requestId,false,null,"Сначала загрузите модель выбранного языка.");
+                runOnUiThread(() -> {
+                    if (!recognitionGate.isActive(token)) return;
+                    recognitionHandler.removeCallbacks(expireRecognizer);
+                    DigitalInkRecognizer cached = recognitionClients.get(lang);
+                    if (cached != null) {
+                        runRecognition(token,requestId,cached,input,context);
                         return;
                     }
-                    try {
-                        DigitalInkRecognizer r=DigitalInkRecognition.getClient(DigitalInkRecognizerOptions.builder(m).build());
+                    RemoteModelManager.getInstance().isModelDownloaded(m).addOnSuccessListener(ready -> {
+                        if (!recognitionGate.isActive(token)) return;
+                        if (!ready) {
+                            finishRecognition(token,requestId,false,null,"Сначала загрузите модель выбранного языка.");
+                            return;
+                        }
                         try {
-                            r.recognize(input,context).addOnSuccessListener(result -> {
-                                JSONArray a=new JSONArray();
-                                try {
-                                    for(int i=0;i<Math.min(5,result.getCandidates().size());i++) a.put(result.getCandidates().get(i).getText());
-                                } finally {
-                                    try { r.close(); } finally { finishRecognition(token,requestId,true,a,null); }
-                                }
-                            }).addOnFailureListener(e -> {
-                                try { r.close(); } finally { finishRecognition(token,requestId,false,null,e.getMessage()); }
-                            }).addOnCanceledListener(() -> {
-                                try { r.close(); } finally { finishRecognition(token,requestId,false,null,"Распознавание отменено движком"); }
-                            });
-                        } catch(Exception e) { r.close(); throw e; }
-                    } catch(Exception e) { finishRecognition(token,requestId,false,null,e.getMessage()); }
+                            DigitalInkRecognizer r = recognitionClients.getOrCreate(lang,
+                                () -> DigitalInkRecognition.getClient(DigitalInkRecognizerOptions.builder(m).build()));
+                            runRecognition(token,requestId,r,input,context);
+                        } catch(Exception e) { finishRecognition(token,requestId,false,null,e.getMessage()); }
+                    }).addOnFailureListener(e -> finishRecognition(token,requestId,false,null,e.getMessage()))
+                      .addOnCanceledListener(() -> finishRecognition(token,requestId,false,null,"Проверка модели отменена"));
+                });
+            } catch(Exception e) { finishRecognition(token,requestId,false,null,e.getMessage()); }
                 }).addOnFailureListener(e -> finishRecognition(token,requestId,false,null,e.getMessage()))
                   .addOnCanceledListener(() -> finishRecognition(token,requestId,false,null,"Проверка модели отменена"));
             } catch(Exception e) { finishRecognition(token,requestId,false,null,e.getMessage()); }
+        }
+        private void runRecognition(long token,String requestId,DigitalInkRecognizer client,Ink input,RecognitionContext context) {
+            if (!recognitionGate.isActive(token)) return;
+            try {
+                client.recognize(input,context).addOnSuccessListener(result -> {
+                    if (!recognitionGate.isActive(token)) return;
+                    JSONArray candidates = new JSONArray();
+                    try {
+                        for (int i=0;i<Math.min(5,result.getCandidates().size());i++)
+                            candidates.put(result.getCandidates().get(i).getText());
+                        finishRecognition(token,requestId,true,candidates,null);
+                    } catch (Exception e) {
+                        recognitionClients.clear();
+                        finishRecognition(token,requestId,false,null,e.getMessage());
+                    }
+                }).addOnFailureListener(e -> {
+                    if (!recognitionGate.isActive(token)) return;
+                    recognitionClients.clear();
+                    finishRecognition(token,requestId,false,null,e.getMessage());
+                }).addOnCanceledListener(() -> {
+                    if (!recognitionGate.isActive(token)) return;
+                    recognitionClients.clear();
+                    finishRecognition(token,requestId,false,null,"Распознавание отменено движком");
+                });
+            } catch (Exception e) {
+                recognitionClients.clear();
+                finishRecognition(token,requestId,false,null,e.getMessage());
+            }
         }
         // Render one selected PDF page locally. No upload or external viewer required.
         @JavascriptInterface public void renderPdfPage(String b64,int pageNumber){
@@ -254,5 +302,5 @@ public class MainActivity extends Activity {
         if(r==102)finishExport(c,d);
     }
     @Override protected void onPause(){if(web!=null)web.evaluateJavascript("window.inkJournalLock && window.inkJournalLock(); window.inkFlush && window.inkFlush()",null);super.onPause();}
-    @Override protected void onDestroy(){recognitionGate.close();if(speech!=null)speech.destroy();if(chooser!=null)chooser.onReceiveValue(null);if(pendingMic!=null)pendingMic.deny();if(web!=null){web.removeJavascriptInterface("InkNative");web.destroy();web=null;}clearExport();exportExecutor.shutdownNow();pdfExecutor.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){recognitionGate.close();recognitionHandler.removeCallbacks(expireRecognizer);recognitionClients.clear();if(speech!=null)speech.destroy();if(chooser!=null)chooser.onReceiveValue(null);if(pendingMic!=null)pendingMic.deny();if(web!=null){web.removeJavascriptInterface("InkNative");web.destroy();web=null;}clearExport();exportExecutor.shutdownNow();pdfExecutor.shutdownNow();super.onDestroy();}
 }
