@@ -308,6 +308,13 @@ public class RussianInkBenchmark {
                 writer.write(report.toString());
             }
             evaluate(inst,web,"document.getElementById('modal').close();true");
+            // All-failed page still exposes its original ink and manual recovery.
+            String recovery="(()=>{const line={candidates:[],error:'Тестовый отказ',strokes:[{tool:'pen',points:[[10,10,0],[20,25,10]],color:'#223366',width:2}],width:50,height:40};"
+                +"showReview({items:[{id:'failed-fixture',number:1,lines:[line]}],note:'not-a-real-note',total:1,started:performance.now(),lang:'ru',rules:[]});"
+                +"const content=document.getElementById('modalContent'),area=content.querySelector('textarea'),check=content.querySelector('.reviewcard input[type=checkbox]');"
+                +"return Boolean(area&&area.value==='[не распознано]'&&check&&!check.checked&&content.querySelector('details[data-ink-original]')&&content.querySelector('[role=alert]'))})()";
+            assertEquals("true",evaluate(inst,web,recovery));
+            evaluate(inst,web,"document.getElementById('modal').close();true");
         } finally {inst.runOnMainSync(activity::finish);}
     }
 

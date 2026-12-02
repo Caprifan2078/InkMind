@@ -229,3 +229,13 @@ assert.ok(source.includes('enabled.checked=hasResults'));
 assert.ok(!source.includes("div.append(card);continue}let area=el('textarea')"));
 assert.ok(source.includes('for(const f of fields)f.dispose()'));
 console.log('PASS: 16 atomic review save and recovery checks');
+
+assert.ok(source.includes("validation.setAttribute('role','alert')"));
+assert.ok(source.includes("return reviewError((plan.page?"));
+const stressPages=Array.from({length:2000},(_,i)=>({id:String(i),text:'Original '+i}));
+const stressFields=stressPages.map((p,i)=>({item:{id:p.id,number:i+1,pageRef:p,oldText:p.text},text:'New '+i,enabled:true,raw:''}));
+assert.equal(planSave(stressPages,stressFields,true).patches.length,2000);
+stressFields[1999].text='[не распознано]';
+assert.equal(planSave(stressPages,stressFields,true).reason,'unresolved');
+assert.ok(stressPages.every((p,i)=>p.text==='Original '+i));
+console.log('PASS: 2000-page preflight stress, late failure and accessible validation checks');
