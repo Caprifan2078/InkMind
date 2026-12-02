@@ -13,11 +13,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 
 public class RussianInkBenchmark {
-    @Test public void testRecognition() throws Exception {
+    @Test public void testRecognition() throws Exception { testLanguage("ru","russian"); }
+    @Test public void testEnglishRecognition() throws Exception { testLanguage("en","english"); }
+    private void testLanguage(String language,String prefix) throws Exception {
         File dir = InstrumentationRegistry.getInstrumentation().getTargetContext().getFilesDir();
-        File corpus = new File(dir,"russian-ink.jsonl");
-        File output = new File(dir,"russian-ink-results.jsonl");
-        DigitalInkRecognitionModelIdentifier id = DigitalInkRecognitionModelIdentifier.fromLanguageTag("ru");
+        File corpus = new File(dir,prefix+"-ink.jsonl");
+        File output = new File(dir,prefix+"-ink-results.jsonl");
+        DigitalInkRecognitionModelIdentifier id = DigitalInkRecognitionModelIdentifier.fromLanguageTag(language);
         assertNotNull(id);
         DigitalInkRecognitionModel model = DigitalInkRecognitionModel.builder(id).build();
         RemoteModelManager manager = RemoteModelManager.getInstance();
@@ -46,12 +48,12 @@ public class RussianInkBenchmark {
                 android.os.Debug.MemoryInfo after=new android.os.Debug.MemoryInfo();
                 android.os.Debug.getMemoryInfo(after);
                 java.util.Arrays.sort(samples);
-                JSONObject perf=new JSONObject().put("scope","synthetic stroke; warm recognizer; not accuracy")
+                JSONObject perf=new JSONObject().put("language",language).put("scope","synthetic stroke; warm recognizer; not accuracy")
                     .put("requests",samples.length).put("cold_ms",coldMs)
                     .put("warm_p50_ms",samples[19]).put("warm_p95_ms",samples[37])
                     .put("warm_max_ms",samples[39]).put("process_cpu_ms",android.os.Process.getElapsedCpuTime()-cpuStart)
                     .put("pss_before_kib",before.getTotalPss()).put("pss_after_kib",after.getTotalPss());
-                try (Writer out=new OutputStreamWriter(new FileOutputStream(new File(dir,"russian-ink-performance.json")),StandardCharsets.UTF_8)){
+                try (Writer out=new OutputStreamWriter(new FileOutputStream(new File(dir,prefix+"-ink-performance.json")),StandardCharsets.UTF_8)){
                     out.write(perf.toString());
                 }
                 android.util.Log.i("InkBenchmark",perf.toString());
@@ -62,6 +64,7 @@ public class RussianInkBenchmark {
                 String line; int count=0;
                 while ((line=in.readLine())!=null) {
                     JSONObject row=new JSONObject(line);
+                    assertEquals(language,row.optString("language","ru"));
                     Ink.Builder ink=Ink.builder();
                     JSONArray strokes=row.getJSONArray("strokes");
                     for(int i=0;i<strokes.length();i++){
@@ -73,7 +76,7 @@ public class RussianInkBenchmark {
                         }
                         ink.addStroke(st.build());
                     }
-                    JSONObject result=new JSONObject().put("id",row.getString("id"));
+                    JSONObject result=new JSONObject().put("id",row.getString("id")).put("language",language);
                     long start=android.os.SystemClock.elapsedRealtime();
                     try {
                         RecognitionContext context=RecognitionContext.builder().setPreContext(row.optString("pre_context","")).setWritingArea(new WritingArea((float)row.getDouble("width"),(float)row.getDouble("height"))).build();
