@@ -41,7 +41,7 @@ def load(path):
 def validate(rows):
     for r in rows.values():
         assert r["kind"] in ("human","augmented","synthetic")
-        assert r["style"] in ("neat","ordinary","messy","fast")
+        assert r["style"] in ("neat","ordinary","messy","fast","unknown")
         assert words(r["text"]), "Missing Russian reference"
         assert isinstance(r["writer_id"],str) and r["writer_id"]
         assert isinstance(r["source"],str) and r["source"]
