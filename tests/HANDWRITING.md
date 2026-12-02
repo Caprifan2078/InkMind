@@ -23,3 +23,6 @@ The selected-ink button uses only selected live pen strokes in original order, i
 
 ## 0.26.9 review safety
 Choosing an alternative updates only generated lines that are still unchanged, preserves unrelated hand edits and refuses ambiguous changes without discarding text. History can restore the previous transcript only when the current transcript exactly matches the last applied result; the handwriting and history stay intact. Pure JS checks plus a real WebView UI test are included. This is a correction workflow improvement, not a change in ML Kit accuracy.
+
+## 0.27.0 explicit personal learning
+The review can propose lowercase RU/EN exact word substitutions only when one token per aligned line changed, surrounding text including numbers is unchanged, and edit distance is at most two. Users must explicitly check each rule and apply the review. Candidates are revalidated on commit; existing rules are never overwritten, conflicting proposals are excluded, and size limits are enforced. The dictionary remains local and uses the existing exact-match correction pipeline; ML Kit weights are not trained. Tests cover refusal, cancellation, stale drafts, opt-in and persistence after process restart.

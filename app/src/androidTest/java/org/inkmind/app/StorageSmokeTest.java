@@ -290,4 +290,25 @@ public final class StorageSmokeTest {
             evaluate(activity,"$('cancelModal').click();true");
         }finally{inst.runOnMainSync(activity::finish);}
     }
+    @Test public void personalDictionaryReview()throws Exception{
+        MainActivity activity=launch();
+        try{
+            ready(activity);
+            String fixture="window.__qaLearn=()=>{let p=curPage(),s={tool:'pen',points:[[10,10,0],[30,40,1]]};showReview({note:current().id,lang:'ru',correct:false,items:[{id:p.id,number:1,pageRef:p,oldText:p.text,lines:[{strokes:[s],candidates:['инфарматика 2026']}]}]});let a=document.querySelector('.reviewcard textarea');a.value='информатика 2026';a.dispatchEvent(new Event('input'));document.querySelector('.review-learning button').click();return !!document.querySelector('.learn-rule input')};state.dictionary='';window.__qaLearn()";
+            assertEquals("true",evaluate(activity,fixture));
+            assertEquals("true",evaluate(activity,"$('modalOk').click();state.dictionary===''"));
+            assertEquals("true",evaluate(activity,"window.__qaLearn();document.querySelector('.learn-rule input').click();$('modalOk').click();new Map(parseDictionary(state.dictionary)).get('инфарматика')==='информатика'"));
+            assertEquals("true",evaluate(activity,"state.dictionary='';window.__qaLearn();document.querySelector('.learn-rule input').click();document.querySelector('.reviewcard textarea').value='информатика 2027';$('modalOk').click();state.dictionary===''"));
+            assertEquals("true",evaluate(activity,"window.__qaLearn();document.querySelector('.learn-rule input').click();$('cancelModal').click();state.dictionary===''"));
+            assertEquals("true",evaluate(activity,"window.__qaLearn();document.querySelector('.learn-rule input').click();$('modalOk').click();correctText('инфарматика 2026',dictionaryRules('ru',true,false)).text==='информатика 2026'"));
+            await(activity,"document.getElementById('saveState').textContent.includes('Сохранено')");
+        }finally{inst.runOnMainSync(activity::finish);}
+    }
+    @Test public void personalDictionaryPersisted()throws Exception{
+        MainActivity activity=launch();
+        try{
+            ready(activity);
+            assertEquals("true",evaluate(activity,"new Map(parseDictionary(state.dictionary)).get('инфарматика')==='информатика'"));
+        }finally{inst.runOnMainSync(activity::finish);}
+    }
 }
