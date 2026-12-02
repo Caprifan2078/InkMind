@@ -54,6 +54,17 @@ jobs:
             /w_*/extra/выпей_times
             /w_*/extra/чаю
             /w_*/extra/чаю_times
+      - name: Prepare real handwriting and experimental neural training
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU-only neural training runtime
+        run: python3 -m pip install --disable-pip-version-check --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
+      - name: Train CTC character recognizer on actual pen trajectories
+        run: |
+          mkdir -p benchmark-output
+          python3 tests/import_tracked_words.py _tracked_words tests/corpus/russian-ink.jsonl | tee benchmark-output/corpus-source.json
+          python3 tests/train_ink_ctc.py --corpus tests/corpus/russian-ink.jsonl --output benchmark-output/neural-ctc --epochs 60
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -69,6 +80,14 @@ jobs:
           arch: x86_64
           disable-animations: true
           script: bash tests/run_ink_benchmark.sh
+      - name: Learn from actual recognition errors
+        if: always()
+        run: |
+          if [ -s benchmark-output/predictions.jsonl ]; then
+            python3 tests/train_ink_corrections.py --corpus tests/corpus/russian-ink.jsonl --predictions benchmark-output/predictions.jsonl --output benchmark-output/learned-corrections.json
+          else
+            echo "No actual predictions available; correction training not performed"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
