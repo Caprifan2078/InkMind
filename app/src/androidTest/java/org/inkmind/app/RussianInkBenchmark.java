@@ -53,7 +53,7 @@ public class RussianInkBenchmark {
                     long start=android.os.SystemClock.elapsedRealtime();
                     try {
                         RecognitionContext context=RecognitionContext.builder().setPreContext(row.optString("pre_context","")).setWritingArea(new WritingArea((float)row.getDouble("width"),(float)row.getDouble("height"))).build();
-                        RecognitionResult recognized=Tasks.await(recognizer.recognize(ink.build(),context),60,TimeUnit.SECONDS);
+                        var recognized=Tasks.await(recognizer.recognize(ink.build(),context),60,TimeUnit.SECONDS);
                         result.put("prediction",recognized.getCandidates().isEmpty()?"":recognized.getCandidates().get(0).getText());
                     } catch(Exception e) {
                         result.put("error",e.getClass().getSimpleName()+": "+e.getMessage());
