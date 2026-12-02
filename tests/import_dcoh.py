@@ -58,15 +58,16 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--source",type=Path);p.add_argument("--output",type=Path)
     p.add_argument("--timestamp-scale-ms",type=float,help="Confirmed source unit in milliseconds")
+    p.add_argument("--split",choices=["train","test"],help="Keep the official partitions separate")
     p.add_argument("--authorized-research",action="store_true")
     p.add_argument("--selftest",action="store_true")
     a=p.parse_args()
     if a.selftest:selftest();return
     if not a.authorized_research:p.error("Official authorization and research-only acceptance required")
-    if not a.source or not a.output or a.timestamp_scale_ms is None or not math.isfinite(a.timestamp_scale_ms) or a.timestamp_scale_ms<=0:
-        p.error("Supply authorized source directory, local output and confirmed timestamp unit")
+    if not a.source or not a.output or not a.split or a.timestamp_scale_ms is None or not math.isfinite(a.timestamp_scale_ms) or a.timestamp_scale_ms<=0:
+        p.error("Supply authorized source directory, local output, official split and confirmed timestamp unit")
     rows=[];skipped=[]
-    for split in ("train","test"):
+    for split in (a.split,):
         for file in sorted((a.source/("English_"+split)).glob("*.json")):
             try:rows.append(convert(json.loads(file.read_text(encoding="utf-8-sig")),file.stem,split,a.timestamp_scale_ms))
             except (ValueError,TypeError,KeyError,OSError) as exc:skipped.append((split,file.name,str(exc)))
