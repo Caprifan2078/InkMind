@@ -79,6 +79,15 @@ else
 fi
 run_case bridge testNativeBridgeAndWarmClient
 pull_result russian-ink-bridge.json bridge.json || status=1
+# Report actual vocabulary coverage independently from overall recognition accuracy.
+for lang in russian english; do
+  corpus="tests/corpus/$lang-ink.jsonl"
+  if [[ "$lang" == russian ]]; then preds="benchmark-output/predictions.jsonl"; else preds="benchmark-output/english-predictions.jsonl"; fi
+  if [[ -s "$corpus" && -s "$preds" ]]; then
+    python3 tests/ink_diversity.py --corpus "$corpus" --predictions "$preds" > "benchmark-output/$lang-diversity.json" || status=1
+    cat "benchmark-output/$lang-diversity.json"
+  fi
+done
 for report in report.json english-report.json; do
   if [[ -s "benchmark-output/$report" ]]; then
     python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["all"],ensure_ascii=False))' "benchmark-output/$report"
