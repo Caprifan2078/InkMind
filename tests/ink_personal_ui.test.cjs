@@ -41,6 +41,12 @@ const learned=api.InkExemplarCore.learnPersonal(null,[{text:'word',strokes:line.
 assert.equal(learned.added,1);
 storage.set(key,JSON.stringify(learned.profile));
 assert.equal(api.loadPersonalInk().items.length,1);
+assert.equal(api.loadPersonalInk(),api.loadPersonalInk());
+const cached=api.loadPersonalInk();storage.set(key,JSON.stringify({version:1,items:[]}));
+assert.equal(api.loadPersonalInk().items.length,0);
+assert.ok(api.loadPersonalInk()!==cached);
+storage.set(key,JSON.stringify(learned.profile));
+assert.equal(api.loadPersonalInk().items.length,1);
 nodes.get('personalInk').onclick();
 assert.equal(dialog.title,'Личная модель почерка');
 assert.ok(dialog.body.children.some(e=>e.textContent.includes('English: 1 / 96')));

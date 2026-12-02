@@ -1,0 +1,15 @@
+{
+  "scope": "Paired regression, previously used one-writer English corpus; no new accuracy estimate",
+  "train": 96,
+  "test": 48,
+  "correct": 19,
+  "incorrect": 0,
+  "unknown": 20,
+  "unknown_accepted": 0,
+  "identical_hints": 48,
+  "queries": 96,
+  "old_full_ms": 3022,
+  "new_uncached_full_ms": 3276,
+  "new_prevalidated_ms": 960,
+  "decision": "Cache only a sanitized profile keyed by exact storage string; invalidate on change or removal. Recalibration available for old untagged profiles. New speed with complete UI path not yet measured."
+}

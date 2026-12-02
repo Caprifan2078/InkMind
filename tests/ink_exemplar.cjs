@@ -180,6 +180,12 @@ function learnPersonal(profile,rows,language){
  if(accepted.length)next.calibration[language]=personalCalibration(items);
  return {profile:next,added:accepted.length,skipped,conflicts,duplicates,total:items.length,calibrated:!!next.calibration[language]};
 }
+function recalibratePersonal(profile,language){
+ if(!['ru','en'].includes(language))throw Error('Unsupported language');
+ const next=cleanPersonal(profile),items=next.items.filter(x=>x.language===language);
+ next.calibration[language]=personalCalibration(items);
+ return next;
+}
 function personalHintValidated(clean,strokes,language){
  const cal=clean.calibration[language];if(!cal)return null;
  const q=compactFeatures(descriptor(strokes));if(!q)return null;
@@ -230,4 +236,4 @@ function selftest(){
  console.log('PASS: 33 exemplar, local learning, duplicate and corruption checks (shape fixtures, not OCR accuracy)');
 }
 if(require.main===module)selftest();
-module.exports={descriptor,distance,rank,suggest,selftest,wordLabel,compactFeatures,cleanPersonal,personalCalibration,learnPersonal,personalHint,personalHintValidated,calibrationTag,PERSONAL_LIMIT};
+module.exports={descriptor,distance,rank,suggest,selftest,wordLabel,compactFeatures,cleanPersonal,personalCalibration,learnPersonal,personalHint,personalHintValidated,calibrationTag,recalibratePersonal,PERSONAL_LIMIT};

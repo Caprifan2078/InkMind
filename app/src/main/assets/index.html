@@ -629,6 +629,12 @@ function learnPersonal(profile,rows,language){
  if(accepted.length)next.calibration[language]=personalCalibration(items);
  return {profile:next,added:accepted.length,skipped,conflicts,duplicates,total:items.length,calibrated:!!next.calibration[language]};
 }
+function recalibratePersonal(profile,language){
+ if(!['ru','en'].includes(language))throw Error('Unsupported language');
+ const next=cleanPersonal(profile),items=next.items.filter(x=>x.language===language);
+ next.calibration[language]=personalCalibration(items);
+ return next;
+}
 function personalHintValidated(clean,strokes,language){
  const cal=clean.calibration[language];if(!cal)return null;
  const q=compactFeatures(descriptor(strokes));if(!q)return null;
@@ -636,13 +642,18 @@ function personalHintValidated(clean,strokes,language){
  return result?{word:result.word,distance:result.distance}:null;
 }
 function personalHint(profile,strokes,language){return personalHintValidated(cleanPersonal(profile),strokes,language)}
-return {descriptor,distance,rank,suggest,wordLabel,compactFeatures,cleanPersonal,personalCalibration,learnPersonal,personalHint,personalHintValidated,calibrationTag,PERSONAL_LIMIT};
+return {descriptor,distance,rank,suggest,wordLabel,compactFeatures,cleanPersonal,personalCalibration,learnPersonal,personalHint,personalHintValidated,calibrationTag,recalibratePersonal,PERSONAL_LIMIT};
 })();
 // END PERSONAL INK CORE
 const personalInkKey='inkmind-personal-ink-v1';
+let personalInkCacheRaw,personalInkCache=null;
 function loadPersonalInk(){
- try{const raw=localStorage.getItem(personalInkKey);return InkExemplarCore.cleanPersonal(raw&&raw.length<=1500000?JSON.parse(raw):null)}
- catch{return InkExemplarCore.cleanPersonal(null)}
+ try{
+  const raw=localStorage.getItem(personalInkKey);
+  if(personalInkCache&&raw===personalInkCacheRaw)return personalInkCache;
+  const profile=InkExemplarCore.cleanPersonal(raw&&raw.length<=1500000?JSON.parse(raw):null);
+  personalInkCacheRaw=raw;personalInkCache=profile;return profile;
+ }catch{personalInkCacheRaw=undefined;personalInkCache=null;return InkExemplarCore.cleanPersonal(null)}
 }
 function openPersonalInk(){
  const profile=loadPersonalInk(),div=el('div');
@@ -650,9 +661,13 @@ function openPersonalInk(){
  for(const lang of ['ru','en']){
   const count=profile.items.filter(x=>x.language===lang).length,cal=profile.calibration[lang];
   div.append(el('p',(lang==='ru'?'Русский':'English')+': '+count+' / '+InkExemplarCore.PERSONAL_LIMIT+' образцов · '+(cal?'калибровка пройдена':'подсказки пока выключены')));
+  if(count>=18)div.append(btn((lang==='ru'?'Русский':'English')+' · повторная калибровка',()=>{
+   try{const next=InkExemplarCore.recalibratePersonal(loadPersonalInk(),lang);localStorage.setItem(personalInkKey,JSON.stringify(next));$('modal').close();status(next.calibration[lang]?'Повторная калибровка пройдена.':'Недостаточно надёжных образцов. Подсказки отключены.')}
+   catch(e){status(e.message)}
+  }));
  }
  div.append(el('p','Хранение локальное, отдельно от защищённого дневника, без шифрования. Не сохраняйте пароли, имена и конфиденциальные слова. Никакой автоматической отправки данных.','muted'));
- div.append(btn('Удалить все личные образцы',()=>{if(!confirm('Удалить все обученные образцы русского и английского почерка с этого устройства? Оригинальные конспекты останутся.'))return;try{localStorage.removeItem(personalInkKey);$('modal').close();status('Личные образцы удалены.')}catch(e){status(e.message)}}));
+ div.append(btn('Удалить все личные образцы',()=>{if(!confirm('Удалить все обученные образцы русского и английского почерка с этого устройства? Оригинальные конспекты останутся.'))return;try{localStorage.removeItem(personalInkKey);personalInkCacheRaw=undefined;personalInkCache=null;$('modal').close();status('Личные образцы удалены.')}catch(e){status(e.message)}}));
  ask('Личная модель почерка',div,()=>true,'Закрыть');
 }
 $('personalInk').onclick=openPersonalInk;
