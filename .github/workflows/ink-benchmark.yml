@@ -28,6 +28,8 @@ jobs:
         run: |
           python3 tests/ink_diversity.py --selftest
           python3 tests/ink_ctc_decode.py
+          python3 tests/import_gw_english.py --selftest
+          python3 tests/ink_meaning_audit.py --selftest
       - name: Check difficult handwriting logic
         run: node tests/ink_careful.test.cjs
       - name: Fetch only public word and isolated letter traces (pinned revision)
@@ -191,6 +193,13 @@ jobs:
             /w_*/Ю_times
             /w_*/Я
             /w_*/Я_times
+      - name: Fetch English handwriting for non-commercial research evaluation
+        uses: actions/checkout@v4
+        with:
+          repository: cwiep/gw-online-dataset
+          ref: dedfc7f6b44cd7a203fd04de8d4d4d406f8eb11c
+          path: _gw_english
+          persist-credentials: false
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -199,6 +208,7 @@ jobs:
       - name: Real Android ML Kit smoke or corpus evaluation
         env:
           INK_REAL_TRACKED: '1'
+          INK_ENGLISH_GW: '1'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -240,5 +250,9 @@ jobs:
         if: always()
         with:
           name: ink-benchmark-results
-          path: benchmark-output/
+          path: |
+            benchmark-output/
+            !benchmark-output/english-predictions.jsonl
+            !benchmark-output/english-attempt-*-logcat.txt
+            !benchmark-output/logcat.txt
           if-no-files-found: warn
