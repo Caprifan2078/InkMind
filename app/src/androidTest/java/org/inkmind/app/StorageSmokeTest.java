@@ -131,11 +131,13 @@ public final class StorageSmokeTest {
             try(java.io.BufferedReader reader=new java.io.BufferedReader(new java.io.InputStreamReader(
                     inst.getContext().getAssets().open("human-benchmark.jsonl"),java.nio.charset.StandardCharsets.UTF_8))){
                 String line;int n=0;
+                boolean large="true".equals(androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("large"));
                 while((line=reader.readLine())!=null){
                     org.json.JSONObject row=new org.json.JSONObject(line);
                     // Alternate the order to reduce systematic warm-up effects.
                     String[] modes=n%2==0?new String[]{"direct","editor-page","editor-lines","editor-single","editor-smart"}:
                         new String[]{"editor-smart","editor-single","editor-lines","editor-page","direct"};
+                    if(large)modes=n%2==0?new String[]{"direct","editor-single","editor-smart"}:new String[]{"editor-smart","editor-single","direct"};
                     for(String mode:modes) benchmarkOne(activity,row,mode);
                     n++;
                 }

@@ -66,7 +66,7 @@ class NumpyDataOnly(pickle.Unpickler):
         if (module,name) not in allowed:raise pickle.UnpicklingError("forbidden pickle global")
         return allowed[(module,name)]
 
-def english(archive):
+def english(archive,per_writer=5):
     import numpy as np
     groups=defaultdict(list)
     with zipfile.ZipFile(archive) as z:
@@ -95,7 +95,7 @@ def english(archive):
                 except (ValueError,TypeError,pickle.UnpicklingError,IndexError):continue
                 row["cohort"]="regression" if index<100 else "unseen_writer"
                 rows.append(row);accepted+=1
-                if accepted>=5:break
+                if accepted>=per_writer:break
         if len(rows)<300:raise ValueError(f"too few BRUSH lines: {len(rows)}, folders {len(groups)}")
     return rows
 
@@ -121,21 +121,53 @@ def composed_pages(rows):
             pages.append(dict(id="layout-"+writer+"-"+str(start),language=lang,writer=writer,source=block[0]["source"],kind="composed_real_stroke_rows",cohort="composed_layout",expected_lines=3,reference="\n".join(r["reference"] for r in block),width=maxx,height=y,strokes=strokes))
     return pages
 
+def word_tokens(ref):
+    return len(ref.split())
+
+def lexical_words(ref):
+    return sum(bool(re.search(r"[A-Za-zА-Яа-яЁё]",w)) for w in ref.split())
+
+def balanced_sample(rows,target):
+    # Round-robin writers, first five retained as the existing regression cohort.
+    # No repeated recording, artificial duplication or score-based selection.
+    groups=defaultdict(list)
+    for row in rows:groups[row["writer"]].append(row)
+    chosen=[];total=0
+    for i in range(max(map(len,groups.values()),default=0)):
+        for writer,items in sorted(groups.items()):
+            if i>=len(items):continue
+            row=items[i]
+            if i>=5:row={**row,"cohort":"expanded_recording"}
+            chosen.append(row);total+=lexical_words(row["reference"])
+        if total>=target:break
+    if total<target:raise ValueError(f"Only {total} original lexical words; need {target}")
+    assert len(chosen)==len({r["id"] for r in chosen})
+    return chosen
+
 def main():
-    a=argparse.ArgumentParser();a.add_argument("--ru",type=Path,required=True);a.add_argument("--brush",type=Path);a.add_argument("--out",type=Path,required=True);a.add_argument("--manifest",type=Path,required=True);p=a.parse_args()
+    a=argparse.ArgumentParser();a.add_argument("--ru",type=Path,required=True);a.add_argument("--brush",type=Path);a.add_argument("--out",type=Path,required=True);a.add_argument("--manifest",type=Path,required=True);a.add_argument("--en-words",type=int,default=0);p=a.parse_args()
     ru=russian(p.ru);en=[];error=None
     if p.brush:
-        try:en=english(p.brush)
+        try:en=english(p.brush,50 if p.en_words else 5)
         except Exception as e:error=str(e)
     else:error="BRUSH download unavailable"
     if not en: raise RuntimeError('English corpus unavailable: '+str(error))
-    pages=composed_pages(ru+en)
+    if p.en_words:en=balanced_sample(en,p.en_words)
+    pages=[] if p.en_words else composed_pages(ru+en)
     rows=ru+en+pages
     p.out.parent.mkdir(parents=True,exist_ok=True)
     p.out.write_text("".join(json.dumps(r,ensure_ascii=False,separators=(",",":"))+"\n" for r in rows),encoding="utf-8")
     manifest={"ru":{"samples":len(ru),"writers":len({r["writer"] for r in ru}),"words":len({r["reference"] for r in ru}),"source":"10.17632/3h6h5d7xg2.1","pen_lifts":"inferred","selection":"all recorded words"},"en":{"samples":len(en),"writers":len({r["writer"] for r in en}),"source":"BRUSH ECCV 2020","error":error,"selection":"up to five lines per 170 seeded authors","unseen_writer_samples":sum(r.get("cohort")=="unseen_writer" for r in en),"unseen_writers":len({r["writer"] for r in en if r.get("cohort")=="unseen_writer"})},"composed_layout":{"samples":len(pages),"ru":sum(r["language"]=="ru" for r in pages),"en":sum(r["language"]=="en-US" for r in pages)}}
+    manifest["scale_run"]=bool(p.en_words)
+    manifest["en"]["selection"]="balanced original BRUSH recordings" if p.en_words else manifest["en"]["selection"]
+    for lang,items in (("ru",ru),("en",en)):
+        manifest[lang]["reference_word_tokens"]=sum(word_tokens(r["reference"]) for r in items)
+        manifest[lang]["reference_lexical_words"]=sum(lexical_words(r["reference"]) for r in items)
+        manifest[lang]["target_lexical_words"]=10000 if p.en_words else None
+        manifest[lang]["target_met"]=manifest[lang]["reference_lexical_words"]>=10000 if p.en_words else None
+    manifest["modes"]=["direct","editor-single","editor-smart"] if p.en_words else ["direct","editor-page","editor-lines","editor-single","editor-smart"]
     # A separate metadata-only index allows exact verification of benchmark coverage.
-    index=[{k:r[k] for k in ("id","language","writer","kind")} | {"cohort":r.get("cohort","regression"),"expected_lines":r.get("expected_lines",1)} for r in rows]
+    index=[{k:r[k] for k in ("id","language","writer","kind")} | {"cohort":r.get("cohort","regression"),"expected_lines":r.get("expected_lines",1),"reference_words":word_tokens(r["reference"])} for r in rows]
     if len({r["id"] for r in index})!=len(index):raise ValueError("duplicate corpus IDs")
     p.manifest.with_name("sample-index.json").write_text(json.dumps(index,ensure_ascii=False),encoding="utf-8")
     p.manifest.write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding="utf-8");print(json.dumps(manifest,ensure_ascii=False))

@@ -7,7 +7,7 @@ out=Path(sys.argv[1]);rows=[]
 for line in (out/"human-log.txt").read_text(encoding="utf-8").splitlines():
     if "RESULT {" in line:rows.append(json.loads(line.split("RESULT ",1)[1]))
 manifest=json.loads((out/"corpus-manifest.json").read_text())
-modes=("direct","editor-page","editor-lines","editor-single","editor-smart")
+modes=tuple(manifest.get("modes",["direct","editor-page","editor-lines","editor-single","editor-smart"]))
 count=manifest["ru"]["samples"]+manifest["en"]["samples"]+manifest["composed_layout"]["samples"]
 assert len(rows)==len({(r["id"],r["mode"]) for r in rows})==count*len(modes),"duplicate or incomplete results"
 index=json.loads((out/"sample-index.json").read_text())
@@ -19,6 +19,7 @@ for r in rows:
         assert r[key]==expected[r["id"]][key],"sample metadata mismatch: "+key
     for key in ("char_errors","word_errors","chars","words","ms","lines","failed_lines"):
         assert type(r[key]) is int and r[key]>=0,"invalid metric: "+key
+    assert r["words"]==expected[r["id"]]["reference_words"],"reference word count mismatch"
 groups=defaultdict(list);pairs=defaultdict(dict)
 for r in rows:
     assert r["mode"] in modes
@@ -59,7 +60,12 @@ for lang in summary:
     base=cohorts[lang]["regression"]["direct"]
     actual=cohorts[lang]["regression"]["editor-single"]
     gates[lang]={"passed":actual["CER"]<=base["CER"]+.005 and actual["failed"]<=base["failed"],"max_CER":base["CER"]+.005,"actual_CER":actual["CER"]}
-result={"corpus":manifest,"results":summary,"cohorts":cohorts,"paired_vs_direct":paired,"quality_gates":gates}
+coverage={}
+for lang,key in (("ru","ru"),("en-US","en")):
+    coverage[lang]={"words_per_mode":summary[lang]["direct"]["words"],"lexical_words_original":manifest[key]["reference_lexical_words"],"goal_met":manifest[key]["target_met"]}
+    assert coverage[lang]["words_per_mode"]==manifest[key]["reference_word_tokens"],"word coverage mismatch"
+if manifest.get("scale_run"):assert coverage["en-US"]["goal_met"],"English 10k goal not met"
+result={"corpus":manifest,"results":summary,"cohorts":cohorts,"paired_vs_direct":paired,"quality_gates":gates,"coverage":coverage}
 (out/"summary.json").write_text(json.dumps(result,ensure_ascii=False,indent=2))
 (out/"samples-metrics.jsonl").write_text("".join(json.dumps(r,ensure_ascii=False)+"\n" for r in rows))
 print(json.dumps(result,ensure_ascii=False,indent=2))
