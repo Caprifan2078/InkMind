@@ -6,6 +6,11 @@ if [[ "${INK_REAL_TRACKED:-0}" == 1 ]]; then
   python3 tests/import_tracked_words.py _tracked_words tests/corpus/russian-ink.jsonl | tee benchmark-output/corpus-source.json
   EXPECTED_WORDS=$(wc -l < tests/corpus/russian-ink.jsonl)
 fi
+EN_EXPECTED_WORDS="${INK_EXPECTED_EN_WORDS:-100000}"
+if [[ "${INK_ENGLISH_GW:-0}" == 1 ]]; then
+  python3 tests/import_gw_english.py --source _gw_english --output tests/corpus/english-ink.jsonl --research-only | tee benchmark-output/english-source.json
+  EN_EXPECTED_WORDS=$(python3 -c 'import json; print(json.load(open("benchmark-output/english-source.json"))["real_words"])')
+fi
 trap 'rc=$?; echo "$rc" > benchmark-output/exit-code.txt; adb logcat -d -t 1500 > benchmark-output/logcat.txt 2>&1 || true; exit "$rc"' EXIT
 gradle :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon 2>&1 | tee benchmark-output/build.txt
 adb install -r app/build/outputs/apk/debug/app-debug.apk
@@ -63,7 +68,7 @@ else
 fi
 # An optional independently sourced English corpus follows the same contract.
 if [[ -f tests/corpus/english-ink.jsonl ]]; then
-  python3 tests/ink_benchmark.py --corpus tests/corpus/english-ink.jsonl --expected "${INK_EXPECTED_EN_WORDS:-100000}"
+  python3 tests/ink_benchmark.py --corpus tests/corpus/english-ink.jsonl --expected "$EN_EXPECTED_WORDS"
   adb shell -T 'run-as org.inkmind.app sh -c "cat > files/english-ink.jsonl"' < tests/corpus/english-ink.jsonl
 else
   adb shell run-as org.inkmind.app rm -f files/english-ink.jsonl
@@ -71,7 +76,7 @@ fi
 run_case english testEnglishRecognition
 if [[ -f tests/corpus/english-ink.jsonl ]]; then
   if pull_result english-ink-results.jsonl english-predictions.jsonl; then
-    python3 tests/ink_benchmark.py --corpus tests/corpus/english-ink.jsonl --expected "${INK_EXPECTED_EN_WORDS:-100000}" --predictions benchmark-output/english-predictions.jsonl > benchmark-output/english-report.json || status=1
+    python3 tests/ink_benchmark.py --corpus tests/corpus/english-ink.jsonl --expected "$EN_EXPECTED_WORDS" --predictions benchmark-output/english-predictions.jsonl > benchmark-output/english-report.json || status=1
   else status=1; fi
 else
   pull_result english-ink-performance.json english-performance.json || status=1
@@ -86,6 +91,8 @@ for lang in russian english; do
   if [[ -s "$corpus" && -s "$preds" ]]; then
     python3 tests/ink_diversity.py --corpus "$corpus" --predictions "$preds" > "benchmark-output/$lang-diversity.json" || status=1
     cat "benchmark-output/$lang-diversity.json"
+    python3 tests/ink_meaning_audit.py --corpus "$corpus" --predictions "$preds" > "benchmark-output/$lang-critical-tokens.json" || status=1
+    cat "benchmark-output/$lang-critical-tokens.json"
   fi
 done
 for report in report.json english-report.json; do
@@ -93,4 +100,11 @@ for report in report.json english-report.json; do
     python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["all"],ensure_ascii=False))' "benchmark-output/$report"
   fi
 done
+if [[ "${INK_ENGLISH_GW:-0}" == 1 ]]; then
+  # The dataset has research-only terms: publish aggregates, not rows or per-word labels.
+  if [[ -s benchmark-output/english-report.json ]]; then
+    python3 -c 'import json; p="benchmark-output/english-report.json"; d=json.load(open(p)); d={k:v for k,v in d.items() if not k.startswith(("word/","writer/"))}; open(p,"w").write(json.dumps(d,ensure_ascii=False,indent=2))' || status=1
+  fi
+  rm -f benchmark-output/english-predictions.jsonl benchmark-output/english-attempt-*-logcat.txt
+fi
 exit "$status"
