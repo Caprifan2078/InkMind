@@ -26,20 +26,27 @@ fi
 adb shell run-as org.inkmind.app rm -f files/russian-ink-results.jsonl files/russian-ink-performance.json files/russian-ink-bridge.json files/english-ink-results.jsonl files/english-ink-performance.json
 status=0
 run_case() {
-  local name="$1" method="$2" attempt log
+  local name="$1" method="$2" attempt log command_ok
   for attempt in 1 2; do
     log="benchmark-output/$name-attempt-$attempt"
     adb shell am force-stop org.inkmind.app || true
     adb logcat -b all -c || true
-    adb shell am instrument -w -r -e class "org.inkmind.app.RussianInkBenchmark#$method" org.inkmind.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$log-instrumentation.txt" || true
+    command_ok=0
+    if adb shell am instrument -w -r -e class "org.inkmind.app.RussianInkBenchmark#$method" org.inkmind.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$log-instrumentation.txt"; then command_ok=1; fi
     adb logcat -b all -d > "$log-logcat.txt" 2>&1 || true
-    if grep -q 'OK (1 test)' "$log-instrumentation.txt"; then
+    if [[ "$command_ok" == 1 ]] && grep -q 'OK (1 test)' "$log-instrumentation.txt"; then
       cp "$log-instrumentation.txt" "benchmark-output/$name-instrumentation.txt"
       return 0
     fi
     # Retry only the known external process death, never assertion failures.
     if [[ "$attempt" == 1 ]] && grep -q 'Process crashed' "$log-instrumentation.txt" && grep -E 'Killing .*org\.inkmind\.app.*depends on provider com\.google\.android\.gms.*dying proc' "$log-logcat.txt"; then
       echo "$name: Google Play Services dependency restarted; one isolated retry"
+      # Delete possibly incomplete results before retrying the same case.
+      case "$name" in
+        russian) adb shell run-as org.inkmind.app rm -f files/russian-ink-results.jsonl files/russian-ink-performance.json ;;
+        english) adb shell run-as org.inkmind.app rm -f files/english-ink-results.jsonl files/english-ink-performance.json ;;
+        bridge) adb shell run-as org.inkmind.app rm -f files/russian-ink-bridge.json ;;
+      esac
       sleep 15
     else
       status=1
