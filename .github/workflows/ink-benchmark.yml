@@ -1,7 +1,7 @@
 name: Russian ink benchmark
 on:
   pull_request:
-    paths: ['app/**', 'tests/ink_benchmark.py', '.github/workflows/ink-benchmark.yml']
+    paths: ['app/**', 'tests/**', '.github/workflows/ink-benchmark.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,6 +20,8 @@ jobs:
           gradle-version: '8.9'
       - name: Validate scoring with 100000 reference tokens
         run: python3 tests/ink_benchmark.py --selftest
+      - name: Check difficult handwriting logic
+        run: node tests/ink_careful.test.cjs
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
