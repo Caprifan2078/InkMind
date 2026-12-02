@@ -186,17 +186,6 @@ jobs:
             /w_*/Ю_times
             /w_*/Я
             /w_*/Я_times
-      - name: Prepare real handwriting and experimental neural training
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Install CPU-only neural training runtime
-        run: python3 -m pip install --disable-pip-version-check --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
-      - name: Train CTC character recognizer on actual pen trajectories
-        run: |
-          mkdir -p benchmark-output
-          python3 tests/import_tracked_words.py _tracked_words tests/corpus/russian-ink.jsonl --characters-output tests/corpus/russian-characters.jsonl | tee benchmark-output/training-source.jsonl
-          python3 tests/train_ink_ctc.py --corpus tests/corpus/russian-ink.jsonl --output benchmark-output/neural-ctc --epochs 60 --characters tests/corpus/russian-characters.jsonl --character-epochs 8
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -219,6 +208,28 @@ jobs:
             python3 tests/train_ink_corrections.py --corpus tests/corpus/russian-ink.jsonl --predictions benchmark-output/predictions.jsonl --output benchmark-output/learned-corrections.json
           else
             echo "No actual predictions available; correction training not performed"
+          fi
+      - name: Prepare real handwriting and experimental neural training
+        if: always()
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU-only neural training runtime
+        if: always()
+        run: python3 -m pip install --disable-pip-version-check --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
+      - name: Train CTC character recognizer on actual pen trajectories
+        if: always()
+        run: |
+          mkdir -p benchmark-output
+          python3 tests/import_tracked_words.py _tracked_words tests/corpus/russian-ink.jsonl --characters-output tests/corpus/russian-characters.jsonl | tee benchmark-output/training-source.jsonl
+          python3 tests/train_ink_ctc.py --corpus tests/corpus/russian-ink.jsonl --output benchmark-output/neural-ctc --epochs 60 --characters tests/corpus/russian-characters.jsonl --character-epochs 8
+      - name: Compare models on identical held-out real handwriting
+        if: always()
+        run: |
+          if [ -s benchmark-output/predictions.jsonl ] && [ -s benchmark-output/neural-ctc/report.json ]; then
+            python3 tests/compare_ink_models.py --corpus tests/corpus/russian-ink.jsonl --baseline benchmark-output/predictions.jsonl --neural benchmark-output/neural-ctc --output benchmark-output/neural-comparison.json
+          else
+            echo "Both sets of predictions are required for an actual comparison"
           fi
       - uses: actions/upload-artifact@v4
         if: always()
