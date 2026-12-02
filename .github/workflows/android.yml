@@ -23,6 +23,7 @@ jobs:
           node tests/recognition_stress.cjs
           node tests/review_merge.cjs
           node tests/learning_rules.cjs
+          node tests/recognition_payload.cjs
       - name: Native regression tests
         run: |
           mkdir -p /tmp/ink-java

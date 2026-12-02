@@ -5,7 +5,7 @@ on:
       - 'tests/handwriting_*.py'
       - 'tests/handwriting_bench.sh'
       - '.github/workflows/handwriting_10k.yml'
-      - 'app/src/androidTest/**'
+      - 'app/src/main/java/org/inkmind/app/MainActivity.java'
   workflow_dispatch:
 permissions:
   contents: read

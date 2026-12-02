@@ -25,6 +25,7 @@ run_test reviewMergeSafety
 run_test personalDictionaryReview
 adb shell am force-stop org.inkmind.app
 run_test personalDictionaryPersisted
+run_test oversizedInkReview
 adb shell am start -W -n org.inkmind.app/.MainActivity
 sleep 3
 adb exec-out screencap -p > android-smoke/after-restart.png

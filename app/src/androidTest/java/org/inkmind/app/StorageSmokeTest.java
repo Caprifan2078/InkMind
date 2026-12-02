@@ -313,4 +313,15 @@ public final class StorageSmokeTest {
             assertEquals("true",evaluate(activity,"new Map(parseDictionary(state.dictionary)).get('инфарматика')==='информатика'"));
         }finally{inst.runOnMainSync(activity::finish);}
     }
+    @Test public void oversizedInkReview()throws Exception{
+        MainActivity activity=launch();
+        try{
+            ready(activity);
+            // Real editor pipeline; only the oversized request is deliberately
+            // rejected in JS. No native model is needed for this boundary test.
+            assertEquals("true",evaluate(activity,"(()=>{let p=curPage(),s={tool:'pen',points:[[10,10,0],[20,20,1]]};let big={tool:'pen',points:Array.from({length:100001},(_,i)=>[i%100,Math.floor(i/100),i])};window.__qaOversized=null;batch={note:current().id,lang:'ru',items:[{id:p.id,number:1,pageRef:p,oldText:p.text,lines:[{strokes:[s],width:800,height:100,candidates:['сохранено']},{strokes:[big],width:800,height:1200}]}],index:0,line:1,total:2,completed:1,started:performance.now(),onDone:d=>window.__qaOversized=d};recognitionButtons(true);nextRecognition();return true})()"));
+            await(activity,"!!window.__qaOversized");
+            assertEquals("true",evaluate(activity,"(()=>{let d=window.__qaOversized;return !batch&&d.items[0].lines[0].candidates[0]==='сохранено'&&d.items[0].lines[1].candidates.length===0&&d.items[0].lines[1].error.includes('Слишком много точек')&&d.completed===2})()"));
+        }finally{inst.runOnMainSync(activity::finish);}
+    }
 }
