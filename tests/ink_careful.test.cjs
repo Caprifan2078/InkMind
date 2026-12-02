@@ -204,3 +204,28 @@ assert.equal(lineEdit('первая\nдругая\nтретья',[lineSet[0],{..
 assert.ok(source.includes('applyReviewedLine(area,item.lines,i,line.candidates[index])'));
 assert.ok(!source.includes('Заменить ручные правки выбранными вариантами?'));
 console.log('PASS: 13 non-destructive line replacement checks');
+
+const planSave=vm.runInNewContext(range('// BEGIN REVIEW SAVE PLAN','// END REVIEW SAVE PLAN')+'\nplanReviewedSave');
+const p1={id:'a',text:'Исходный текст'},p2={id:'b',text:'Другой текст'};
+const f1={item:{id:'a',number:1,pageRef:p1,oldText:p1.text},enabled:true,text:'Распознано',raw:'raw'};
+const f2={item:{id:'b',number:2,pageRef:p2,oldText:p2.text},enabled:true,text:'[не распознано]',raw:''};
+const beforePlan=JSON.stringify([p1,p2]);
+assert.equal(planSave([p1,p2],[f1,f2],true).reason,'unresolved');
+assert.equal(JSON.stringify([p1,p2]),beforePlan);
+const appendPlan=planSave([p1,p2],[f1,{...f2,enabled:false}],false);
+assert.equal(appendPlan.ok,true);
+assert.equal(appendPlan.patches.length,1);
+assert.equal(appendPlan.patches[0].next,'Исходный текст\nРаспознано');
+assert.equal(planSave([p1,p2],[f1,{...f2,text:''}],true).reason,'empty');
+assert.equal(planSave([p1,p2],[{...f1,enabled:false}],false).reason,'none');
+assert.equal(planSave([{...p1},p2],[f1],true).reason,'stale');
+assert.equal(planSave([p1,p2],[f1,f1],true).reason,'stale');
+assert.equal(planSave([p1,p2],[f1,{...f2,text:'Recovered'}],true).patches[1].next,'Recovered');
+p1.text='Новая ручная правка';
+assert.equal(planSave([p1,p2],[f1],true).conflicts.join(','),'1');
+assert.equal(planSave([p1,p2],[f1],false).patches[0].next,'Новая ручная правка\nРаспознано');
+assert.equal(planSave([p1,p2],[f1],false).conflicts.length,0);
+assert.ok(source.includes('enabled.checked=hasResults'));
+assert.ok(!source.includes("div.append(card);continue}let area=el('textarea')"));
+assert.ok(source.includes('for(const f of fields)f.dispose()'));
+console.log('PASS: 16 atomic review save and recovery checks');
