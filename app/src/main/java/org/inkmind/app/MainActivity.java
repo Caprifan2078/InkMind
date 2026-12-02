@@ -172,9 +172,6 @@ public class MainActivity extends Activity {
                     } catch(Exception e) { finishRecognition(token,requestId,false,null,e.getMessage()); }
                 });
             } catch(Exception e) { finishRecognition(token,requestId,false,null,e.getMessage()); }
-                }).addOnFailureListener(e -> finishRecognition(token,requestId,false,null,e.getMessage()))
-                  .addOnCanceledListener(() -> finishRecognition(token,requestId,false,null,"Проверка модели отменена"));
-            } catch(Exception e) { finishRecognition(token,requestId,false,null,e.getMessage()); }
         }
         private void runRecognition(long token,String requestId,DigitalInkRecognizer client,Ink input,RecognitionContext context) {
             if (!recognitionGate.isActive(token)) return;
