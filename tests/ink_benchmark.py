@@ -14,6 +14,7 @@ def prediction_words(s):
 
 def align(a,b):
     # Return substitutions, deletions, insertions; deterministic tie-break.
+    if a==b: return (0,0,0)
     prev=[(j,0,0,j) for j in range(len(b)+1)]
     for i,x in enumerate(a,1):
         cur=[(i,0,i,0)]
@@ -60,20 +61,22 @@ def score(rows, predictions):
     for k,r in rows.items():
         ref=words(r["text"])
         p=predictions.get(k)
-        for group in ("all",r["kind"],r["kind"]+"/"+r["style"]):
-            c=groups[group]
-            c["reference_words"]+=len(ref)
-            if p is None or "error" in p:
-                c["unprocessed_words"]+=len(ref)
-                c["missing_records" if p is None else "engine_error_records"]+=1
-                continue
+        c=collections.Counter(reference_words=len(ref))
+        if p is None or "error" in p:
+            c["unprocessed_words"]=len(ref)
+            c["missing_records" if p is None else "engine_error_records"]=1
+        else:
             assert isinstance(p["prediction"],str)
-            s,d,i=align(ref,prediction_words(p["prediction"]))
+            pred=prediction_words(p["prediction"])
+            s,d,i=align(ref,pred)
             c.update(processed_words=len(ref),substitutions=s,deletions=d,insertions=i,correct=len(ref)-s-d)
-            c["ms"]+=p.get("ms",0)
-            cs,cd,ci=align(list(" ".join(ref)),list(" ".join(prediction_words(p["prediction"]))))
-            c["character_errors"]+=cs+cd+ci
-            c["reference_characters"]+=len(" ".join(ref))
+            c["ms"]=p.get("ms",0)
+            chars=" ".join(ref)
+            cs,cd,ci=align(chars," ".join(pred))
+            c["character_errors"]=cs+cd+ci
+            c["reference_characters"]=len(chars)
+        for group in ("all",r["kind"],r["kind"]+"/"+r["style"]):
+            groups[group].update(c)
     return {k:dict(c,coverage=c["processed_words"]/c["reference_words"],full_corpus_wer=(c["substitutions"]+c["deletions"]+c["insertions"]+c["unprocessed_words"])/c["reference_words"],not_recognized_words=c["substitutions"]+c["deletions"]+c["unprocessed_words"],incorrect_words=c["substitutions"]+c["deletions"],wer=(c["substitutions"]+c["deletions"]+c["insertions"])/c["processed_words"] if c["processed_words"] else None,cer=c["character_errors"]/c["reference_characters"] if c["reference_characters"] else None) for k,c in groups.items()}
 
 def selftest():
