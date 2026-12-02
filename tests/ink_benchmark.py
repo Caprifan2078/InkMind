@@ -5,8 +5,9 @@ import math
 import re
 import unicodedata
 
-def words(s):
-    return re.findall(r"[а-яё]+", unicodedata.normalize("NFC", s).lower())
+def words(s, lang="ru"):
+    if lang not in ("ru","en"): raise ValueError("Unsupported benchmark language")
+    return prediction_words(s)
 
 def prediction_words(s):
     # Keep Latin and other unexpected tokens: do not silently forgive hallucinated words.
@@ -41,8 +42,9 @@ def load(path):
 def validate(rows):
     for r in rows.values():
         assert r["kind"] in ("human","augmented","synthetic")
-        assert r["style"] in ("neat","ordinary","messy","fast")
-        assert words(r["text"]), "Missing Russian reference"
+        assert r["style"] in ("neat","ordinary","messy","fast","unknown")
+        assert r.get("language","ru") in ("ru","en"), "Unsupported language"
+        assert words(r["text"],r.get("language","ru")), "Missing reference"
         assert isinstance(r["writer_id"],str) and r["writer_id"]
         assert isinstance(r["source"],str) and r["source"]
         assert isinstance(r["license"],str) and r["license"]
@@ -53,13 +55,14 @@ def validate(rows):
             for x,y,t in stroke:
                 assert all(math.isfinite(v) for v in (x,y,t)) and isinstance(t,int) and t>=last and t>=0
                 last=t
-    return sum(len(words(r["text"])) for r in rows.values())
+    return sum(len(words(r["text"],r.get("language","ru"))) for r in rows.values())
 
 def score(rows, predictions):
     assert not (predictions.keys()-rows.keys()), "Unknown prediction IDs"
     groups=collections.defaultdict(collections.Counter)
     for k,r in rows.items():
-        ref=words(r["text"])
+        lang=r.get("language","ru")
+        ref=words(r["text"],lang)
         p=predictions.get(k)
         c=collections.Counter(reference_words=len(ref))
         if p is None or "error" in p:
@@ -75,9 +78,51 @@ def score(rows, predictions):
             cs,cd,ci=align(chars," ".join(pred))
             c["character_errors"]=cs+cd+ci
             c["reference_characters"]=len(chars)
-        for group in ("all",r["kind"],r["kind"]+"/"+r["style"]):
+        keys=["all",r["kind"],r["kind"]+"/"+r["style"],"language/"+lang,"language/"+lang+"/"+r["kind"]+"/"+r["style"]]
+        if r.get("source_revision") and len(ref)==1:
+            keys.extend(["word/"+ref[0],"writer/"+r["writer_id"]])
+        for group in keys:
             groups[group].update(c)
     return {k:dict(c,coverage=c["processed_words"]/c["reference_words"],full_corpus_wer=(c["substitutions"]+c["deletions"]+c["insertions"]+c["unprocessed_words"])/c["reference_words"],not_recognized_words=c["substitutions"]+c["deletions"]+c["unprocessed_words"],incorrect_words=c["substitutions"]+c["deletions"],wer=(c["substitutions"]+c["deletions"]+c["insertions"])/c["processed_words"] if c["processed_words"] else None,cer=c["character_errors"]/c["reference_characters"] if c["reference_characters"] else None) for k,c in groups.items()}
+
+def diagnostics(rows,predictions):
+    """Exact sample and oracle candidate coverage, not automatic accuracy.
+    Every variant is scored on the same unique source records.
+    """
+    modes={"baseline"}
+    for p in predictions.values():
+        modes.update(p.get("variants",{}))
+    report={}
+    for mode in sorted(modes):
+        c=collections.Counter()
+        for k,r in rows.items():
+            ref=words(r["text"],r.get("language","ru"))
+            if not ref: continue
+            c["samples"]+=1
+            base=predictions.get(k,{})
+            p=base if mode=="baseline" else base.get("variants",{}).get(mode,{})
+            if "prediction" not in p or "error" in p:
+                c["unprocessed_samples"]+=1
+                continue
+            c["processed_samples"]+=1
+            actual=prediction_words(p["prediction"])
+            c["exact_top1"]+=actual==ref
+            if r.get("language","ru")=="ru":
+                c["ru_samples"]+=1
+                c["exact_yo_optional"]+=[w.replace("ё","е") for w in actual]==[w.replace("ё","е") for w in ref]
+            candidates=p.get("candidates")
+            if isinstance(candidates,list):
+                c["candidate_lists_available"]+=1
+                c["exact_top5_oracle"]+=any(prediction_words(x)==ref for x in candidates[:5])
+            else:
+                c["exact_top5_oracle"]+=actual==ref
+            c["ms"]+=p.get("ms",0)
+        if c["samples"]:
+            report[mode]=dict(c,exact_top1_rate=c["exact_top1"]/c["samples"],
+              exact_top5_oracle_rate=c["exact_top5_oracle"]/c["samples"],
+              candidate_list_coverage=c["candidate_lists_available"]/c["samples"],
+              scope="Top5 is a lower bound when candidate lists are missing, not automatic accuracy; ё-optional is supplementary")
+    return report
 
 def selftest():
     assert align(["а","б"],["а","в"])==(1,0,0)
@@ -99,6 +144,16 @@ def selftest():
     assert empty["wer"] is None and empty["coverage"]==0 and empty["full_corpus_wer"]==1
     assert score(tiny,{"x":{"error":"timeout"}})["all"]["engine_error_records"]==1
     assert score(tiny,{"x":{"prediction":""}})["all"]["deletions"]==1
+    en={"e":{"text":"Hello world","language":"en","kind":"human","style":"messy"}}
+    eng=score(en,{"e":{"prediction":"Hello мир"}})["language/en"]
+    assert eng["reference_words"]==2 and eng["substitutions"]==1 and eng["wer"]==0.5
+    assert words("English 2026", "en")==["english","2026"]
+    d=diagnostics(tiny,{"x":{"prediction":"рама","candidates":["рама","мама"],"variants":{"gap60":{"prediction":"мама","candidates":["мама"]}}}})
+    assert d["baseline"]["exact_top1"]==0 and d["baseline"]["exact_top5_oracle"]==1
+    assert d["gap60"]["exact_top1"]==1
+    assert diagnostics(tiny,{})["baseline"]["unprocessed_samples"]==1
+    assert diagnostics(tiny,{"x":{"prediction":"мама"}})["baseline"]["candidate_list_coverage"]==0
+    assert d["baseline"]["candidate_list_coverage"]==1
     print(json.dumps(result,ensure_ascii=False))
 
 if __name__=="__main__":
@@ -112,5 +167,9 @@ if __name__=="__main__":
     else:
         rows=load(a.corpus)
         assert validate(rows)==a.expected, "Wrong corpus word count"
-        if a.predictions: print(json.dumps(score(rows,load(a.predictions)),ensure_ascii=False,indent=2))
+        if a.predictions:
+            preds=load(a.predictions)
+            result=score(rows,preds)
+            result["diagnostics"]=diagnostics(rows,preds)
+            print(json.dumps(result,ensure_ascii=False,indent=2))
         else: print("Corpus validated:",a.expected)

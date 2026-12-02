@@ -1,0 +1,12 @@
+{
+  "scope": "Paired Russian baseline vs dense geometry from actual run 46941467711; same 333 records, 9 words, duplicates not excluded; not held-out policy optimization",
+  "baseline": 254,
+  "dense": 258,
+  "dense_fixed": 10,
+  "dense_harmed": 6,
+  "disagreements": 26,
+  "baseline_dense_candidate_union": 295,
+  "all_four_variant_candidate_union": 300,
+  "three_of_four_vote_correct": 254,
+  "decision": "Do not auto-replace. English prior 1.51% result invalid as a normal orientation quality estimate; visual evidence shows importer inverted source ink."
+}

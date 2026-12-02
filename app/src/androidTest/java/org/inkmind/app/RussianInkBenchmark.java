@@ -13,11 +13,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 
 public class RussianInkBenchmark {
-    @Test public void testRecognition() throws Exception {
+    @Test public void testRecognition() throws Exception { testLanguage("ru","russian"); }
+    @Test public void testEnglishRecognition() throws Exception { testLanguage("en","english"); }
+    private void testLanguage(String language,String prefix) throws Exception {
         File dir = InstrumentationRegistry.getInstrumentation().getTargetContext().getFilesDir();
-        File corpus = new File(dir,"russian-ink.jsonl");
-        File output = new File(dir,"russian-ink-results.jsonl");
-        DigitalInkRecognitionModelIdentifier id = DigitalInkRecognitionModelIdentifier.fromLanguageTag("ru");
+        File corpus = new File(dir,prefix+"-ink.jsonl");
+        File output = new File(dir,prefix+"-ink-results.jsonl");
+        DigitalInkRecognitionModelIdentifier id = DigitalInkRecognitionModelIdentifier.fromLanguageTag(language.equals("en") ? "en-US" : language);
         assertNotNull(id);
         DigitalInkRecognitionModel model = DigitalInkRecognitionModel.builder(id).build();
         RemoteModelManager manager = RemoteModelManager.getInstance();
@@ -46,12 +48,12 @@ public class RussianInkBenchmark {
                 android.os.Debug.MemoryInfo after=new android.os.Debug.MemoryInfo();
                 android.os.Debug.getMemoryInfo(after);
                 java.util.Arrays.sort(samples);
-                JSONObject perf=new JSONObject().put("scope","synthetic stroke; warm recognizer; not accuracy")
+                JSONObject perf=new JSONObject().put("language",language).put("scope","synthetic stroke; warm recognizer; not accuracy")
                     .put("requests",samples.length).put("cold_ms",coldMs)
                     .put("warm_p50_ms",samples[19]).put("warm_p95_ms",samples[37])
                     .put("warm_max_ms",samples[39]).put("process_cpu_ms",android.os.Process.getElapsedCpuTime()-cpuStart)
                     .put("pss_before_kib",before.getTotalPss()).put("pss_after_kib",after.getTotalPss());
-                try (Writer out=new OutputStreamWriter(new FileOutputStream(new File(dir,"russian-ink-performance.json")),StandardCharsets.UTF_8)){
+                try (Writer out=new OutputStreamWriter(new FileOutputStream(new File(dir,prefix+"-ink-performance.json")),StandardCharsets.UTF_8)){
                     out.write(perf.toString());
                 }
                 android.util.Log.i("InkBenchmark",perf.toString());
@@ -62,32 +64,119 @@ public class RussianInkBenchmark {
                 String line; int count=0;
                 while ((line=in.readLine())!=null) {
                     JSONObject row=new JSONObject(line);
-                    Ink.Builder ink=Ink.builder();
-                    JSONArray strokes=row.getJSONArray("strokes");
-                    for(int i=0;i<strokes.length();i++){
-                        JSONArray points=strokes.getJSONArray(i);
-                        Ink.Stroke.Builder st=Ink.Stroke.builder();
-                        for(int j=0;j<points.length();j++){
-                            JSONArray p=points.getJSONArray(j);
-                            st.addPoint(Ink.Point.create((float)p.getDouble(0),(float)p.getDouble(1),p.getLong(2)));
-                        }
-                        ink.addStroke(st.build());
-                    }
-                    JSONObject result=new JSONObject().put("id",row.getString("id"));
+                    assertEquals(language,row.optString("language","ru"));
+                    boolean hasRealTime=!row.optString("timestamp_source").startsWith("synthetic");
+                    Ink ink=buildInk(row.getJSONArray("strokes"),0,hasRealTime);
+                    JSONObject result=new JSONObject().put("id",row.getString("id")).put("language",language);
                     long start=android.os.SystemClock.elapsedRealtime();
                     try {
                         RecognitionContext context=RecognitionContext.builder().setPreContext(row.optString("pre_context","")).setWritingArea(new WritingArea((float)row.getDouble("width"),(float)row.getDouble("height"))).build();
-                        var recognized=Tasks.await(recognizer.recognize(ink.build(),context),60,TimeUnit.SECONDS);
-                        result.put("prediction",recognized.getCandidates().isEmpty()?"":recognized.getCandidates().get(0).getText());
+                        var recognized=Tasks.await(recognizer.recognize(ink,context),60,TimeUnit.SECONDS);
+                        JSONArray candidates=new JSONArray();
+                        for(int i=0;i<Math.min(5,recognized.getCandidates().size());i++) candidates.put(recognized.getCandidates().get(i).getText());
+                        result.put("prediction",candidates.length()==0?"":candidates.getString(0)).put("candidates",candidates);
                     } catch(Exception e) {
                         result.put("error",e.getClass().getSimpleName()+": "+e.getMessage());
                     }
                     result.put("ms",android.os.SystemClock.elapsedRealtime()-start);
+                    JSONObject variants=new JSONObject();
+                    // Diagnostic only: this dataset omits explicit pen-up events.
+                    // Try two fixed thresholds without selecting by the answer key.
+                    if ("inferred_gap_120ms".equals(row.optString("stroke_boundaries"))) {
+                        for(int gap:new int[]{60,240}){
+                            JSONObject variant=new JSONObject();
+                            long started=android.os.SystemClock.elapsedRealtime();
+                            try {
+                                Ink alternative=buildInk(row.getJSONArray("strokes"),gap);
+                                RecognitionContext context=RecognitionContext.builder().setPreContext(row.optString("pre_context","")).setWritingArea(new WritingArea((float)row.getDouble("width"),(float)row.getDouble("height"))).build();
+                                var recognized=Tasks.await(recognizer.recognize(alternative,context),60,TimeUnit.SECONDS);
+                                JSONArray candidates=new JSONArray();
+                                for(int j=0;j<Math.min(5,recognized.getCandidates().size());j++)candidates.put(recognized.getCandidates().get(j).getText());
+                                variant.put("prediction",candidates.length()==0?"":candidates.getString(0)).put("candidates",candidates);
+                            } catch(Exception e){variant.put("error",e.getClass().getSimpleName());}
+                            variant.put("ms",android.os.SystemClock.elapsedRealtime()-started);
+                            variants.put("gap"+gap,variant);
+                        }
+                    }
+                    // Measure the actual recognizer on the same source with denser geometry.
+                    // This is a fixed paired experiment, not a reference-selected answer.
+                    JSONObject denseResult=new JSONObject();
+                    long denseStart=android.os.SystemClock.elapsedRealtime();
+                    try {
+                        double step=Math.max(2,Math.min(8,row.getDouble("height")/12));
+                        JSONArray dense=densifiedStrokes(row.getJSONArray("strokes"),step,24000);
+                        RecognitionContext context=RecognitionContext.builder().setPreContext(row.optString("pre_context","")).setWritingArea(new WritingArea((float)row.getDouble("width"),(float)row.getDouble("height"))).build();
+                        var recognized=Tasks.await(recognizer.recognize(buildInk(dense,0,hasRealTime),context),60,TimeUnit.SECONDS);
+                        JSONArray candidates=new JSONArray();
+                        for(int j=0;j<Math.min(5,recognized.getCandidates().size());j++)candidates.put(recognized.getCandidates().get(j).getText());
+                        denseResult.put("prediction",candidates.length()==0?"":candidates.getString(0)).put("candidates",candidates);
+                    } catch(Exception e){denseResult.put("error",e.getClass().getSimpleName());}
+                    denseResult.put("ms",android.os.SystemClock.elapsedRealtime()-denseStart);
+                    variants.put("denseGeometry",denseResult);
+                    // When a source lacks timing, compare explicit no-time input against
+                    // the legacy synthetic clock. Do not select variants by reference.
+                    if(!hasRealTime){
+                        JSONObject clockResult=new JSONObject();
+                        long clockStart=android.os.SystemClock.elapsedRealtime();
+                        try {
+                            RecognitionContext context=RecognitionContext.builder().setPreContext(row.optString("pre_context","")).setWritingArea(new WritingArea((float)row.getDouble("width"),(float)row.getDouble("height"))).build();
+                            var recognized=Tasks.await(recognizer.recognize(buildInk(row.getJSONArray("strokes"),0,true),context),60,TimeUnit.SECONDS);
+                            JSONArray candidates=new JSONArray();
+                            for(int k=0;k<Math.min(5,recognized.getCandidates().size());k++)candidates.put(recognized.getCandidates().get(k).getText());
+                            clockResult.put("prediction",candidates.length()==0?"":candidates.getString(0)).put("candidates",candidates);
+                        } catch(Exception e){clockResult.put("error",e.getClass().getSimpleName());}
+                        clockResult.put("ms",android.os.SystemClock.elapsedRealtime()-clockStart);
+                        variants.put("placeholderClock",clockResult);
+                    }
+                    result.put("variants",variants);
                     out.write(result.toString());out.newLine();out.flush();count++;
                 }
                 assertTrue("Empty corpus",count>0);
             }
         }
+    }
+    private JSONArray densifiedStrokes(JSONArray strokes,double step,int limit) throws JSONException {
+        JSONArray result=new JSONArray();int count=0;
+        for(int i=0;i<strokes.length();i++){
+            JSONArray input=strokes.getJSONArray(i),output=new JSONArray();
+            if(input.length()==0)throw new JSONException("Empty stroke");
+            output.put(input.getJSONArray(0));if(++count>limit)throw new JSONException("Point budget");
+            for(int j=1;j<input.length();j++){
+                JSONArray a=input.getJSONArray(j-1),b=input.getJSONArray(j);
+                double dx=b.getDouble(0)-a.getDouble(0),dy=b.getDouble(1)-a.getDouble(1);
+                long ta=a.getLong(2),tb=b.getLong(2);
+                if(tb<ta)throw new JSONException("Nonmonotonic timestamps");
+                int parts=Math.min(32,Math.max(1,(int)Math.ceil(Math.hypot(dx,dy)/step)));
+                if(count+parts>limit)throw new JSONException("Point budget");
+                for(int k=1;k<parts;k++){
+                    double t=(double)k/parts;
+                    output.put(new JSONArray().put(a.getDouble(0)+dx*t).put(a.getDouble(1)+dy*t).put(Math.round(ta+(tb-ta)*t)));
+                }
+                output.put(b);count+=parts;
+            }
+            result.put(output);
+        }
+        return result;
+    }
+    private Ink buildInk(JSONArray strokes,int gap) throws JSONException {return buildInk(strokes,gap,true);}
+    private Ink buildInk(JSONArray strokes,int gap,boolean measuredTime) throws JSONException {
+        Ink.Builder ink=Ink.builder();
+        Ink.Stroke.Builder st=null;
+        float previousX=0,previousY=0;
+        long previousTime=0;
+        for(int i=0;i<strokes.length();i++){
+            JSONArray points=strokes.getJSONArray(i);
+            for(int j=0;j<points.length();j++){
+                JSONArray p=points.getJSONArray(j);
+                float x=(float)p.getDouble(0),y=(float)p.getDouble(1);
+                long t=p.getLong(2);
+                boolean boundary=st==null||(gap==0?j==0:(t-previousTime>=gap&&Math.hypot(x-previousX,y-previousY)>=3));
+                if(boundary){if(st!=null)ink.addStroke(st.build());st=Ink.Stroke.builder();}
+                st.addPoint(measuredTime?Ink.Point.create(x,y,t):Ink.Point.create(x,y));previousX=x;previousY=y;previousTime=t;
+            }
+        }
+        if(st!=null)ink.addStroke(st.build());
+        return ink.build();
     }
     // Exercise the real JavaScript bridge, not just a standalone ML Kit client.
     private String evaluate(android.app.Instrumentation inst,android.webkit.WebView web,String script) throws Exception {
@@ -165,6 +254,150 @@ public class RussianInkBenchmark {
                 writer.write(report.toString());
             }
             android.util.Log.i("InkBenchmark",report.toString());
+        } finally {inst.runOnMainSync(activity::finish);}
+    }
+
+    /** Reject uniform/blank content independently of status/navigation bars. */
+    private int[] screenshotContrast(android.graphics.Bitmap bitmap, android.graphics.Rect area) {
+        int left=Math.max(0,area.left),top=Math.max(0,area.top);
+        int right=Math.min(bitmap.getWidth(),area.right),bottom=Math.min(bitmap.getHeight(),area.bottom);
+        int[] bins=new int[16];int total=0;
+        for(int y=top;y<bottom;y+=3)for(int x=left;x<right;x+=3){
+            int p=bitmap.getPixel(x,y);
+            int luma=(77*android.graphics.Color.red(p)+150*android.graphics.Color.green(p)+29*android.graphics.Color.blue(p))>>8;
+            bins[luma>>4]++;total++;
+        }
+        int populated=0,dominant=0,low=16,high=-1;
+        for(int i=0;i<bins.length;i++){
+            dominant=Math.max(dominant,bins[i]);
+            if(bins[i]>=Math.max(3,total/2000)){populated++;low=Math.min(low,i);high=i;}
+        }
+        return new int[]{total,dominant,populated,high-low};
+    }
+
+    private boolean hasRenderedContent(int[] stats){
+        return stats[0]>100 && stats[0]-stats[1]>=Math.max(20,stats[0]/100) && stats[2]>=3 && stats[3]>=4;
+    }
+
+    private android.graphics.Bitmap captureReview(android.app.Instrumentation inst,MainActivity activity,
+            android.webkit.WebView web,JSONObject report) throws Exception {
+        java.util.concurrent.CountDownLatch visual=new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicReference<android.graphics.Rect> bounds=new java.util.concurrent.atomic.AtomicReference<>();
+        inst.runOnMainSync(()->{
+            int[] xy=new int[2];web.getLocationOnScreen(xy);
+            bounds.set(new android.graphics.Rect(xy[0],xy[1],xy[0]+web.getWidth(),xy[1]+web.getHeight()));
+            web.postVisualStateCallback(42,new android.webkit.WebView.VisualStateCallback(){
+                @Override public void onComplete(long requestId){web.invalidate();visual.countDown();}
+            });
+        });
+        assertTrue("WebView did not submit visual state",visual.await(10,TimeUnit.SECONDS));
+        long until=android.os.SystemClock.elapsedRealtime()+5000;
+        android.graphics.Bitmap last=null;
+        while(android.os.SystemClock.elapsedRealtime()<until){
+            inst.waitForIdleSync();Thread.sleep(150);
+            android.graphics.Bitmap current=inst.getUiAutomation().takeScreenshot();
+            if(current==null)continue;
+            if(last!=null)last.recycle();last=current;
+            int[] stats=screenshotContrast(current,bounds.get());
+            if(hasRenderedContent(stats)){
+                report.put("screenshotMethod","display").put("contrast",new JSONArray(stats));
+                return current;
+            }
+        }
+        // Keep a failed display frame as evidence. PixelCopy captures the actual
+        // Activity window surface, not a reconstruction or a mock HTML image.
+        if(last!=null){
+            try(FileOutputStream out=new FileOutputStream(new File(inst.getTargetContext().getFilesDir(),"ink-review-ui-blank.png"))){
+                last.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);
+            }finally{last.recycle();}
+        }
+        java.util.concurrent.atomic.AtomicReference<android.graphics.Bitmap> target=new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicInteger copyResult=new java.util.concurrent.atomic.AtomicInteger(-1);
+        java.util.concurrent.CountDownLatch copy=new java.util.concurrent.CountDownLatch(1);
+        inst.runOnMainSync(()->{
+            android.view.View decor=activity.getWindow().getDecorView();
+            int w=decor.getWidth(),h=decor.getHeight();
+            if(w<=0||h<=0||((long)w*h)>8000000){copy.countDown();return;}
+            android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(w,h,android.graphics.Bitmap.Config.ARGB_8888);
+            target.set(bitmap);
+            try{android.view.PixelCopy.request(activity.getWindow(),bitmap,result->{copyResult.set(result);copy.countDown();},
+                new android.os.Handler(android.os.Looper.getMainLooper()));}
+            catch(Exception e){copy.countDown();}
+        });
+        assertTrue("PixelCopy callback missing",copy.await(10,TimeUnit.SECONDS));
+        android.graphics.Bitmap window=target.get();
+        if(window==null||copyResult.get()!=android.view.PixelCopy.SUCCESS){
+            if(window!=null)window.recycle();
+            throw new AssertionError("Display capture blank; PixelCopy error "+copyResult.get());
+        }
+        int[] stats=screenshotContrast(window,new android.graphics.Rect(0,0,window.getWidth(),window.getHeight()));
+        report.put("screenshotMethod","window_pixelcopy").put("contrast",new JSONArray(stats));
+        if(!hasRenderedContent(stats)){
+            try(FileOutputStream out=new FileOutputStream(new File(inst.getTargetContext().getFilesDir(),"ink-review-ui-blank.png"))){
+                window.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);
+            }finally{window.recycle();}
+            throw new AssertionError("Both Android display and window capture lack visible content");
+        }
+        return window;
+    }
+
+    @Test public void testReviewUiPreservesEdits() throws Exception {
+        android.app.Instrumentation inst=InstrumentationRegistry.getInstrumentation();
+        MainActivity activity=(MainActivity)inst.startActivitySync(new android.content.Intent(inst.getTargetContext(),MainActivity.class)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            java.util.concurrent.atomic.AtomicReference<android.webkit.WebView> view=new java.util.concurrent.atomic.AtomicReference<>();
+            inst.runOnMainSync(()->{
+                android.view.ViewGroup root=activity.findViewById(android.R.id.content);
+                view.set((android.webkit.WebView)root.getChildAt(0));
+            });
+            android.webkit.WebView web=view.get();assertNotNull(web);
+            long deadline=android.os.SystemClock.elapsedRealtime()+30000;
+            while(!"true".equals(evaluate(inst,web,"Boolean(typeof showReview==='function' && typeof state!=='undefined' && state && document.readyState==='complete')"))){
+                assertTrue("Editor did not start",android.os.SystemClock.elapsedRealtime()<deadline);Thread.sleep(100);
+            }
+            // Controlled UI fixture; deliberately not an accuracy test or personal note.
+            String script="(()=>{const make=(candidates)=>({candidates,strokes:[{tool:'pen',color:'#223366',width:2,points:[[15,20,0,.5],[28,10,5,.5],[40,30,10,.5],[50,15,20,.5]]}],width:60,height:40});"
+                +"const lines=[make(['Первая строка','Первая строчка']),make(['Цена 15 рублей','Цена 150 рублей']),make(['Третья строка','Третья строчка'])];"
+                +"showReview({items:[{id:'review-fixture',number:1,lines}],note:'not-a-real-note',total:3,started:performance.now(),lang:'ru',rules:[]});"
+                +"const content=document.getElementById('modalContent'),area=content.querySelector('textarea');"
+                +"const select=content.querySelector('select[data-ink-review-line=\"1\"]');"
+                +"if(!area||!select)return false;"
+                +"area.value='Моя первая правка\\nЦена 15 рублей\\nМоя третья правка';area.dispatchEvent(new Event('input',{bubbles:true}));"
+                +"select.value='1';select.dispatchEvent(new Event('change',{bubbles:true}));"
+                +"if(area.value!=='Моя первая правка\\nЦена 150 рублей\\nМоя третья правка')return false;"
+                +"if(lines[1].choice!==1)return false;"
+                +"area.blur();content.querySelectorAll('details').forEach(x=>{if(x.querySelector('select'))x.open=true});"
+                +"const original=content.querySelector('details[data-ink-original]');if(!original)return false;original.open=true;"
+                +"window.__reviewUiTest={textPreserved:true,selected:lines[1].choice};return true})()";
+            assertEquals("true",evaluate(inst,web,script));
+            // Opening details schedules canvas creation; wait for its actual rendered DOM.
+            deadline=android.os.SystemClock.elapsedRealtime()+5000;
+            while(!"true".equals(evaluate(inst,web,"Boolean(document.querySelector('#modalContent details[data-ink-original] canvas'))"))){
+                assertTrue("Original preview not rendered",android.os.SystemClock.elapsedRealtime()<deadline);Thread.sleep(50);
+            }
+            String metrics="JSON.stringify((()=>{const dialog=document.getElementById('modal'),r=dialog.getBoundingClientRect(),c=dialog.querySelector('canvas'),s=dialog.querySelector('select[data-ink-review-line=\"1\"]');return {textPreserved:window.__reviewUiTest.textPreserved,selected:window.__reviewUiTest.selected,viewport:innerWidth,dialogWidth:r.width,dialogHeight:r.height,screenFit:r.left>=-1&&r.right<=innerWidth+1&&r.top>=-1&&r.bottom<=innerHeight+1,canvasWidth:c.width,canvasHeight:c.height,selection:s.value}})())";
+            Object raw=new JSONTokener(evaluate(inst,web,metrics)).nextValue();
+            assertTrue(raw instanceof String);JSONObject report=new JSONObject((String)raw);
+            assertTrue("Dialog extends outside viewport",report.getBoolean("screenFit"));
+            assertTrue(report.getInt("canvasWidth")>1&&report.getInt("canvasHeight")>1);
+            assertEquals("1",report.getString("selection"));
+            android.graphics.Bitmap screenshot=captureReview(inst,activity,web,report);
+            assertNotNull("Screenshot unavailable",screenshot);
+            try(FileOutputStream out=new FileOutputStream(new File(inst.getTargetContext().getFilesDir(),"ink-review-ui.png"))){
+                assertTrue(screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out));
+            }finally{screenshot.recycle();}
+            try(Writer writer=new OutputStreamWriter(new FileOutputStream(new File(inst.getTargetContext().getFilesDir(),"ink-review-ui.json")),StandardCharsets.UTF_8)){
+                writer.write(report.toString());
+            }
+            evaluate(inst,web,"document.getElementById('modal').close();true");
+            // All-failed page still exposes its original ink and manual recovery.
+            String recovery="(()=>{const line={candidates:[],error:'Тестовый отказ',strokes:[{tool:'pen',points:[[10,10,0],[20,25,10]],color:'#223366',width:2}],width:50,height:40};"
+                +"showReview({items:[{id:'failed-fixture',number:1,lines:[line]}],note:'not-a-real-note',total:1,started:performance.now(),lang:'ru',rules:[]});"
+                +"const content=document.getElementById('modalContent'),area=content.querySelector('textarea'),check=content.querySelector('.reviewcard input[type=checkbox]');"
+                +"return Boolean(area&&area.value==='[не распознано]'&&check&&!check.checked&&content.querySelector('details[data-ink-original]')&&content.querySelector('[role=alert]'))})()";
+            assertEquals("true",evaluate(inst,web,recovery));
+            evaluate(inst,web,"document.getElementById('modal').close();true");
         } finally {inst.runOnMainSync(activity::finish);}
     }
 
