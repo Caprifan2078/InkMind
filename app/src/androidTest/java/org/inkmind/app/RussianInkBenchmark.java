@@ -65,32 +65,63 @@ public class RussianInkBenchmark {
                 while ((line=in.readLine())!=null) {
                     JSONObject row=new JSONObject(line);
                     assertEquals(language,row.optString("language","ru"));
-                    Ink.Builder ink=Ink.builder();
-                    JSONArray strokes=row.getJSONArray("strokes");
-                    for(int i=0;i<strokes.length();i++){
-                        JSONArray points=strokes.getJSONArray(i);
-                        Ink.Stroke.Builder st=Ink.Stroke.builder();
-                        for(int j=0;j<points.length();j++){
-                            JSONArray p=points.getJSONArray(j);
-                            st.addPoint(Ink.Point.create((float)p.getDouble(0),(float)p.getDouble(1),p.getLong(2)));
-                        }
-                        ink.addStroke(st.build());
-                    }
+                    Ink ink=buildInk(row.getJSONArray("strokes"),0);
                     JSONObject result=new JSONObject().put("id",row.getString("id")).put("language",language);
                     long start=android.os.SystemClock.elapsedRealtime();
                     try {
                         RecognitionContext context=RecognitionContext.builder().setPreContext(row.optString("pre_context","")).setWritingArea(new WritingArea((float)row.getDouble("width"),(float)row.getDouble("height"))).build();
-                        var recognized=Tasks.await(recognizer.recognize(ink.build(),context),60,TimeUnit.SECONDS);
-                        result.put("prediction",recognized.getCandidates().isEmpty()?"":recognized.getCandidates().get(0).getText());
+                        var recognized=Tasks.await(recognizer.recognize(ink,context),60,TimeUnit.SECONDS);
+                        JSONArray candidates=new JSONArray();
+                        for(int i=0;i<Math.min(5,recognized.getCandidates().size());i++) candidates.put(recognized.getCandidates().get(i).getText());
+                        result.put("prediction",candidates.length()==0?"":candidates.getString(0)).put("candidates",candidates);
                     } catch(Exception e) {
                         result.put("error",e.getClass().getSimpleName()+": "+e.getMessage());
                     }
                     result.put("ms",android.os.SystemClock.elapsedRealtime()-start);
+                    // Diagnostic only: this dataset omits explicit pen-up events.
+                    // Try two fixed thresholds without selecting by the answer key.
+                    if ("inferred_gap_120ms".equals(row.optString("stroke_boundaries"))) {
+                        JSONObject variants=new JSONObject();
+                        for(int gap:new int[]{60,240}){
+                            JSONObject variant=new JSONObject();
+                            long started=android.os.SystemClock.elapsedRealtime();
+                            try {
+                                Ink alternative=buildInk(row.getJSONArray("strokes"),gap);
+                                RecognitionContext context=RecognitionContext.builder().setPreContext(row.optString("pre_context","")).setWritingArea(new WritingArea((float)row.getDouble("width"),(float)row.getDouble("height"))).build();
+                                var recognized=Tasks.await(recognizer.recognize(alternative,context),60,TimeUnit.SECONDS);
+                                JSONArray candidates=new JSONArray();
+                                for(int j=0;j<Math.min(5,recognized.getCandidates().size());j++)candidates.put(recognized.getCandidates().get(j).getText());
+                                variant.put("prediction",candidates.length()==0?"":candidates.getString(0)).put("candidates",candidates);
+                            } catch(Exception e){variant.put("error",e.getClass().getSimpleName());}
+                            variant.put("ms",android.os.SystemClock.elapsedRealtime()-started);
+                            variants.put("gap"+gap,variant);
+                        }
+                        result.put("variants",variants);
+                    }
                     out.write(result.toString());out.newLine();out.flush();count++;
                 }
                 assertTrue("Empty corpus",count>0);
             }
         }
+    }
+    private Ink buildInk(JSONArray strokes,int gap) throws JSONException {
+        Ink.Builder ink=Ink.builder();
+        Ink.Stroke.Builder st=null;
+        float previousX=0,previousY=0;
+        long previousTime=0;
+        for(int i=0;i<strokes.length();i++){
+            JSONArray points=strokes.getJSONArray(i);
+            for(int j=0;j<points.length();j++){
+                JSONArray p=points.getJSONArray(j);
+                float x=(float)p.getDouble(0),y=(float)p.getDouble(1);
+                long t=p.getLong(2);
+                boolean boundary=st==null||(gap==0?j==0:(t-previousTime>=gap&&Math.hypot(x-previousX,y-previousY)>=3));
+                if(boundary){if(st!=null)ink.addStroke(st.build());st=Ink.Stroke.builder();}
+                st.addPoint(Ink.Point.create(x,y,t));previousX=x;previousY=y;previousTime=t;
+            }
+        }
+        if(st!=null)ink.addStroke(st.build());
+        return ink.build();
     }
     // Exercise the real JavaScript bridge, not just a standalone ML Kit client.
     private String evaluate(android.app.Instrumentation inst,android.webkit.WebView web,String script) throws Exception {
