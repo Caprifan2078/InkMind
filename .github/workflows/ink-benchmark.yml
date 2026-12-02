@@ -25,12 +25,43 @@ jobs:
         run: python3 tests/ink_benchmark.py --selftest
       - name: Check difficult handwriting logic
         run: node tests/ink_careful.test.cjs
+      - name: Fetch only public pangram word traces (pinned revision)
+        uses: actions/checkout@v4
+        with:
+          repository: Skvayzer/russian_handwritings_tracked
+          ref: c6629026b1fdef51fd08e3d2fddffd82f97e60a5
+          path: _tracked_words
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /w_*/extra/съешь
+            /w_*/extra/съешь_times
+            /w_*/extra/cъешь
+            /w_*/extra/cъешь_times
+            /w_*/extra/ещё
+            /w_*/extra/ещё_times
+            /w_*/extra/этих
+            /w_*/extra/этих_times
+            /w_*/extra/мягких
+            /w_*/extra/мягких_times
+            /w_*/extra/французских
+            /w_*/extra/французских_times
+            /w_*/extra/булок
+            /w_*/extra/булок_times
+            /w_*/extra/да
+            /w_*/extra/да_times
+            /w_*/extra/выпей
+            /w_*/extra/выпей_times
+            /w_*/extra/чаю
+            /w_*/extra/чаю_times
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Real Android ML Kit smoke or corpus evaluation
+        env:
+          INK_REAL_TRACKED: '1'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
