@@ -117,11 +117,28 @@ def evaluate(model,x,rows,alphabet):
     return dict(samples=len(rows),exact_correct=correct,exact_accuracy=correct/len(rows),
                 character_errors=errors,reference_characters=total_char,cer=errors/max(1,total_char)),records
 
-def train_protocol(rows,alphabet,out,name,epochs,unseen_words):
+def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,character_epochs):
     torch.manual_seed(SEED);random.seed(SEED)
     train,val,test,held=partition(rows,unseen_words)
     tx,ty=tensors(train,alphabet);vx,vy=tensors(val,alphabet);xx,xy=tensors(test,alphabet)
     model=InkCTC(len(alphabet));optim=torch.optim.AdamW(model.parameters(),lr=.002,weight_decay=.0001)
+    # Character pretraining is restricted to training writers, never validation/test authors.
+    training_writers={r["writer_id"] for r in train}
+    glyphs=[r for r in characters if r["writer_id"] in training_writers and r.get("sample_unit")=="isolated_character"
+            and len(normalize(r["text"]))==1 and normalize(r["text"]) in alphabet]
+    if glyphs and character_epochs:
+        gx,gy=tensors(glyphs,alphabet)
+        for epoch in range(1,character_epochs+1):
+            model.train();order=torch.randperm(len(glyphs));total=0.
+            for start in range(0,len(glyphs),32):
+                ids=order[start:start+32];labels=[gy[i] for i in ids.tolist()]
+                optim.zero_grad(set_to_none=True)
+                loss=batch_loss(model,gx[ids],labels)
+                if not torch.isfinite(loss):raise RuntimeError("Nonfinite character pretraining loss")
+                loss.backward();nn.utils.clip_grad_norm_(model.parameters(),5.);optim.step()
+                total+=float(loss.detach())*len(ids)
+            print(json.dumps(dict(protocol=name,phase="real_isolated_character_pretraining",epoch=epoch,loss=total/len(glyphs))),flush=True)
+        optim=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.0001)
     best=float("inf");checkpoint=None;best_epoch=0
     for epoch in range(1,epochs+1):
         model.train()
@@ -150,6 +167,7 @@ def train_protocol(rows,alphabet,out,name,epochs,unseen_words):
     report.update(protocol=name,train_samples=len(train),validation_samples=len(val),test_samples=len(test),
         train_writers=sorted({r["writer_id"] for r in train}),validation_writers=sorted({r["writer_id"] for r in val}),
         test_writers=sorted({r["writer_id"] for r in test}),heldout_texts=held,best_epoch=best_epoch,validation_loss=best,
+        pretraining_glyph_samples=len(glyphs),pretraining_glyph_epochs=character_epochs if glyphs else 0,
         parameters=sum(p.numel() for p in model.parameters()),model_bytes=model_file.stat().st_size,
         unseen_characters=sorted(set("".join(normalize(r["text"]) for r in test))-set("".join(normalize(r["text"]) for r in train))))
     return report
@@ -159,10 +177,13 @@ def main():
     p.add_argument("--corpus",required=True);p.add_argument("--output",required=True)
     p.add_argument("--language",choices=["ru","en"],default="ru")
     p.add_argument("--epochs",type=int,default=60)
+    p.add_argument("--characters")
+    p.add_argument("--character-epochs",type=int,default=8)
     a=p.parse_args()
     torch.set_num_threads(2);torch.set_num_interop_threads(1)
     alphabet=ALPHABETS[a.language]
     all_rows=list(load(a.corpus).values())
+    characters=[r for r in load(a.characters).values() if r["kind"]=="human" and r.get("language","ru")==a.language] if a.characters else []
     rows=[r for r in all_rows if r["kind"]=="human" and r.get("language","ru")==a.language
           and normalize(r["text"]) and set(normalize(r["text"]))<=set(alphabet) and len(normalize(r["text"]))<STEPS//2]
     out=Path(a.output);out.mkdir(parents=True,exist_ok=True)
@@ -171,7 +192,7 @@ def main():
                 unique_reference_texts=len({normalize(r["text"]) for r in rows}),
                 scope="Experimental character CTC, not a production replacement. No test writer in training.")
     for name,holdout in [("writer_holdout",False),("writer_and_word_holdout",True)]:
-        report[name]=train_protocol(rows,alphabet,out,name,a.epochs,holdout)
+        report[name]=train_protocol(rows,alphabet,out,name,a.epochs,holdout,characters,a.character_epochs)
     (out/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     print(json.dumps(report,ensure_ascii=False),flush=True)
 if __name__=="__main__":main()
