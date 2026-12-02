@@ -30,6 +30,7 @@ jobs:
           python3 tests/ink_ctc_decode.py
           python3 tests/import_gw_english.py --selftest
           python3 tests/ink_meaning_audit.py --selftest
+          python3 tests/ink_training_integrity.py
       - name: Check handwriting logic and local learning
         run: |
           node tests/ink_careful.test.cjs
