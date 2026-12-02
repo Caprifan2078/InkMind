@@ -15,6 +15,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 from ink_benchmark import load, align
+from ink_ctc_decode import prefix_beam
 
 ALPHABETS={"ru":" абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
            "en":" abcdefghijklmnopqrstuvwxyz"}
@@ -131,11 +132,14 @@ def batch_loss(model,x,labels):
     return F.ctc_loss(logits,torch.cat(labels),torch.full((len(labels),),STEPS,dtype=torch.long),
                       torch.tensor([len(y) for y in labels]),blank=0,zero_infinity=False)
 
-def evaluate(model,x,rows,alphabet):
+def evaluate(model,x,rows,alphabet,mode="greedy"):
     model.eval()
     with torch.no_grad():
         predictions=[]
-        for i in range(0,len(x),32):predictions.extend(decode(model(x[i:i+32]),alphabet))
+        for i in range(0,len(x),32):
+            logits=model(x[i:i+32])
+            if mode=="beam":predictions.extend(prefix_beam(seq,alphabet) for seq in logits.cpu().tolist())
+            else:predictions.extend(decode(logits,alphabet))
     total_char=errors=correct=0
     records=[]
     for r,p in zip(rows,predictions):
@@ -188,9 +192,13 @@ def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,charact
         if epoch-best_epoch>=15:break
     if checkpoint is None:raise RuntimeError("No validation checkpoint")
     model.load_state_dict(checkpoint)
-    report,predictions=evaluate(model,xx,test,alphabet)
+    # Decoder selection uses validation writers only; test scores cannot choose the model.
+    validation_modes={mode:evaluate(model,vx,val,alphabet,mode)[0] for mode in ("greedy","beam")}
+    chosen=max(validation_modes,key=lambda mode:(validation_modes[mode]["exact_accuracy"],-validation_modes[mode]["cer"],mode=="greedy"))
+    report,predictions=evaluate(model,xx,test,alphabet,chosen)
+    report.update(decoder=chosen,validation_decoders=validation_modes)
     model_file=out/(name+".pt")
-    torch.save(dict(state_dict=checkpoint,alphabet=alphabet,steps=STEPS,features=FEATURES,seed=SEED,feature_version="stroke-endpoints-v2"),model_file)
+    torch.save(dict(state_dict=checkpoint,alphabet=alphabet,steps=STEPS,features=FEATURES,seed=SEED,feature_version="stroke-endpoints-v2",decoder=chosen),model_file)
     with (out/(name+"-predictions.jsonl")).open("w",encoding="utf-8") as f:
         for record in predictions:f.write(json.dumps(record,ensure_ascii=False)+"\n")
     report.update(protocol=name,train_samples=len(train),validation_samples=len(val),test_samples=len(test),
