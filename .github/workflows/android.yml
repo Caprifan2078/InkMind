@@ -37,6 +37,8 @@ jobs:
           node tests/paper_growth.test.cjs
           node tests/ink_gesture.test.cjs
           node tests/print_tiles.test.cjs
+          node tests/empty_ink_retry.test.cjs
+          node tests/detail_viewport.test.cjs
       - name: Native regression tests
         run: |
           mkdir -p /tmp/ink-java
