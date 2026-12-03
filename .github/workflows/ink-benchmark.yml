@@ -41,6 +41,8 @@ jobs:
           node tests/ink_review_scale.test.cjs
           node tests/ink_math_review.test.cjs
           node tests/ink_page_review.test.cjs
+          node tests/ink_block_marks.test.cjs
+          python3 tests/ink_agreement_audit.py --selftest
       - name: Fetch only public word and isolated letter traces (pinned revision)
         id: tracked_words
         uses: actions/checkout@v4
@@ -226,6 +228,14 @@ jobs:
           arch: x86_64
           disable-animations: true
           script: bash tests/run_ink_benchmark.sh
+      - name: Audit empirical multi-pass agreement
+        if: always()
+        run: |
+          if [ -s benchmark-output/predictions.jsonl ] && [ -s tests/corpus/russian-ink.jsonl ]; then
+            python3 tests/ink_agreement_audit.py --corpus tests/corpus/russian-ink.jsonl --predictions benchmark-output/predictions.jsonl --output benchmark-output/agreement-audit.json
+          else
+            echo "No actual predictions available; agreement audit not performed"
+          fi
       - name: Learn from actual recognition errors
         if: always()
         run: |
