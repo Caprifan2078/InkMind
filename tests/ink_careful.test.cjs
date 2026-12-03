@@ -315,3 +315,29 @@ console.log('PASS: 13 explicit column segmentation and context isolation checks'
 assert.ok(source.includes("$('recognitionMode').value==='columns'?'columns':'lines'"));
 assert.ok(source.includes("Не удалось разделить колонки для обучения"));
 console.log('PASS: training export uses explicit column order and refuses ambiguous layout');
+
+{
+// Explicit columns: a centered word gap must not defeat a broader gutter.
+const split=vm.runInNewContext(range('function inkColumnSplit(', 'function segmentInk(')+'\ninkColumnSplit');
+const rect=(id,x0,x1,y0=0,y1=20)=>({id,x0,x1,y0,y1});
+const fixture=[rect('r2',400,510),rect('l',30,200),rect('r1',350,380)];
+const ids=items=>Array.from(items,x=>x.id);
+assert.deepEqual(ids(split(fixture,800,20).left),['l']);
+assert.deepEqual(ids(split(fixture,800,20).right),['r2','r1']);
+assert.equal(split([...fixture,rect('heading',10,600,-40,-20)],800,20),null);
+assert.equal(split([rect('a',20,200,0,20),rect('b',450,600,100,120)],800,20),null);
+// A central gap with no vertical overlap must not suppress a valid alternative.
+const fallback=[rect('a',20,300,0,20),rect('b',350,390,0,20),rect('c',410,500,100,120)];
+assert.deepEqual(ids(split(fallback,800,20).left),['a']);
+for(let run=0;run<1000;run++){
+ const xs=Array.from({length:50},(_,i)=>rect(i,i%2?460+(i%7)*10:20+(i%7)*10,i%2?468+(i%7)*10:28+(i%7)*10,Math.floor(i/2)*25,Math.floor(i/2)*25+20));
+ const input=xs.slice().sort((a,b)=>((a.id*37+run)%51)-((b.id*37+run)%51));
+ const result=split(input,800,20);assert.ok(result);
+ assert.deepEqual(ids(result.left),ids(input.filter(x=>x.id%2===0)));
+ assert.deepEqual(ids(result.right),ids(input.filter(x=>x.id%2===1)));
+}
+const large=Array.from({length:10000},(_,i)=>rect(i,i%2?460:20,i%2?500:100,i%100*20,i%100*20+20));
+assert.equal(split(large,800,20).left.length,5000);
+assert.equal(split(large,800,20).right.length,5000);
+console.log('PASS: gutter choice, conservative fallback, original stroke order, 1000 layouts and 10000-stroke stress');
+}
