@@ -1607,8 +1607,42 @@ document.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing||e.
 function refreshFolio(){let p=curPage();for(let id of ['folioStar','bookStar']){let b=$(id);b.textContent=p?.bookmark?'★':'☆';b.setAttribute('aria-pressed',String(!!p?.bookmark));b.disabled=!p}}
 function toggleBookmark(){let p=curPage();if(!p)return;p.bookmark=!p.bookmark;changed();refreshFolio();status(p.bookmark?'Страница в закладках':'Закладка снята')}
 $('folioStar').onclick=$('bookStar').onclick=toggleBookmark;
-function outlineRows(n,q='',only=false){q=q.trim().toLocaleLowerCase();return n.pages.map((p,i)=>({p,i})).filter(({p,i})=>(!only||p.bookmark)&&(!q||`${i+1} ${p.label||''} ${p.text}`.toLocaleLowerCase().includes(q)))}
-function showOutline(){let n=current();if(!n)return;let d=el('div'),label=el('input');label.id='folioTitle';label.maxLength=120;label.placeholder='Название текущей страницы';label.value=curPage().label||'';let search=el('input');search.id='folioSearch';search.placeholder='Поиск по страницам';let only=el('input');only.type='checkbox';let check=el('label',undefined,'folio-filter');check.append(only,el('span','Только закладки'));let host=el('div',undefined,'folio-outline');function fill(){host.replaceChildren();let rows=outlineRows(n,search.value,only.checked);for(let {p,i} of rows){let b=btn('',()=>{$('modal').close();goto(i)},'folio-item'+(i===pi?' active':'')),info=el('div');info.append(el('strong',p.label||'Страница '+(i+1)),el('small',(p.text||'Рукопись').slice(0,100)));b.append(el('span',(p.bookmark?'★ ':'')+(i+1),'folio-number'),info);host.append(b)}if(!rows.length)host.append(el('p','Ничего не найдено','muted'))}search.oninput=only.onchange=fill;label.oninput=()=>{curPage().label=label.value.trim().slice(0,120);changed();fill()};let auto=btn('Предложить названия страниц',()=>{let suggestions=ToolsCore.titleSuggestions(n);if(!suggestions.length){status('Нет страниц с текстом без названия');return}if(!confirm('Назвать '+suggestions.length+' стр. по первой строке текста? Существующие названия сохранятся.'))return;let byId=new Map(suggestions.map(x=>[x.pageId,x.title]));for(let p of n.pages)if(!p.label?.trim()&&byId.has(p.id))p.label=byId.get(p.id);label.value=curPage().label||'';changed();fill()});auto.id='folioAutoTitle';let recover=btn('Восстановить последнюю удалённую страницу',()=>{if(restoreDeletedPage(n))$('modal').close()});recover.id='recoverPage';recover.disabled=!recoverablePage(n);d.append(label,search,check,auto,recover,host);fill();ask('Оглавление лекции',d,()=>true,'Закрыть')}
+function outlineRows(n,q='',only=false){
+ q=LibraryCore.norm(q);const rows=[];
+ for(const [i,p] of n.pages.entries())if((!only||p.bookmark)&&(!q||LibraryCore.norm(`${i+1} ${p.label||''} ${p.text}`).includes(q)))rows.push({p,i});
+ return rows;
+}
+function outlineWindow(rows,offset=0,size=100){
+ const total=rows.length,last=Math.max(0,Math.floor((total-1)/size)*size);
+ offset=Math.max(0,Math.min(last,Math.floor(offset/size)*size));
+ return {rows:rows.slice(offset,offset+size),offset,total,end:Math.min(total,offset+size),previous:offset>0,next:offset+size<total};
+}
+function showOutline(){
+ const n=current();if(!n)return;
+ const d=el('div'),label=el('input');label.id='folioTitle';label.maxLength=120;label.placeholder='Название текущей страницы';label.value=curPage().label||'';
+ const search=el('input');search.id='folioSearch';search.placeholder='Поиск по страницам';
+ const only=el('input');only.type='checkbox';const check=el('label',undefined,'folio-filter');check.append(only,el('span','Только закладки'));
+ const host=el('div',undefined,'folio-outline'),nav=el('div',undefined,'bar'),counter=el('span','','muted');
+ counter.setAttribute('aria-live','polite');let offset=Math.floor(pi/100)*100;
+ const previous=btn('Назад',()=>{offset-=100;fill()}),next=btn('Далее',()=>{offset+=100;fill()});
+ previous.id='folioPagePrev';next.id='folioPageNext';counter.id='folioPageCount';nav.append(previous,counter,next);
+ function fill(){
+  const view=outlineWindow(outlineRows(n,search.value,only.checked),offset);offset=view.offset;
+  host.replaceChildren();for(const {p,i} of view.rows){
+   const b=btn('',()=>{$('modal').close();goto(i)},'folio-item'+(i===pi?' active':'')),info=el('div');
+   info.append(el('strong',p.label||'Страница '+(i+1)),el('small',(p.text||'Рукопись').slice(0,100)));
+   b.append(el('span',(p.bookmark?'★ ':'')+(i+1),'folio-number'),info);host.append(b);
+  }
+  if(!view.total)host.append(el('p','Ничего не найдено','muted'));
+  counter.textContent=view.total?(view.offset+1)+'–'+view.end+' из '+view.total:'0';
+  previous.disabled=!view.previous;next.disabled=!view.next;nav.hidden=view.total<=100;
+ }
+ search.oninput=only.onchange=()=>{offset=0;fill()};
+ label.oninput=()=>{curPage().label=label.value.trim().slice(0,120);changed();fill()};
+ const auto=btn('Предложить названия страниц',()=>{const suggestions=ToolsCore.titleSuggestions(n);if(!suggestions.length){status('Нет страниц с текстом без названия');return}if(!confirm('Назвать '+suggestions.length+' стр. по первой строке текста? Существующие названия сохранятся.'))return;const byId=new Map(suggestions.map(x=>[x.pageId,x.title]));for(const p of n.pages)if(!p.label?.trim()&&byId.has(p.id))p.label=byId.get(p.id);label.value=curPage().label||'';changed();fill()});auto.id='folioAutoTitle';
+ const recover=btn('Восстановить последнюю удалённую страницу',()=>{if(restoreDeletedPage(n))$('modal').close()});recover.id='recoverPage';recover.disabled=!recoverablePage(n);
+ d.append(label,search,check,auto,recover,nav,host);fill();ask('Оглавление лекции',d,()=>true,'Закрыть');
+}
 $('folioOutline').onclick=$('bookOutline').onclick=showOutline;
 
 
