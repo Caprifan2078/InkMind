@@ -14,7 +14,7 @@ function run(source){
  quick.children[1].onclick();eq(lang.value,'en-US','English one tap');eq(mode.value,'lines','English default');eq(quick.children[1].attrs['aria-pressed'],'true','English selected');eq(applied,undefined,'No mutation before Apply');
  mode.value='columns';mode.onchange();eq(hint.textContent,api.inkModeHint('columns'),'Mode explanation updates');
  lang.value='en-GB';lang.onchange();quick.children[1].onclick();eq(lang.value,'en-GB','Regional English preserved');
- handler();eq(applied[1],'en-GB','Apply selection');eq(applied[2],'lines','Mode applied');
+ handler();eq(applied[1],'en-GB','Apply selection');eq(applied[2],'columns','Explicit mode retained when switching language');
  active={};eq(handler(),false,'Stale dialog rejected');
  for(const m of ['lines','careful','columns','page'])eq(typeof api.inkModeHint(m),'string','Hint exists');
  eq(source.includes('min-height:44px;font-weight:600;white-space:normal'),true,'Touch targets');
