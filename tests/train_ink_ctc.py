@@ -267,7 +267,7 @@ def main():
     p.add_argument("--epochs",type=int,default=60)
     p.add_argument("--characters")
     p.add_argument("--character-epochs",type=int,default=8)
-    p.add_argument("--synthetic-count",type=int,default=640)
+    p.add_argument("--synthetic-count",type=int,default=2000)
     p.add_argument("--synthetic-epochs",type=int,default=3)
     a=p.parse_args()
     if not 0<=a.synthetic_count<=10000 or not 0<=a.synthetic_epochs<=20:p.error("Synthetic training budget exceeded")
