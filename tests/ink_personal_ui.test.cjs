@@ -11,10 +11,10 @@ assert.ok(embedded.includes(pure),'Research and embedded core must match byte fo
 const ui=range(source,"const personalInkKey=",'function openTrainingExport(){');
 const storage=new Map(),nodes=new Map(),messages=[];
 let confirmed=true,dialog=null,closed=0;
-function element(tag,text='',cls=''){return {tag,textContent:text,cls,children:[],append(...items){this.children.push(...items)}}}
+function element(tag,text='',cls=''){return {tag,textContent:text,cls,children:[],attrs:{},append(...items){if(this.tag==='select'&&!this.children.length&&items.length)this.value=items[0].value;this.children.push(...items)},replaceChildren(...items){this.children=[];this.append(...items)},setAttribute(k,v){this.attrs[k]=v},focus(){this.focused=true},select(){this.selected=true}}}
 function button(text,fn){return {...element('button',text),onclick:fn}}
 const context={
- el:element,btn:button,$:id=>{if(id==='modal')return {close(){closed++}};if(!nodes.has(id))nodes.set(id,element('button'));return nodes.get(id)},
+ batch:null,drawing:null,Option:function(text,value){this.text=text;this.value=value},el:element,btn:button,$:id=>{if(id==='modal')return {close(){closed++}};if(!nodes.has(id))nodes.set(id,{...element('button'),value:id==='lang'?'en-US':''});return nodes.get(id)},
  ask:(title,body,ok,label)=>{dialog={title,body,ok,label}},
  localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,String(v)),removeItem:k=>storage.delete(k)},
  confirm:()=>confirmed,status:m=>messages.push(m),
@@ -51,12 +51,25 @@ nodes.get('personalInk').onclick();
 assert.equal(dialog.title,'Личная модель почерка');
 assert.ok(dialog.body.children.some(e=>e.textContent.includes('English: 1 / 96')));
 assert.ok(dialog.body.children.some(e=>e.textContent.includes('без шифрования')));
-const remove=dialog.body.children.find(e=>e.tag==='button');
+const practice=dialog.body.children.find(e=>e.tag==='button'&&e.textContent==='Открыть задания для тренировки');
+assert.ok(practice);
+practice.onclick();
+assert.equal(dialog.title,'Тренировка почерка');
+const selects=dialog.body.children.filter(e=>e.tag==='select'), preview=dialog.body.children.find(e=>e.tag==='textarea');
+assert.equal(selects.length,3);assert.equal(preview.readOnly,true);
+assert.equal(selects[0].value,'en');assert.equal(preview.value.split('\n').length,6);
+selects[0].value='ru';selects[0].onchange();assert.ok(/[а-яё]/u.test(preview.value));
+selects[1].value='phrases';selects[1].onchange();assert.equal(selects[2].children.length,3);
+selects[2].value='1';selects[2].onchange();assert.ok(preview.value.includes('150'));
+assert.equal(JSON.stringify(line),snapshot);assert.ok(storage.has(key));
+nodes.get('personalInk').onclick();
+const remove=dialog.body.children.find(e=>e.tag==='button'&&e.textContent==='Удалить все личные образцы');
+assert.ok(remove);
 confirmed=false;remove.onclick();
 assert.ok(storage.has(key));
 confirmed=true;remove.onclick();
 assert.equal(storage.has(key),false);
-assert.equal(closed,1);
+assert.equal(closed,2);
 assert.ok(messages.at(-1).includes('удалены'));
 assert.ok(source.includes('id="personalInk"'));
 assert.ok(source.includes('Обучить личную модель'));
