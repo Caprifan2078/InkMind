@@ -1635,7 +1635,7 @@ function showOutline(){
   }
   if(!view.total)host.append(el('p','Ничего не найдено','muted'));
   counter.textContent=view.total?(view.offset+1)+'–'+view.end+' из '+view.total:'0';
-  previous.disabled=!view.previous;next.disabled=!view.next;nav.hidden=view.total<=100;
+  previous.disabled=!view.previous;next.disabled=!view.next;nav.hidden=view.total<=100;nav.style.display=nav.hidden?'none':'';
  }
  search.oninput=only.onchange=()=>{offset=0;fill()};
  label.oninput=()=>{curPage().label=label.value.trim().slice(0,120);changed();fill()};
