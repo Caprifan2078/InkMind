@@ -23,6 +23,11 @@ jobs:
           java-version: '17'
       - name: Offline library search regression
         run: node tests/library_search_unicode.test.cjs
+      - name: Worksheet and backup regression
+        run: |
+          node tests/worksheet_image_cache.test.cjs
+          node tests/library_import_utf8.test.cjs
+          node tests/outline_pagination.test.cjs
       - name: Native regression tests
         run: |
           mkdir -p /tmp/ink-java
