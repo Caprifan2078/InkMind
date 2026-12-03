@@ -14,3 +14,10 @@ console.log('PASS attachment extensions, Unicode boundary and root export path')
 
 const ia=s.indexOf('function offlineLibraryIndex(rows)'),ib=s.indexOf('function archiveEntries(notes,folders)',ia);assert.ok(ia>=0&&ib>ia);const index=Function(s.slice(ia,ib)+';return offlineLibraryIndex')();const html=index([{title:'<script>alert(1)</script>',folder:'A & B',pages:2,files:1,base:'InkMind/Лекция #1/'}]);assert.ok(html.includes('&lt;script&gt;'));assert.ok(!html.includes('<script>'));assert.ok(html.includes('A &amp; B'));assert.ok(html.includes('InkMind/'+encodeURIComponent('Лекция #1')+'/lecture.txt'));assert.ok(html.includes('Content-Security-Policy'));assert.ok(index([]).includes('Лекций: 0'));
 console.log('PASS offline archive index, escaped titles and relative URLs');
+
+const ca=s.indexOf('function ankiCardExport(notes)'),cb=s.indexOf('function archiveEntries(notes,folders)',ca);assert.ok(ca>=0&&cb>ca);
+const cardExport=Function('StudyCore',s.slice(ca,cb)+';return ankiCardExport')({cards:n=>n.cards});
+assert.equal(cardExport([{cards:[]}]),'');
+assert.equal(cardExport([{cards:[{front:'Вопрос "А"',back:'строка 1\nстрока 2\tпример <текст>'}]}]),'#separator:Tab\n#html:false\n#columns:Front\tBack\n"Вопрос ""А"""\t"строка 1\nстрока 2\tпример <текст>"\n');
+assert.equal(cardExport([{cards:[{front:'A',back:'B'}]},{cards:[{front:'C',back:'D'}]}]).split('\n').length,6);
+console.log('PASS Anki UTF-8 card export and multiline fields');
