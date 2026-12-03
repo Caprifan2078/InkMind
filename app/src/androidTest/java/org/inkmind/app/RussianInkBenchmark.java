@@ -16,6 +16,7 @@ public class RussianInkBenchmark {
     @Test public void testRecognition() throws Exception { testLanguage("ru","russian"); }
     @Test public void testEnglishRecognition() throws Exception { testLanguage("en","english"); }
     private void testLanguage(String language,String prefix) throws Exception {
+        verifyLocalWritingArea();
         File dir = InstrumentationRegistry.getInstrumentation().getTargetContext().getFilesDir();
         File corpus = new File(dir,prefix+"-ink.jsonl");
         File output = new File(dir,prefix+"-ink-results.jsonl");
@@ -128,12 +129,69 @@ public class RussianInkBenchmark {
                         clockResult.put("ms",android.os.SystemClock.elapsedRealtime()-clockStart);
                         variants.put("placeholderClock",clockResult);
                     }
+                    // Paired experiment on Russian human traces: mirror the production
+                    // localLineInk/primaryInkInput geometry, without answer-based selection.
+                    if ("ru".equals(language)) {
+                        JSONObject localResult=new JSONObject();
+                        long localStart=android.os.SystemClock.elapsedRealtime();
+                        try {
+                            JSONObject local=localWritingArea(row.getJSONArray("strokes"),row.getDouble("height"));
+                            RecognitionContext context=RecognitionContext.builder().setPreContext(row.optString("pre_context",""))
+                                .setWritingArea(new WritingArea((float)local.getDouble("width"),(float)local.getDouble("height"))).build();
+                            var recognized=Tasks.await(recognizer.recognize(buildInk(local.getJSONArray("strokes"),0,hasRealTime),context),60,TimeUnit.SECONDS);
+                            JSONArray candidates=new JSONArray();
+                            for(int k=0;k<Math.min(5,recognized.getCandidates().size());k++) candidates.put(recognized.getCandidates().get(k).getText());
+                            localResult.put("prediction",candidates.length()==0?"":candidates.getString(0)).put("candidates",candidates);
+                        } catch(Exception e){localResult.put("error",e.getClass().getSimpleName());}
+                        localResult.put("ms",android.os.SystemClock.elapsedRealtime()-localStart);
+                        variants.put("localWritingArea",localResult);
+                    }
                     result.put("variants",variants);
                     out.write(result.toString());out.newLine();out.flush();count++;
                 }
                 assertTrue("Empty corpus",count>0);
             }
         }
+    }
+    private JSONObject localWritingArea(JSONArray strokes,double estimatedHeight) throws JSONException {
+        double xmin=Double.POSITIVE_INFINITY,ymin=Double.POSITIVE_INFINITY,xmax=Double.NEGATIVE_INFINITY,ymax=Double.NEGATIVE_INFINITY;
+        for(int i=0;i<strokes.length();i++){
+            JSONArray points=strokes.getJSONArray(i);
+            for(int j=0;j<points.length();j++){
+                JSONArray p=points.getJSONArray(j);
+                double x=p.getDouble(0),y=p.getDouble(1);
+                if(!Double.isFinite(x)||!Double.isFinite(y))throw new JSONException("Invalid coordinate");
+                xmin=Math.min(xmin,x);xmax=Math.max(xmax,x);ymin=Math.min(ymin,y);ymax=Math.max(ymax,y);
+            }
+        }
+        if(!Double.isFinite(xmin))throw new JSONException("Empty writing area");
+        double pad=Math.max(2,Math.min(12,(ymax-ymin)*.07));
+        double w=Math.max(8,xmax-xmin+2*pad),h=Math.max(Math.max(8,ymax-ymin+2*pad),estimatedHeight);
+        if(w>1000000||h>1000000)throw new JSONException("Writing area too large");
+        JSONArray result=new JSONArray();
+        for(int i=0;i<strokes.length();i++){
+            JSONArray points=strokes.getJSONArray(i),output=new JSONArray();
+            for(int j=0;j<points.length();j++){
+                JSONArray p=points.getJSONArray(j),point=new JSONArray().put(p.getDouble(0)-xmin+pad).put(p.getDouble(1)-ymin+pad);
+                for(int k=2;k<p.length();k++)point.put(p.get(k));
+                output.put(point);
+            }
+            result.put(output);
+        }
+        return new JSONObject().put("width",w).put("height",h).put("strokes",result);
+    }
+    private void verifyLocalWritingArea() throws JSONException {
+        JSONArray points=new JSONArray("[[[100,240,1000,0.4],[140,260,1020,0.6]],[[120,232,1030,0.5]]]");
+        String before=points.toString();
+        JSONObject local=localWritingArea(points,50);
+        assertEquals(44.0,local.getDouble("width"),0.000001);
+        assertEquals(50.0,local.getDouble("height"),0.000001);
+        JSONArray p=local.getJSONArray("strokes").getJSONArray(0).getJSONArray(0);
+        assertEquals(2.0,p.getDouble(0),0.000001);
+        assertEquals(10.0,p.getDouble(1),0.000001);
+        assertEquals(1000L,p.getLong(2));
+        assertEquals(0.4,p.getDouble(3),0.000001);
+        assertEquals(before,points.toString());
     }
     private JSONArray densifiedStrokes(JSONArray strokes,double step,int limit) throws JSONException {
         JSONArray result=new JSONArray();int count=0;
