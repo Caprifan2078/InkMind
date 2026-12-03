@@ -199,7 +199,12 @@ function paintInk(c,strokes){for(let s of strokes)if(s.tool==='marker')stroke(c,
 let framePending=false,baseCanvas=null,baseCtx=null,basePage=null,baseStrokes=null,baseObjects=null,basePaper=null,shapePlacement=null;
 function objects(p){return p.objects||(p.objects=[])}
 function snapshot(p=curPage()){return {strokes:p.strokes.slice(),objects:objects(p).slice(),width:p.width,height:p.height}}
-function restoreSnapshot(v){inkSelection=null;refreshSelection();let p=curPage();p.strokes=v.strokes;p.objects=v.objects;p.width=v.width;p.height=v.height;invalidate()}
+function restoreSnapshot(v){
+ inkSelection=null;refreshSelection();
+ const p=curPage(),before=pageSize(p);p.strokes=v.strokes;p.objects=v.objects;p.width=v.width;p.height=v.height;
+ invalidate();const after=pageSize(p);
+ if(before.w!==after.w||before.h!==after.h)updateZoom();
+}
 let displayInk={pen:true,marker:true,objects:true},qualityMode='auto';
 function invalidate(){basePage=null}
 function displayPaint(c,p,strokes=p.strokes){background(c,p);if(displayInk.objects)objects(p).forEach(o=>drawObject(c,o));for(const s of strokes)if(s.tool==='marker'&&displayInk.marker)stroke(c,s);for(const s of strokes)if(s.tool!=='marker'&&displayInk.pen)stroke(c,s)}
