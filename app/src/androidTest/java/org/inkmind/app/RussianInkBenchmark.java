@@ -374,6 +374,17 @@ public class RussianInkBenchmark {
                 +"q.value='не найдено';q.dispatchEvent(new Event('input',{bubbles:true}));return c.querySelectorAll('.folio-item').length===0&&c.textContent.includes('Ничего не найдено');"
                 +"}finally{document.getElementById('modal').close();n.pages=oldPages;pi=oldPi}})()";
             assertEquals("true",evaluate(inst,web,outlineFixture));
+            // Actual WebView canvas pixels: stationary tap, marker opacity and horizontal arrowhead.
+            String inkPixels="(()=>{const c=document.createElement('canvas');c.width=180;c.height=100;const x=c.getContext('2d');"
+                +"const tap={tool:'pen',color:'#123456',width:4,points:[[15,15,1,.8],[15,15,2,0]]};"
+                +"stroke(x,tap);if(x.getImageData(15,15,1,1).data[3]<200)return false;"
+                +"x.clearRect(0,0,180,100);stroke(x,{...tap,tool:'marker'});const alpha=x.getImageData(15,15,1,1).data[3];if(alpha<60||alpha>90)return false;"
+                +"x.clearRect(0,0,180,100);const arrow=shapeAt([30,50],[150,50],'arrow');drawObject(x,arrow);"
+                +"if(x.getImageData(60,50,1,1).data[3]<100)return false;"
+                +"const wing=x.getImageData(133,42,16,6).data;if(!wing.some((v,i)=>i%4===3&&v>50))return false;"
+                +"const samples=[{tool:'pen',width:2,points:[[30,20],[30,40]]},{tool:'marker',width:2,points:[[100,20],[100,40]]}];"
+                +"return InkGeometry.erasePath(samples,[[0,30],[60,30]],false).length===1&&InkGeometry.erasePath(samples,[[0,30],[150,30]],true)[0]===samples[0]})()";
+            assertEquals("true",evaluate(inst,web,inkPixels));
             // Controlled UI fixture; deliberately not an accuracy test or personal note.
             String script="(()=>{const make=(candidates)=>({candidates,strokes:[{tool:'pen',color:'#223366',width:2,points:[[15,20,0,.5],[28,10,5,.5],[40,30,10,.5],[50,15,20,.5]]}],width:60,height:40});"
                 +"const lines=[make(['Первая строка','Первая строчка']),make(['Цена 15 рублей','Цена 150 рублей']),make(['Третья строка','Третья строчка'])];"
