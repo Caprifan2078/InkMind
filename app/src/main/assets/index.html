@@ -1096,7 +1096,7 @@ function loadPersonalInk(){
 }
 function openPersonalInk(){
  const profile=loadPersonalInk(),div=el('div');
- div.append(el('p','Личная модель сравнивает оригинальные штрихи с вашими подтверждёнными словами. Она не заменяет ML Kit и не угадывает новые слова.','muted'));
+ div.append(el('p','Личная модель сравнивает оригинальные штрихи с вашими подтверждёнными словами. Она не заменяет ML Kit и не угадывает новые слова. Для русского доступны экспериментальные ручные подсказки среди вариантов ML Kit, даже до полной калибровки; точность не гарантируется.','muted'));
  for(const lang of ['ru','en']){
   const items=profile.items.filter(x=>x.language===lang),count=items.length,cal=profile.calibration[lang],unique=new Set(items.map(x=>x.word)).size;
   div.append(el('p',(lang==='ru'?'Русский':'English')+': '+count+' / '+InkExemplarCore.PERSONAL_LIMIT+' образцов · '+(cal?'калибровка пройдена':'подсказки пока выключены')));
@@ -1124,6 +1124,28 @@ function personalDisplayWord(label,primary,candidates,language,wordLabel){
  return compatible[0]||label;
 }
 // END PERSONAL DISPLAY CASE
+// BEGIN CANDIDATE PERSONAL HINT
+// Research policy: Russian only, >=2 examples, DTW distance <=.025,
+// runner-up margin >=.002. Offer ONLY an existing engine candidate, manually.
+function candidatePersonalHint(core,profile,line,language,primary){
+ if(language!=='ru'||!Array.isArray(profile?.items)||!Array.isArray(line?.candidates))return null;
+ const label=v=>core.wordLabel(v,language),base=label(primary);
+ if(!base)return null;
+ const eligible=line.candidates.filter(v=>typeof v==='string'&&label(v)&&label(v)!==base);
+ if(!eligible.length)return null;
+ const items=profile.items.filter(x=>x.language===language);
+ if(new Set(items.map(x=>x.word)).size<2)return null;
+ const q=core.compactFeatures(core.descriptor(line.strokes));if(!q)return null;
+ const ranked=core.rank(q,items,.027000000001);
+ if(!ranked.length)return null;
+ const best=ranked[0],margin=ranked.length>1?ranked[1].distance-best.distance:Infinity;
+ if(best.distance>.025||margin<.002||items.filter(x=>x.word===best.word).length<2)return null;
+ const exact=eligible.find(v=>label(v)===best.word);
+ if(!exact)return null;
+ // Preserve candidate spelling including case; never synthesize an alternative.
+ return {word:exact,distance:best.distance};
+}
+// END CANDIDATE PERSONAL HINT
 function personalInkReview(line,lang,onApply){
  const language=String(lang).toLowerCase().split('-')[0];
  const primary=line.candidates?.[line.choice||0]||'';
@@ -1133,18 +1155,23 @@ function personalInkReview(line,lang,onApply){
  const compare=btn('Сверить по моим образцам',()=>{
   try{
    box.replaceChildren(compare,result);
-   const profile=loadPersonalInk();if(!profile.calibration[language]){result.textContent='Нужно больше проверенных слов и успешная локальная калибровка.';return}
-   const hint=InkExemplarCore.personalHintValidated(profile,line.strokes,language);
+   const primary=line.candidates?.[line.choice||0]||'';
+   if(primary&&!InkExemplarCore.wordLabel(primary,language)){result.textContent='Выберите отдельное слово для сверки.';return}
+   const profile=loadPersonalInk();
+   const constrained=candidatePersonalHint(InkExemplarCore,profile,line,language,primary);
+   if(!constrained&&!profile.calibration[language]){result.textContent='Нужно больше проверенных слов и успешная локальная калибровка.';return}
+   const hint=constrained||InkExemplarCore.personalHintValidated(profile,line.strokes,language);
    if(!hint){result.textContent='Нет достаточно надёжного совпадения. Оригинальный результат оставлен.';return}
    const label=InkExemplarCore.wordLabel(hint.word,language);
    if(!label){result.textContent='Недопустимый личный образец.';return}
-   const word=personalDisplayWord(label,primary,line.candidates,language,InkExemplarCore.wordLabel);
+   const word=constrained?constrained.word:personalDisplayWord(label,primary,line.candidates,language,InkExemplarCore.wordLabel);
    if(word===primary){result.textContent='Личный образец совпадает с исходным словом. Это не гарантия точности.';return}
-   result.textContent='Похожий личный образец: «'+word+'». Сверьте оригинал; текст не заменён.';
+   result.textContent=(constrained?'Экспериментальная подсказка: вариант движка поддержан личными образцами — «':'Похожий личный образец: «')+word+'». Сверьте оригинал; текст не заменён.';
    if(typeof onApply==='function'){
     const apply=btn('Вставить «'+word+'»',()=>{
      // A hint cannot outlive its profile or silently override a manual edit.
      if(loadPersonalInk()!==profile){box.replaceChildren(compare,result);result.textContent='Личная модель изменилась. Сверьте заново.';return}
+     if(constrained&&(line.candidates?.[line.choice||0]||'')!==primary){box.replaceChildren(compare,result);result.textContent='Выбранный вариант изменился. Сверьте заново.';return}
      if(onApply(word)){box.replaceChildren(compare,result);result.textContent='Вариант вставлен в расшифровку. Проверьте текст и отметку сохранения страницы.'}
     });
     box.append(apply);
