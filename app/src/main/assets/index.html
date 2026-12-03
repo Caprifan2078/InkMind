@@ -608,7 +608,7 @@ function splitInkGaps(line){
  const boxes=source.map((s,i)=>({s,i,...inkBounds(s)}));
  if(boxes.some(b=>![b.x0,b.x1,b.y0,b.y1].every(Number.isFinite)))return [line];
  const heights=boxes.map(b=>b.h).filter(h=>h>0).sort((a,b)=>a-b);
- const scale=heights[Math.floor((heights.length-1)*.75)];
+ const scale=heights[Math.min(heights.length-1,Math.floor(heights.length*.75))];
  if(!Number.isFinite(scale)||scale<.25)return [line];
  const sorted=boxes.slice().sort((a,b)=>a.x0-b.x0||a.x1-b.x1||a.i-b.i);
  let right=sorted[0].x1;const gaps=[];
