@@ -42,6 +42,8 @@ jobs:
           node tests/ink_math_review.test.cjs
           node tests/ink_page_review.test.cjs
           node tests/ink_block_marks.test.cjs
+          node tests/ink_review_priority.test.cjs
+          python3 tests/ink_lexical_prior.py --selftest
           python3 tests/ink_agreement_audit.py --selftest
       - name: Fetch only public word and isolated letter traces (pinned revision)
         id: tracked_words
