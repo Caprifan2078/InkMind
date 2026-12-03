@@ -393,6 +393,13 @@ public class RussianInkBenchmark {
                 +"const color=getComputedStyle(tab).color,bg=getComputedStyle(tab).backgroundColor;document.body.classList.toggle('dark',dark);"
                 +"return color!==bg&&['graph','practice','wide','music'].every(v=>document.querySelector('#paper option[value='+v+']'))&&document.getElementById('zoomRange').max==='1000'})()";
             assertEquals("true",evaluate(inst,web,compactUi));
+            String zoomDetail="(()=>{const z=zoom,q=qualityMode,box=canvas.parentElement,l=box.scrollLeft,t=box.scrollTop;"
+                +"try{qualityMode='auto';setZoom(10);box.scrollLeft=0;box.scrollTop=0;drawDetail();"
+                +"const c=detailCanvas;if(!c||c.hidden||c.width*c.height>2000000||getComputedStyle(c).pointerEvents!=='none')return false;"
+                +"if(c.getContext('2d').getImageData(0,0,1,1).data[3]!==255)return false;"
+                +"qualityMode='economy';drawDetail();return c.hidden&&c.width===1&&c.height===1;"
+                +"}finally{qualityMode=q;setZoom(z);box.scrollLeft=l;box.scrollTop=t;draw()}})()";
+            assertEquals("true",evaluate(inst,web,zoomDetail));
             // Controlled UI fixture; deliberately not an accuracy test or personal note.
             String script="(()=>{const make=(candidates)=>({candidates,strokes:[{tool:'pen',color:'#223366',width:2,points:[[15,20,0,.5],[28,10,5,.5],[40,30,10,.5],[50,15,20,.5]]}],width:60,height:40});"
                 +"const lines=[make(['Первая строка','Первая строчка']),make(['Цена 15 рублей','Цена 150 рублей']),make(['Третья строка','Третья строчка'])];"
