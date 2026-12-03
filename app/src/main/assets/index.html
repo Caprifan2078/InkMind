@@ -425,7 +425,7 @@ function lineEndpoints(o){
 }
 function canAddObject(p){return (p.objects||[]).length<500}
 
-canvas.onpointerdown=e=>{if(replayPointer(e))return;if(!displayInk.pen||!displayInk.marker||!displayInk.objects){status("Включите все слои, чтобы редактировать лист.");return}if(!curPage()||drawing||panning||!displayInk.pen||!displayInk.marker||!displayInk.objects||e.button!==0||($('penOnly').checked&&e.pointerType!=='pen'))return;e.preventDefault();canvas.setPointerCapture(e.pointerId);let p=coords(e);drawing={id:e.pointerId,before:snapshot(),start:p,page:curPage()};if(tool==='select'&&!shapePlacement){drawing.selection=inkSelection&&inside(p,inkSelection.bounds)?'move':selectionMode;drawing.end=p;if(drawing.selection!=='move'){inkSelection=null;if(drawing.selection==='lasso')drawing.polygon=[p]}}else if(shapePlacement){drawing.shape=shapeAt(p,p,shapePlacement)}else{drawing.s={tool,color,width:+$('width').value,points:[p]};if(isEraser(tool))erase(p)}draw()};
+canvas.onpointerdown=e=>{if(replayPointer(e))return;if(!displayInk.pen||!displayInk.marker||!displayInk.objects){status("Включите все слои, чтобы редактировать лист.");return}if(!curPage()||drawing||panning||!displayInk.pen||!displayInk.marker||!displayInk.objects||e.button!==0||($('penOnly').checked&&e.pointerType!=='pen'))return;e.preventDefault();canvas.setPointerCapture(e.pointerId);let p=coords(e);drawing={id:e.pointerId,pointerType:e.pointerType,before:snapshot(),start:p,page:curPage()};if(tool==='select'&&!shapePlacement){drawing.selection=inkSelection&&inside(p,inkSelection.bounds)?'move':selectionMode;drawing.end=p;if(drawing.selection!=='move'){inkSelection=null;if(drawing.selection==='lasso')drawing.polygon=[p]}}else if(shapePlacement){drawing.shape=shapeAt(p,p,shapePlacement)}else{drawing.s={tool,color,width:+$('width').value,points:[p]};if(isEraser(tool))erase(p)}draw()};
 canvas.onpointermove=e=>{if(drawing?.id!==e.pointerId)return;let events=e.getCoalescedEvents?.()||[];if(!events.length)events=[e];let rect=canvas.getBoundingClientRect(),size=pageSize(curPage());if(!drawing.selection&&!drawing.shape&&isEraser(tool)){erasePoints(events.map(ev=>coords(ev,rect,size)));scheduleDraw();return}for(let ev of events){let p=coords(ev,rect,size);if(drawing.selection){drawing.end=p;if(drawing.selection==='lasso')drawing.polygon=SelectionCore.addPoint(drawing.polygon,p)}else if(drawing.shape){drawing.shape=shapeAt(drawing.start,p,shapePlacement)}else if(isEraser(tool))erase(p);else drawing.s.points.push(p)}scheduleDraw()};
 function cancelActiveInk(){if(!drawing)return;drawing=null;invalidate()}
 function finish(e,cancel=false){if(drawing?.id!==e.pointerId)return;let d=drawing;if(!cancel&&!d.selection&&!d.shape&&isEraser(tool))erase(coords(e));drawing=null;if(cancel){invalidate();draw();return}let p=curPage();if(d.selection){completeSelection(d,coords(e));draw();return}if(d.shape){let o=shapeAt(d.start,coords(e),shapePlacement);if(shapeCanCommit(d.start,coords(e),shapePlacement)&&canAddObject(p)){p.objects=[...objects(p),o];pushHistory(d.before);changed();status('Фигура добавлена.')}else status(canAddObject(p)?'Фигура слишком мала.':'Достигнут предел 500 объектов на листе.');shapePlacement=null;$('placementHint').classList.add('hidden')}else if(!isEraser(tool)){d.s.points.push(coords(e));appendPen(p,d.s);extendAtInkEdge(p,d.s.points);pushHistory(d.before);changed()}else if(d.erasedStrokes&&d.erasedStrokes.length!==p.strokes.length){p.strokes=d.erasedStrokes;pushHistory(d.before);changed()}draw()}
@@ -1667,8 +1667,54 @@ function pdfDialog(n,a){let d=el('div'),input=el('input');input.type='number';in
 window.inkPdfResult=async(ok,msg)=>{let pending=pdfPending;pdfPending=null;if(!pending)return;if(pending.preview){if(pending.generation===bookGeneration){pending.preview.replaceChildren();if(ok){let img=el('img',undefined,'bookimage');img.src='data:image/png;base64,'+msg;img.alt='Страница PDF';pending.preview.append(img)}else pending.preview.textContent=msg}return}if(!ok){status(msg);return}try{let n=state.notes.find(x=>x.id===pending.noteId),src=n&&attachments(n).find(x=>x.id===pending.assetId);if(!src)throw Error('Материал удалён');let a={id:uid(),name:src.name.slice(0,210)+' — стр. '+pending.page+'.png',type:'image/png',size:base64Size('data:image/png;base64,'+msg),data:'data:image/png;base64,'+msg,added:now()};addAsset(n,a);await createWorksheet(a,n)}catch(e){status(e.message)}};
 // Hand mode: one finger / mouse pans, two fingers pinch; zoom is centered on the gesture.
 function anchoredScroll(scroll,anchor,oldZoom,newZoom){return Math.max(0,(scroll+anchor)*newZoom/oldZoom-anchor)}
-if(canvas.addEventListener){let pointers=new Map(),gesture=null;function resetGesture(){let ps=[...pointers.values()];if(!ps.length){gesture=null;return}let box=canvas.parentElement,r=box.getBoundingClientRect(),a=ps[0],b=ps[1];gesture={x:b?(a.x+b.x)/2:a.x,y:b?(a.y+b.y)/2:a.y,l:box.scrollLeft,t:box.scrollTop,z:zoom,d:b?Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)):0,left:r.left,top:r.top}}
-canvas.addEventListener('pointerdown',e=>{if(!panning||e.button!==0)return;pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});canvas.setPointerCapture(e.pointerId);resetGesture();e.preventDefault()});canvas.addEventListener('pointermove',e=>{if(!panning||!pointers.has(e.pointerId)||!gesture)return;pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});let ps=[...pointers.values()],a=ps[0],b=ps[1],box=canvas.parentElement,g=gesture;if(b&&g.d){let x=(a.x+b.x)/2,y=(a.y+b.y)/2;setZoom(g.z*Math.hypot(a.x-b.x,a.y-b.y)/g.d);box.scrollLeft=anchoredScroll(g.l,g.x-g.left,g.z,zoom)+g.x-x;box.scrollTop=anchoredScroll(g.t,g.y-g.top,g.z,zoom)+g.y-y}else{box.scrollLeft=g.l+g.x-a.x;box.scrollTop=g.t+g.y-a.y}});for(let ev of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(ev,e=>{if(pointers.delete(e.pointerId))resetGesture()});canvas.addEventListener('wheel',e=>{if(e.ctrlKey||e.metaKey){e.preventDefault();let box=canvas.parentElement,r=box.getBoundingClientRect(),old=zoom,l=box.scrollLeft,t=box.scrollTop;setZoom(zoom+(e.deltaY<0?.1:-.1));box.scrollLeft=anchoredScroll(l,e.clientX-r.left,old,zoom);box.scrollTop=anchoredScroll(t,e.clientY-r.top,old,zoom)}},{passive:false})}
+// Keep one-finger writing by default. A second touch cancels only the
+// uncommitted preview and starts navigation; remaining fingers never draw.
+function createInkGesture({canvas,box,getZoom,setZoom,hand,penOnly,activeInk,cancelInk,redraw,replay}){
+ const pointers=new Map();let navigating=false,gesture=null;
+ function reset(){
+  const [a,b]=pointers.values();if(!a){gesture=null;navigating=false;return}
+  const r=box.getBoundingClientRect();
+  gesture={x:b?(a.x+b.x)/2:a.x,y:b?(a.y+b.y)/2:a.y,l:box.scrollLeft,t:box.scrollTop,z:getZoom(),d:b?Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)):0,left:r.left,top:r.top};
+ }
+ const consume=e=>{e.preventDefault();e.stopImmediatePropagation()};
+ function down(e){
+  if(e.button!==0)return;
+  const touch=e.pointerType==='touch';
+  if(!touch&&!hand()){if(navigating)consume(e);return}
+  if(touch&&activeInk()?.pointerType==='pen'){consume(e);return}
+  if(replay()&&!hand())return;
+  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(navigating||hand()||(touch&&penOnly())||pointers.size>=2){
+   if(!navigating&&activeInk()){cancelInk();redraw()}
+   navigating=true;try{canvas.setPointerCapture(e.pointerId)}catch{}
+   reset();consume(e);
+  }
+ }
+ function move(e){
+  if(!pointers.has(e.pointerId))return;
+  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(!navigating||!gesture)return;
+  const [a,b]=pointers.values(),g=gesture;
+  if(b&&g.d){
+   const x=(a.x+b.x)/2,y=(a.y+b.y)/2;
+   setZoom(g.z*Math.hypot(a.x-b.x,a.y-b.y)/g.d);
+   const ratio=getZoom()/g.z;
+   box.scrollLeft=Math.max(0,(g.l+g.x-g.left)*ratio-(x-g.left));
+   box.scrollTop=Math.max(0,(g.t+g.y-g.top)*ratio-(y-g.top));
+  }else{box.scrollLeft=Math.max(0,g.l+g.x-a.x);box.scrollTop=Math.max(0,g.t+g.y-a.y)}
+  consume(e);
+ }
+ function up(e){if(!pointers.delete(e.pointerId))return;const was=navigating;reset();if(was)consume(e)}
+ function clear(){pointers.clear();gesture=null;navigating=false}
+ return {down,move,up,clear};
+}
+if(canvas.addEventListener){
+ const box=canvas.parentElement;
+ const gesture=createInkGesture({canvas,box,getZoom:()=>zoom,setZoom,hand:()=>panning,penOnly:()=>$('penOnly').checked,activeInk:()=>drawing,cancelInk:cancelActiveInk,redraw:draw,replay:()=>replayMode});
+ for(const [event,fn] of [['pointerdown',gesture.down],['pointermove',gesture.move],['pointerup',gesture.up],['pointercancel',gesture.up],['lostpointercapture',gesture.up]])canvas.addEventListener(event,fn,true);
+ window.addEventListener('blur',gesture.clear);
+ canvas.addEventListener('wheel',e=>{if((e.ctrlKey||e.metaKey)&&!drawing){e.preventDefault();const r=box.getBoundingClientRect(),old=zoom,l=box.scrollLeft,t=box.scrollTop;setZoom(zoom*Math.exp(-e.deltaY*.002));box.scrollLeft=anchoredScroll(l,e.clientX-r.left,old,zoom);box.scrollTop=anchoredScroll(t,e.clientY-r.top,old,zoom)}},{passive:false});
+}
 
 function colName(n){let out='';for(n++;n>0;n=Math.floor((n-1)/26))out=String.fromCharCode(65+(n-1)%26)+out;return out}
 function validLayout(o){let rows=o.cells.length,cols=o.cells[0].length,ms=o.merges??[],gap=o.gap??-1,header=o.headerRows??1;if(!Number.isInteger(header)||header<0||header>rows||!Number.isInteger(gap)||gap< -1||gap>=cols||gap===0||gap===cols-1&&gap>=0||!Array.isArray(ms)||ms.length>rows*cols)return false;for(let [key,n] of [['colWeights',cols],['rowWeights',rows]])if(o[key]!==undefined&&(!Array.isArray(o[key])||o[key].length!==n||o[key].some(v=>!Number.isFinite(v)||v<=0||v>100000)))return false;if(gap>=0&&o.cells.some(r=>r[gap]!==''))return false;let used=new Set;for(let m of ms){if(!m||![m.r,m.c,m.rs,m.cs].every(Number.isInteger)||m.r<0||m.c<0||m.rs<1||m.cs<1||m.rs*m.cs<2||m.r+m.rs>rows||m.c+m.cs>cols||gap>=m.c&&gap<m.c+m.cs)return false;for(let r=m.r;r<m.r+m.rs;r++)for(let c=m.c;c<m.c+m.cs;c++){let key=r+','+c;if(used.has(key)||((r!==m.r||c!==m.c)&&o.cells[r][c]!==''))return false;used.add(key)}}return true}
