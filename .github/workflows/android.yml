@@ -57,6 +57,7 @@ jobs:
           node tests/centered_zoom.test.cjs
           node tests/recognition_settings.test.cjs
           node tests/duplicate_transcript.test.cjs
+          node tests/microphone_candidates.test.cjs
       - name: Native regression tests
         run: |
           mkdir -p /tmp/ink-java
