@@ -31,6 +31,7 @@ jobs:
           node tests/ink_page_review.test.cjs
           node tests/ink_block_marks.test.cjs
           node tests/ink_review_priority.test.cjs
+          node tests/ink_live_comparison.test.cjs
           python3 tests/ink_lexical_prior.py --selftest
           python3 tests/ink_agreement_audit.py --selftest
           node tests/ink_exemplar.cjs
