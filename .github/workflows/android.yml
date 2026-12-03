@@ -50,6 +50,7 @@ jobs:
         run: |
           node tests/worksheet_image_cache.test.cjs
           node tests/library_import_utf8.test.cjs
+          node tests/portable_export_names.test.cjs
           node tests/outline_pagination.test.cjs
           node tests/timeline_navigation.test.cjs
           node tests/snapshot_dimensions.test.cjs
