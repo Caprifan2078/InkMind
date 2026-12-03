@@ -1379,9 +1379,45 @@ for(let v of ['write','text','files','time','dual','book'])$(v+'Tab').onclick=()
 function lectureDate(n){return typeof n?.date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(n.date)?n.date:(n?.created||now()).slice(0,10)}
 $('lectureDate').onchange=e=>{if(!current()||!/^\d{4}-\d{2}-\d{2}$/.test(e.target.value))return;current().date=e.target.value;changed();renderSide();renderTimeline()};
 function orderedNotes(notes,order='asc'){return notes.slice().sort((a,b)=>(lectureDate(a).localeCompare(lectureDate(b))||a.created.localeCompare(b.created)||a.id.localeCompare(b.id))*(order==='desc'?-1:1))}
-function movePage(from,to){let n=current();if(!n||from<0||to<0||from>=n.pages.length||to>=n.pages.length||from===to||drawing)return;let active=curPage().id;let [p]=n.pages.splice(from,1);n.pages.splice(to,0,p);goto(n.pages.findIndex(p=>p.id===active));changed()}
-function renderTimeline(){let list=$('timelineList'),pl=$('pageOrder'),n=current();list.replaceChildren();pl.replaceChildren();if(!n)return;for(let item of orderedNotes(state.notes.filter(x=>x.folderId===n.folderId),$('timelineOrder').value)){let r=el('div',undefined,'timelineitem'),info=el('div');info.append(el('strong',item.title),el('div',lectureDate(item)+' · '+item.pages.length+' стр. · '+attachments(item).length+' файлов','muted'));r.append(info,btn(item.id===n.id?'Открыта':'Открыть',()=>{selectNote(item.id);setView('time')}));list.append(r)}n.pages.forEach((p,i)=>{let r=el('div',undefined,'timelineitem'),info=el('div');info.append(el('strong','Страница '+(i+1)),el('div',(p.text||'Рукопись').slice(0,100),'muted'));let up=btn('↑',()=>movePage(i,i-1)),down=btn('↓',()=>movePage(i,i+1));up.disabled=i===0;down.disabled=i===n.pages.length-1;r.append(info,up,down,btn('Открыть',()=>{goto(i);setView('write')}));pl.append(r)})}
-$('timelineOrder').onchange=renderTimeline;
+function movePage(from,to){
+ const n=current();if(!n||drawing||!Number.isInteger(from)||!Number.isInteger(to)||from<0||to<0||from>=n.pages.length||to>=n.pages.length||from===to)return false;
+ const active=curPage();if(!active)return false;
+ const [p]=n.pages.splice(from,1);n.pages.splice(to,0,p);
+ // The active page has not changed; keep its undo/redo history.
+ pi=n.pages.indexOf(active);changed();render();rememberPosition();return true;
+}
+let timelineNote=null,timelineFolder=null,timelinePageOffset=0,timelineLectureOffset=0;
+function timelinePager(host,view,onMove,label){
+ if(view.total<=100)return;
+ const nav=el('div',undefined,'bar'),prev=btn('Назад',()=>onMove(view.offset-100)),next=btn('Далее',()=>onMove(view.offset+100)),count=el('span',(view.offset+1)+'–'+view.end+' из '+view.total,'muted');
+ prev.disabled=!view.previous;next.disabled=!view.next;
+ prev.setAttribute('aria-label',label+': предыдущая группа');next.setAttribute('aria-label',label+': следующая группа');count.setAttribute('aria-live','polite');
+ nav.append(prev,count,next);host.append(nav);
+}
+function renderTimeline(){
+ const list=$('timelineList'),pl=$('pageOrder'),n=current();list.replaceChildren();pl.replaceChildren();if(!n)return;
+ const notes=orderedNotes(state.notes.filter(x=>x.folderId===n.folderId),$('timelineOrder').value);
+ if(timelineFolder!==n.folderId){timelineFolder=n.folderId;timelineLectureOffset=Math.floor(Math.max(0,notes.indexOf(n))/100)*100}
+ if(timelineNote!==n){timelineNote=n;timelinePageOffset=Math.floor(pi/100)*100}
+ const lectures=outlineWindow(notes,timelineLectureOffset),pages=outlineWindow(n.pages,timelinePageOffset);
+ timelineLectureOffset=lectures.offset;timelinePageOffset=pages.offset;
+ timelinePager(list,lectures,offset=>{timelineLectureOffset=offset;renderTimeline()},'Лекции');
+ for(const item of lectures.rows){
+  const r=el('div',undefined,'timelineitem'),info=el('div');info.append(el('strong',item.title),el('div',lectureDate(item)+' · '+item.pages.length+' стр. · '+attachments(item).length+' файлов','muted'));
+  r.append(info,btn(item.id===n.id?'Открыта':'Открыть',()=>{selectNote(item.id);setView('time')}));list.append(r);
+ }
+ timelinePager(pl,pages,offset=>{timelinePageOffset=offset;renderTimeline()},'Страницы');
+ for(const [j,p] of pages.rows.entries()){
+  const i=pages.offset+j,r=el('div',undefined,'timelineitem'),info=el('div');
+  info.append(el('strong',(p.bookmark?'★ ':'')+(p.label||'Страница '+(i+1))),el('div',(p.text||'Рукопись').slice(0,100),'muted'));
+  const shift=to=>{if(to<0||to>=n.pages.length||drawing)return;timelinePageOffset=Math.floor(to/100)*100;movePage(i,to)};
+  const up=btn('↑',()=>shift(i-1)),down=btn('↓',()=>shift(i+1));
+  up.setAttribute('aria-label','Переместить страницу '+(i+1)+' выше');down.setAttribute('aria-label','Переместить страницу '+(i+1)+' ниже');
+  up.disabled=i===0;down.disabled=i===n.pages.length-1;
+  r.append(info,up,down,btn('Открыть',()=>{goto(i);setView('write')}));pl.append(r);
+ }
+}
+$('timelineOrder').onchange=()=>{timelineLectureOffset=0;renderTimeline()};
 // Binary attachments are bounded to avoid massive IndexedDB writes and Android bridge allocations.
 const FILE_MAX=8*1024*1024,FILES_MAX=24*1024*1024;let imageCache=new Map(),preparedPages=new Map(),pdfPending=null;
 function attachments(n){return n?.attachments||[]}
