@@ -32,6 +32,9 @@ public class MainActivity extends Activity {
     private final java.util.concurrent.ExecutorService exportExecutor=java.util.concurrent.Executors.newSingleThreadExecutor();
     private SpeechRecognizer speech;
     private boolean voiceBusy;
+    private long voiceGeneration;
+    private String pendingVoiceLanguage;
+    private Runnable voiceTimeout;
     private final RecognitionGate recognitionGate = new RecognitionGate();
     private final RecognitionClientCache<DigitalInkRecognizer> recognitionClients = new RecognitionClientCache<>();
     private final android.os.Handler recognitionHandler = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -245,6 +248,7 @@ public class MainActivity extends Activity {
             }catch(Exception e){callback("inkPdfResult",false,"PDF: "+e.getMessage());}finally{if(bitmap!=null)bitmap.recycle();if(temp!=null)temp.delete();pdfBusy.set(false);}});}catch(Exception e){pdfBusy.set(false);callback("inkPdfResult",false,e.getMessage());}
         }
         @JavascriptInterface public void dictate(String lang){runOnUiThread(()->startVoice(lang));}
+        @JavascriptInterface public void stopDictation(){runOnUiThread(()->stopVoice());}
         @JavascriptInterface public void print(){runOnUiThread(()->{try{((PrintManager)getSystemService(PRINT_SERVICE)).print("InkMind",web.createPrintDocumentAdapter("InkMind"),null);}catch(Exception e){callback("inkSaveResult",false,e.getMessage());}});}
         @JavascriptInterface public void saveFile(String name,String b64,String mime) {
             runOnUiThread(() -> prepareExport(name,b64,mime));
@@ -307,17 +311,51 @@ public class MainActivity extends Activity {
         } catch(Exception e) { source.delete(); exportBusy=false; callback("inkSaveResult",false,e.getMessage()); }
     }
     private void startVoice(String lang){
-        if(voiceBusy)return;
+        if(voiceBusy || pendingVoiceLanguage!=null)return;
         if(Build.VERSION.SDK_INT<31||!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)){callback("inkVoiceResult",false,"Локальная диктовка Android недоступна. Используйте клавиатуру или запись аудио.");return;}
-        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},104);callback("inkVoiceResult",false,"Разрешите микрофон и нажмите диктовку снова.");return;}
-        try{voiceBusy=true;speech=SpeechRecognizer.createOnDeviceSpeechRecognizer(this);speech.setRecognitionListener(new RecognitionListener(){
-            public void onReadyForSpeech(Bundle p){}public void onBeginningOfSpeech(){}public void onRmsChanged(float p){}public void onBufferReceived(byte[] p){}public void onEndOfSpeech(){}public void onPartialResults(Bundle p){}public void onEvent(int t,Bundle p){}
-            public void onError(int e){finishVoice(false,"Диктовка: ошибка "+e+". Проверьте локальный языковой пакет.");}
-            public void onResults(Bundle b){ArrayList<String> a=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);finishVoice(a!=null&&!a.isEmpty(),a==null||a.isEmpty()?"Нет результата":a.get(0));}
-        });Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_LANGUAGE,lang).putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);speech.startListening(i);}catch(Exception e){finishVoice(false,e.getMessage());}
+        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
+            pendingVoiceLanguage=lang;
+            try{requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},104);}
+            catch(Exception e){pendingVoiceLanguage=null;callback("inkVoiceResult",false,"Не удалось запросить разрешение микрофона.");}
+            return;
+        }
+        final long generation=++voiceGeneration;
+        voiceBusy=true;
+        try{
+            speech=SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
+            speech.setRecognitionListener(new RecognitionListener(){
+                public void onReadyForSpeech(Bundle p){}public void onBeginningOfSpeech(){}public void onRmsChanged(float p){}public void onBufferReceived(byte[] p){}public void onEndOfSpeech(){}public void onPartialResults(Bundle p){}public void onEvent(int t,Bundle p){}
+                public void onError(int e){finishVoice(generation,false,"Диктовка: ошибка "+e+". Проверьте локальный языковой пакет.");}
+                public void onResults(Bundle b){ArrayList<String> a=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);finishVoice(generation,a!=null&&!a.isEmpty(),a==null||a.isEmpty()?"Нет результата":a.get(0));}
+            });
+            Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_LANGUAGE,lang).putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);
+            armVoiceTimeout(generation,90000L);
+            speech.startListening(i);
+        }catch(Exception e){finishVoice(generation,false,e.getMessage());}
     }
-    private void finishVoice(boolean ok,String msg){voiceBusy=false;if(speech!=null){speech.destroy();speech=null;}callback("inkVoiceResult",ok,msg);}
-    @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==103&&pendingMic!=null){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)pendingMic.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});else pendingMic.deny();pendingMic=null;}}
+    private void armVoiceTimeout(long generation,long ms){
+        if(voiceTimeout!=null)recognitionHandler.removeCallbacks(voiceTimeout);
+        voiceTimeout=()->finishVoice(generation,false,"Диктовка: превышено время ожидания. Повторите попытку.");
+        recognitionHandler.postDelayed(voiceTimeout,ms);
+    }
+    private void stopVoice(){
+        if(pendingVoiceLanguage!=null){pendingVoiceLanguage=null;callback("inkVoiceResult",false,"Диктовка отменена.");return;}
+        if(!voiceBusy||speech==null)return;
+        try{speech.stopListening();armVoiceTimeout(voiceGeneration,15000L);}catch(Exception e){finishVoice(voiceGeneration,false,e.getMessage());}
+    }
+    private void finishVoice(long generation,boolean ok,String msg){
+        if(!voiceBusy||generation!=voiceGeneration)return;
+        voiceBusy=false;++voiceGeneration;
+        if(voiceTimeout!=null){recognitionHandler.removeCallbacks(voiceTimeout);voiceTimeout=null;}
+        SpeechRecognizer old=speech;speech=null;
+        if(old!=null)try{old.destroy();}catch(Exception ignored){}
+        callback("inkVoiceResult",ok,msg==null?"Диктовка недоступна":msg);
+    }
+    @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){
+        super.onRequestPermissionsResult(r,p,g);
+        if(r==103&&pendingMic!=null){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)pendingMic.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});else pendingMic.deny();pendingMic=null;}
+        if(r==104&&pendingVoiceLanguage!=null){String lang=pendingVoiceLanguage;pendingVoiceLanguage=null;if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)startVoice(lang);else callback("inkVoiceResult",false,"Нет разрешения на микрофон.");}
+    }
     @Override protected void onActivityResult(int r,int c,Intent d) {
         super.onActivityResult(r,c,d);
         if(r==101&&chooser!=null){chooser.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(c,d));chooser=null;}
@@ -325,5 +363,5 @@ public class MainActivity extends Activity {
     }
     @Override protected void onPause(){if(web!=null)web.evaluateJavascript("window.inkJournalLock && window.inkJournalLock(); window.inkFlush && window.inkFlush()",null);super.onPause();}
     @Override protected void onStop(){if(!recognitionGate.isBusy()){recognitionHandler.removeCallbacks(expireRecognizer);recognitionClients.clear();}super.onStop();}
-    @Override protected void onDestroy(){recognitionGate.close();recognitionHandler.removeCallbacks(expireRecognizer);recognitionClients.clear();if(speech!=null)speech.destroy();if(chooser!=null)chooser.onReceiveValue(null);if(pendingMic!=null)pendingMic.deny();if(web!=null){web.removeJavascriptInterface("InkNative");web.destroy();web=null;}clearExport();exportExecutor.shutdownNow();pdfExecutor.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){recognitionGate.close();recognitionHandler.removeCallbacks(expireRecognizer);recognitionClients.clear();if(voiceTimeout!=null)recognitionHandler.removeCallbacks(voiceTimeout);pendingVoiceLanguage=null;voiceBusy=false;++voiceGeneration;if(speech!=null)speech.destroy();if(chooser!=null)chooser.onReceiveValue(null);if(pendingMic!=null)pendingMic.deny();if(web!=null){web.removeJavascriptInterface("InkNative");web.destroy();web=null;}clearExport();exportExecutor.shutdownNow();pdfExecutor.shutdownNow();super.onDestroy();}
 }
