@@ -27,6 +27,7 @@ jobs:
           node tests/ink_personal_ui.test.cjs
           node tests/personal_hint_apply.test.cjs
           node tests/ink_review_scale.test.cjs
+          node tests/ink_math_review.test.cjs
           node tests/ink_exemplar.cjs
       - name: Offline library search regression
         run: |
