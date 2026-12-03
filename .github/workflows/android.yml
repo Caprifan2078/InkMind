@@ -50,6 +50,7 @@ jobs:
           node tests/ink_recognition_status.test.cjs
           node tests/scale_aware_ink.test.cjs
           node tests/scale_aware_deskew.test.cjs
+          node tests/dictionary_review.test.cjs
       - name: Native regression tests
         run: |
           mkdir -p /tmp/ink-java
