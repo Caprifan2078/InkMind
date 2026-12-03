@@ -39,6 +39,7 @@ jobs:
           node tests/ink_personal_ui.test.cjs
           node tests/personal_hint_apply.test.cjs
           node tests/ink_review_scale.test.cjs
+          node tests/ink_math_review.test.cjs
       - name: Fetch only public word and isolated letter traces (pinned revision)
         id: tracked_words
         uses: actions/checkout@v4
