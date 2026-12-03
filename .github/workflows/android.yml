@@ -62,6 +62,7 @@ jobs:
           node tests/microphone_candidates.test.cjs
           node tests/quick_ink_languages.test.cjs
           node tests/review_touch_target.test.cjs
+          node tests/guided_ink_practice.test.cjs
           python3 tests/train_uji_characters.py --selftest
       - name: Native regression tests
         run: |
