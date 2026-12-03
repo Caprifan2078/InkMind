@@ -51,6 +51,7 @@ jobs:
           node tests/scale_aware_ink.test.cjs
           node tests/scale_aware_deskew.test.cjs
           node tests/dictionary_review.test.cjs
+          node tests/russian_quality_retry.test.cjs
       - name: Native regression tests
         run: |
           mkdir -p /tmp/ink-java
