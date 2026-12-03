@@ -515,7 +515,12 @@ function inkColumnSplit(items,width,typical){
 }
 function segmentInk(strokes,mode='lines',writingWidth=800){
  let items=strokes.filter(s=>s.tool==='pen'&&s.points.length).map((s,i)=>({s,i,...inkBounds(s)}));if(!items.length)return [];
- let typical=Math.max(16,Math.min(100,median(items.filter(x=>x.h>=7).map(x=>x.h))));
+ // Estimate the actual writing scale rather than assuming ordinary notebook
+ // glyph sizes. Small diacritics should not determine the line height.
+ const heights=items.map(x=>x.h).filter(v=>Number.isFinite(v)&&v>0).sort((a,b)=>a-b);
+ const upper=heights[Math.floor((heights.length-1)*.75)]||0;
+ const significant=heights.filter(v=>v>=upper*.25);
+ const typical=significant.length?Math.max(.25,median(significant)):Math.max(.25,median(items.map(x=>x.x1-x.x0).filter(v=>v>0)));
  let width=items.reduce((max,x)=>Math.max(max,x.x1),Math.max(1,writingWidth));
  if(mode==='page')return [{strokes:items.map(x=>x.s),height:Math.max(18,typical*1.6),width}];
  if(mode==='columns'){
