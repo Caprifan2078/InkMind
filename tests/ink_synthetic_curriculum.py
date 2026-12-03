@@ -44,6 +44,22 @@ PHRASES = [
     "сравнение результатов", "основная мысль", "условие задачи",
 ]
 
+# Gender-matched original study phrases broaden vocabulary and morphology.
+# These are training prompts, not transcriptions of real connected handwriting.
+ADJECTIVE_GROUPS = [
+    ("новый основной исходный проверочный учебный общий локальный точный промежуточный итоговый",
+     "метод результат ответ расчёт вывод пример документ проект график текст раздел вопрос образец закон процесс эксперимент отчёт план показатель"),
+    ("новая основная исходная проверочная учебная общая локальная точная промежуточная итоговая",
+     "задача формула схема таблица запись глава строка лекция модель оценка гипотеза величина система информация функция единица работа проверка"),
+    ("новое основное исходное проверочное учебное общее локальное точное промежуточное итоговое",
+     "значение число решение правило условие измерение определение уравнение выражение объяснение упражнение наблюдение исследование описание заключение"),
+    ("новые основные исходные проверочные учебные общие локальные точные промежуточные итоговые",
+     "данные результаты ответы расчёты выводы примеры документы проекты графики тексты разделы вопросы образцы законы процессы записи формулы таблицы"),
+]
+def study_vocabulary():
+    return sorted(set(WORDS+PHRASES+[a+" "+n for adjectives,nouns in ADJECTIVE_GROUPS
+                                     for a in adjectives.split() for n in nouns.split()]))
+
 def compose(glyphs, text, writer, rng, sample_id):
     """Use one real training author's glyphs; explicit pen-up boundaries.
     Time is artificial; geometry keeps each glyph's proportions.
@@ -82,7 +98,9 @@ def compose(glyphs, text, writer, rng, sample_id):
             p[0]=round(p[0]-xmin+4,4);p[1]=round(p[1]-ymin+4,4)
     return dict(id=sample_id,text=text,language="ru",kind="synthetic",
                 writer_id=writer,style="unknown",timestamp_source="synthetic_composite",
-                source="training glyph composition; not connected cursive",
+                source="https://doi.org/10.17632/3h6h5d7xg2.1",
+                source_revision="c6629026b1fdef51fd08e3d2fddffd82f97e60a5",
+                augmentation="training glyph composition; not connected cursive",
                 source_glyph_ids=parents,license="CC BY 4.0",strokes=strokes,
                 width=max(p[0] for st in strokes for p in st)+4,
                 height=max(p[1] for st in strokes for p in st)+4)
@@ -101,7 +119,7 @@ def curriculum(glyph_rows, allowed_writers, held_words, count=640, seed=2718):
                 and row.get("strokes") and all(row["strokes"])
                 and all(math.isfinite(float(p[k])) for st in row["strokes"] for p in st for k in (0,1))):
             glyphs[row["writer_id"]][ch].append(row)
-    vocabulary=sorted(set(WORDS+PHRASES)-held)
+    vocabulary=[t for t in study_vocabulary() if t not in held]
     vocabulary=[t for t in vocabulary if not set(t.split())&held]
     possible=[(w,t) for w in sorted(glyphs) for t in vocabulary
               if set(t.replace(" ",""))<=set(glyphs[w])]
@@ -123,7 +141,8 @@ def selftest():
           for w in ("train","test","val") for c in "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"]
     generated=curriculum(rows,{"train"},{"анализ","сумма"},1000)
     assert len(generated)==1000 and len({r["id"] for r in generated})==1000
-    assert len({r["text"] for r in generated})>=100
+    assert len(study_vocabulary())>=800
+    assert len({r["text"] for r in generated})>=800
     assert all(r["kind"]=="synthetic" and r["writer_id"]=="train" for r in generated)
     assert all(not {"анализ","сумма"}&set(r["text"].split()) for r in generated)
     assert all(all(p.startswith("train") for p in r["source_glyph_ids"]) for r in generated)
