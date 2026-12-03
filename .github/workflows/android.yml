@@ -21,6 +21,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Offline library search regression
+        run: node tests/library_search_unicode.test.cjs
       - name: Native regression tests
         run: |
           mkdir -p /tmp/ink-java

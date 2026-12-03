@@ -1702,7 +1702,8 @@ const JournalUI = (() => {
 // BEGIN LIBRARY MODULES
 // Pure library navigation; never includes journal records or handwriting recognition guesses.
 const LibraryCore = (() => {
-  const norm = value => String(value ?? '').normalize('NFKC').toLocaleLowerCase().trim();
+  const displayText = value => String(value ?? '').normalize('NFKC').replace(/\s+/gu,' ').trim();
+  const norm = value => displayText(value).toLowerCase();
   function index(folders, notes) {
     const byId = new Map(folders.map(f=>[f.id,f])), children=new Map(), counts=new Map(), paths=new Map();
     for (const f of folders) {if(!children.has(f.parent)) children.set(f.parent,[]);children.get(f.parent).push(f);}
@@ -1727,9 +1728,19 @@ const LibraryCore = (() => {
     const done=new Set();for(const id of parents.keys()){let current=id;const chain=new Set();while(current!==null&&!done.has(current)){if(!parents.has(current)||chain.has(current))return false;chain.add(current);current=parents.get(current);}for(const item of chain)done.add(item);}return true;
   }
   function snippet(text, q) {
-    const s=String(text||'').replace(/\s+/gu,' ').trim();if(!s)return '';
-    const i=norm(s).indexOf(q), start=Math.max(0,i-35);
-    return (start?'…':'')+s.slice(start,start+150)+(s.length>start+150?'…':'');
+    const s=displayText(text);if(!s)return '';
+    const lower=s.toLowerCase(), hit=lower.indexOf(q);let i=hit;
+    // Case conversion can expand Unicode characters (e.g. İ). Translate
+    // the normalized match offset back to the displayed string when needed.
+    if(hit>0&&lower.length!==s.length){
+      let offset=0;i=0;
+      for(const ch of s){const next=offset+ch.toLowerCase().length;if(next>hit)break;offset=next;i+=ch.length;}
+    }
+    let start=Math.max(0,i-35),end=Math.min(s.length,start+150);
+    // Never cut an emoji/supplementary character into invalid UTF-16.
+    if(start>0&&/[\uDC00-\uDFFF]/u.test(s[start]))start--;
+    if(end<s.length&&/[\uDC00-\uDFFF]/u.test(s[end]))end++;
+    return (start?'…':'')+s.slice(start,end)+(s.length>end?'…':'');
   }
   function search(data, query='', filter='recent', limit=40) {
     const q=norm(query), ix=index(data.folders,data.notes), rows=[];let total=0;
