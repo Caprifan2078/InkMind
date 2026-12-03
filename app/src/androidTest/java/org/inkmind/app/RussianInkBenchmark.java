@@ -362,6 +362,18 @@ public class RussianInkBenchmark {
                 +"const lines=segmentInk(strokes,'columns',800);if(lines.length!==4||lines.map(l=>l.column).join(',')!=='1,1,2,2')return false;"
                 +"lines[1].candidates=['левая колонка'];return recognitionContext(lines,2)===''&&new Set(lines.flatMap(l=>l.strokes)).size===strokes.length&&Boolean(document.querySelector('#recognitionMode option[value=columns]'))})()";
             assertEquals("true",evaluate(inst,web,columnFixture));
+            // Exercise the long outline in the real WebView without persisting fixture notes.
+            String outlineFixture="(()=>{const n=current();if(!n)return false;const oldPages=n.pages,oldPi=pi;"
+                +"try{n.pages=Array.from({length:1001},(_,i)=>({id:'outline-fixture-'+i,label:i===900?'Финал':'',text:'Экономический\\n анализ '+i,bookmark:i%100===0}));pi=900;showOutline();"
+                +"const c=document.getElementById('modalContent'),count=c.querySelector('#folioPageCount'),prev=c.querySelector('#folioPagePrev'),next=c.querySelector('#folioPageNext'),q=c.querySelector('#folioSearch'),only=c.querySelector('input[type=checkbox]');"
+                +"if(!count||!prev||!next||!q||!only||c.querySelectorAll('.folio-item').length!==100||count.textContent!=='901–1000 из 1001'||!c.querySelector('.folio-item.active'))return false;"
+                +"next.click();if(c.querySelectorAll('.folio-item').length!==1||!next.disabled||prev.disabled)return false;"
+                +"prev.click();if(c.querySelectorAll('.folio-item').length!==100)return false;"
+                +"q.value='экономический анализ';q.dispatchEvent(new Event('input',{bubbles:true}));if(count.textContent!=='1–100 из 1001'||!prev.disabled)return false;"
+                +"only.checked=true;only.dispatchEvent(new Event('change',{bubbles:true}));if(c.querySelectorAll('.folio-item').length!==11||getComputedStyle(count.parentElement).display!=='none')return false;"
+                +"q.value='не найдено';q.dispatchEvent(new Event('input',{bubbles:true}));return c.querySelectorAll('.folio-item').length===0&&c.textContent.includes('Ничего не найдено');"
+                +"}finally{document.getElementById('modal').close();n.pages=oldPages;pi=oldPi}})()";
+            assertEquals("true",evaluate(inst,web,outlineFixture));
             // Controlled UI fixture; deliberately not an accuracy test or personal note.
             String script="(()=>{const make=(candidates)=>({candidates,strokes:[{tool:'pen',color:'#223366',width:2,points:[[15,20,0,.5],[28,10,5,.5],[40,30,10,.5],[50,15,20,.5]]}],width:60,height:40});"
                 +"const lines=[make(['Первая строка','Первая строчка']),make(['Цена 15 рублей','Цена 150 рублей']),make(['Третья строка','Третья строчка'])];"
