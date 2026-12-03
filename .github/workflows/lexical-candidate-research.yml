@@ -1,0 +1,76 @@
+name: InkMind lexical candidate research
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ['tests/ink_lexical_prior.py', '.github/workflows/lexical-candidate-research.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  lexical:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fetch only public word and isolated letter traces (pinned revision)
+        uses: actions/checkout@v4
+        with:
+          repository: Skvayzer/russian_handwritings_tracked
+          ref: c6629026b1fdef51fd08e3d2fddffd82f97e60a5
+          path: _tracked_words
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /w_*/extra/съешь
+            /w_*/extra/съешь_times
+            /w_*/extra/cъешь
+            /w_*/extra/cъешь_times
+            /w_*/extra/ещё
+            /w_*/extra/ещё_times
+            /w_*/extra/этих
+            /w_*/extra/этих_times
+            /w_*/extra/мягких
+            /w_*/extra/мягких_times
+            /w_*/extra/французских
+            /w_*/extra/французских_times
+            /w_*/extra/булок
+            /w_*/extra/булок_times
+            /w_*/extra/да
+            /w_*/extra/да_times
+            /w_*/extra/выпей
+            /w_*/extra/выпей_times
+            /w_*/extra/чаю
+            /w_*/extra/чаю_times
+      - name: Recover actual successful 0.58 public benchmark predictions
+        uses: actions/download-artifact@v4
+        with:
+          name: ink-benchmark-results
+          run-id: '47091546713'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: Caprifan2078/InkMind
+          path: /tmp/ink-benchmark
+      - name: Check scoring and prepare matching reference rows
+        run: |
+          set -euo pipefail
+          python3 tests/ink_lexical_prior.py --selftest
+          python3 tests/import_tracked_words.py _tracked_words /tmp/ink.jsonl
+          test -s /tmp/ink-benchmark/predictions.jsonl
+      - name: Install independent word frequency resource
+        run: python3 -m pip install --disable-pip-version-check wordfreq==3.1.1
+      - name: Evaluate validation-selected candidate rules on disjoint groups
+        run: |
+          mkdir -p lexical-research
+          python3 tests/ink_lexical_prior.py --corpus /tmp/ink.jsonl --predictions /tmp/ink-benchmark/predictions.jsonl --output lexical-research/report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lexical-prior-aggregate
+          path: lexical-research/report.json
+          if-no-files-found: warn
