@@ -30,6 +30,7 @@ jobs:
           node tests/outline_pagination.test.cjs
           node tests/timeline_navigation.test.cjs
           node tests/snapshot_dimensions.test.cjs
+          node tests/shape_geometry.test.cjs
       - name: Native regression tests
         run: |
           mkdir -p /tmp/ink-java
