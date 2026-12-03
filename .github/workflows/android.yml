@@ -24,7 +24,9 @@ jobs:
       - name: Core handwriting and review regression
         run: node tests/ink_careful.test.cjs
       - name: Offline library search regression
-        run: node tests/library_search_unicode.test.cjs
+        run: |
+          node tests/library_search_unicode.test.cjs
+          node tests/library_search_cache.test.cjs
       - name: Worksheet and backup regression
         run: |
           node tests/worksheet_image_cache.test.cjs
@@ -57,6 +59,7 @@ jobs:
           node tests/centered_zoom.test.cjs
           node tests/recognition_settings.test.cjs
           node tests/duplicate_transcript.test.cjs
+          node tests/microphone_candidates.test.cjs
       - name: Native regression tests
         run: |
           mkdir -p /tmp/ink-java
