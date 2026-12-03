@@ -262,8 +262,9 @@ assert.ok(source.includes("el('div',undefined,'ink-transcript-review')"));
 assert.ok(source.includes("el('label',undefined,'review-check')"));
 assert.ok(source.includes('.review-check input[type=checkbox]{width:18px;height:18px;'));
 assert.ok(source.includes('.review-check{display:flex;align-items:center;gap:8px;min-height:44px;'));
-assert.ok(source.includes('card.append(area,details,info,wordReview)'));
-console.log('PASS: 5 review layout and touch target contracts (actual layout checked separately on Android)');
+assert.ok(source.includes('card.append(area,actions,details,info,wordReview)'));
+assert.ok(source.includes("el('div',undefined,'review-actions')"));
+console.log('PASS: 6 review layout and touch target contracts (actual layout checked separately on Android)');
 
 const staleInk=vm.runInNewContext(range('// BEGIN REVIEW SAVE PLAN','// END REVIEW SAVE PLAN')+'\n({planReviewedSave,sameRecognitionInk})');
 const capture=vm.runInNewContext(range('function inkBounds(', '// Deliberately conservative:')+'\n'+range('// BEGIN RECOGNITION BUDGET','// END RECOGNITION BUDGET')+'\n({recognitionRange,snapshotRecognitionItems})');
