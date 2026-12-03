@@ -186,7 +186,7 @@ def score_transcripts(rows,predictions):
                 per_writer=writers,macro_writer_exact_accuracy=sum(w["exact_accuracy"] for w in writers.values())/len(writers),
                 scope="Lowercase alphabet; raw prediction exact/CER, split word WER; not case, numeral, or punctuation accuracy")
 
-def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,character_epochs,synthetic_count=0,synthetic_epochs=3):
+def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,character_epochs,synthetic_count=0,synthetic_epochs=3,synthetic_replay_weight=0.):
     torch.manual_seed(SEED);random.seed(SEED)
     train,val,test,held=partition(rows,unseen_words)
     tx,ty=tensors(train,alphabet);vx,vy=tensors(val,alphabet);xx,xy=tensors(test,alphabet)
@@ -233,7 +233,8 @@ def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,charact
                 total+=float(loss.detach())*len(ids)
             print(json.dumps(dict(protocol=name,phase="synthetic_curriculum_with_real_replay",epoch=epoch,loss=total/len(synthetic))),flush=True)
         optim=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.0001)
-    best=float("inf");checkpoint=None;best_epoch=0;replay_batches=0
+    best=float("inf");checkpoint=None;best_epoch=0;replay_batches=0;synthetic_replay_batches=0
+    scheduler=torch.optim.lr_scheduler.ReduceLROnPlateau(optim,mode="min",factor=.5,patience=6,min_lr=.00008)
     for epoch in range(1,epochs+1):
         model.train()
         order=torch.randperm(len(train))
@@ -246,11 +247,18 @@ def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,charact
                 gi=torch.randint(len(glyphs),(min(16,len(glyphs)),))
                 loss=loss+.25*batch_loss(model,augment_features(gx[gi]),[gy[i] for i in gi.tolist()])
                 replay_batches+=1
+            # Retain broad character sequences during adaptation to genuine cursive.
+            # Artificial rows are from training authors only; never use test text.
+            if synthetic and synthetic_replay_weight>0 and (start//24)%2==0:
+                si=torch.randint(len(synthetic),(min(12,len(synthetic)),))
+                loss=loss+synthetic_replay_weight*batch_loss(model,augment_features(sx[si]),[sy[i] for i in si.tolist()])
+                synthetic_replay_batches+=1
             if not torch.isfinite(loss):raise RuntimeError("Nonfinite training loss")
             loss.backward();nn.utils.clip_grad_norm_(model.parameters(),5.);optim.step()
         model.eval()
         with torch.no_grad():
             validation=float(batch_loss(model,vx,vy))
+        scheduler.step(validation)
         if validation<best:
             best=validation;best_epoch=epoch
             checkpoint={k:v.detach().clone() for k,v in model.state_dict().items()}
@@ -274,6 +282,7 @@ def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,charact
         unseen_test_words=len(vocabulary(test)-vocabulary(train)-vocabulary(val)),
         pretraining_glyph_samples=len(glyphs),pretraining_glyph_epochs=character_epochs if glyphs else 0,
         glyph_integrity=glyph_integrity,replay_batches=replay_batches,
+        synthetic_replay_weight=synthetic_replay_weight,synthetic_replay_batches=synthetic_replay_batches,
         synthetic_train_samples=len(synthetic),synthetic_unique_texts=len({r["text"] for r in synthetic}),
         synthetic_epochs=synthetic_epochs if synthetic else 0,
         synthetic_scope="Artificial glyph compositions only; excluded from all evaluation and human counts.",
@@ -292,8 +301,11 @@ def main():
     p.add_argument("--character-epochs",type=int,default=8)
     p.add_argument("--synthetic-count",type=int,default=2000)
     p.add_argument("--synthetic-epochs",type=int,default=3)
+    p.add_argument("--synthetic-replay-weight",type=float,default=0.)
     a=p.parse_args()
     if not 0<=a.synthetic_count<=10000 or not 0<=a.synthetic_epochs<=20:p.error("Synthetic training budget exceeded")
+    if not 0<=a.synthetic_replay_weight<=1:p.error("Synthetic replay weight must be between zero and one")
+    if not 1<=a.epochs<=150 or not 0<=a.character_epochs<=40:p.error("Training epoch budget exceeded")
     if not a.synthetic_epochs:a.synthetic_count=0
     torch.set_num_threads(2);torch.set_num_interop_threads(1)
     alphabet=ALPHABETS[a.language]
@@ -309,7 +321,7 @@ def main():
                 unique_reference_texts=len({normalize(r["text"]) for r in rows}),geometry_integrity=integrity,
                 scope="Experimental character CTC, not a production replacement. No test writer in training.")
     for name,holdout in [("writer_holdout",False),("writer_and_word_holdout",True)]:
-        report[name]=train_protocol(rows,alphabet,out,name,a.epochs,holdout,characters,a.character_epochs,a.synthetic_count,a.synthetic_epochs)
+        report[name]=train_protocol(rows,alphabet,out,name,a.epochs,holdout,characters,a.character_epochs,a.synthetic_count,a.synthetic_epochs,a.synthetic_replay_weight)
     (out/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     print(json.dumps(report,ensure_ascii=False),flush=True)
 if __name__=="__main__":main()
