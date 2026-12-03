@@ -1,0 +1,39 @@
+name: InkMind real English word adaptation research
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ['tests/train_gw_personal_research.py', '.github/workflows/english-real-word-research.yml']
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fetch non-commercial research corpus
+        uses: actions/checkout@v4
+        with:
+          repository: cwiep/gw-online-dataset
+          ref: dedfc7f6b44cd7a203fd04de8d4d4d406f8eb11c
+          path: _gw_english
+          persist-credentials: false
+      - name: Install CPU PyTorch
+        run: python3 -m pip install --disable-pip-version-check --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
+      - name: Check lexical isolation
+        run: python3 tests/train_gw_personal_research.py --selftest
+      - name: Train and evaluate distinct words from the same real writer
+        run: python3 tests/train_gw_personal_research.py --gw _gw_english --research-only --epochs 30 --output real-word-research/report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-word-aggregate-only
+          path: real-word-research/report.json
+          if-no-files-found: warn
