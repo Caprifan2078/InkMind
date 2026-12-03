@@ -1143,7 +1143,19 @@ function emptyInkRetry(mode,line,ok,candidates){
  if(!variant)return null;
  return variant;
 }
-function nextRecognition(){if(!batch)return;while(batch.index<batch.items.length&&batch.line>=batch.items[batch.index].lines.length){batch.index++;batch.line=0}let item=batch.items[batch.index];if(!item){let done=batch;batch=null;recognitionTarget=null;recognitionButtons(false);if(done.onDone)done.onDone(done);else showReview(done);return}let line=item.lines[batch.line];if(!line){stopRecognition(true);return}let id=String(++requestCounter);recognitionTarget=id;clearTimeout(recognitionTimer);recognitionTimer=setTimeout(()=>window.inkRecognitionV2Result(false,JSON.stringify({id,error:'Превышено время ожидания. Повторите распознавание.'})),90000);let prev=line.retryWithoutContext||line.layoutWarning?'':recognitionContext(item.lines,batch.line);line.sentContext=prev;$('recognitionProgress').max=batch.total;$('recognitionProgress').value=batch.completed;status(`Страница ${batch.index+1}/${batch.items.length} · строка ${batch.line+1}/${item.lines.length}`);try{window.InkNative.recognizeV2(id,batch.lang,(line.retryWithoutContext&&line.variant?JSON.stringify(line.variant.strokes):(line.payload??=JSON.stringify(line.strokes))),prev,line.retryWithoutContext&&line.variant?line.variant.width:line.width,line.retryWithoutContext&&line.variant?line.variant.height:line.height)}catch(e){setTimeout(()=>window.inkRecognitionV2Result(false,JSON.stringify({id,error:e.message})),0)}}
+// Keep first-pass coordinates local to the writing area. Preserve the
+// estimated line height when it exceeds the ink bounds, and leave the
+// whole-page mode unchanged. No mutation of the manuscript.
+function primaryInkInput(line,mode){
+ if(mode==='page')return {strokes:line.strokes,width:line.width,height:line.height};
+ const local=localLineInk(line);
+ if(!local)return {strokes:line.strokes,width:line.width,height:line.height};
+ return {...local,height:Math.max(local.height,Number.isFinite(line.height)?line.height:0)};
+}
+function recognitionInput(line,mode){
+ return line.retryWithoutContext&&line.variant?line.variant:primaryInkInput(line,mode);
+}
+function nextRecognition(){if(!batch)return;while(batch.index<batch.items.length&&batch.line>=batch.items[batch.index].lines.length){batch.index++;batch.line=0}let item=batch.items[batch.index];if(!item){let done=batch;batch=null;recognitionTarget=null;recognitionButtons(false);if(done.onDone)done.onDone(done);else showReview(done);return}let line=item.lines[batch.line];if(!line){stopRecognition(true);return}let id=String(++requestCounter);recognitionTarget=id;clearTimeout(recognitionTimer);recognitionTimer=setTimeout(()=>window.inkRecognitionV2Result(false,JSON.stringify({id,error:'Превышено время ожидания. Повторите распознавание.'})),90000);let prev=line.retryWithoutContext||line.layoutWarning?'':recognitionContext(item.lines,batch.line);line.sentContext=prev;$('recognitionProgress').max=batch.total;$('recognitionProgress').value=batch.completed;status(`Страница ${batch.index+1}/${batch.items.length} · строка ${batch.line+1}/${item.lines.length}`);try{const input=recognitionInput(line,batch.mode);window.InkNative.recognizeV2(id,batch.lang,JSON.stringify(input.strokes),prev,input.width,input.height)}catch(e){setTimeout(()=>window.inkRecognitionV2Result(false,JSON.stringify({id,error:e.message})),0)}}
 // BEGIN RECOGNITION BUDGET
 const INK_BATCH_LIMITS=Object.freeze({pages:100,points:400000,strokes:30000,lines:600,linePoints:100000,lineStrokes:20000});
 function inkBudget(strokes,limit=INK_BATCH_LIMITS.points,strokeLimit=INK_BATCH_LIMITS.strokes){
