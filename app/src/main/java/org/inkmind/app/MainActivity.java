@@ -86,6 +86,30 @@ public class MainActivity extends Activity {
         return DigitalInkRecognitionModel.builder(id).build();
     }
     private final class Bridge {
+        // First recognition may require a language pack. Never upload ink.
+        private void modelPrepared(String id, boolean ok, String error) {
+            try {
+                JSONObject result = new JSONObject(); result.put("id", id);
+                if (!ok) result.put("error", error == null ? "Модель недоступна" : error);
+                callback("inkModelPrepareResult", ok, result.toString());
+            } catch (JSONException e) { callback("inkModelPrepareResult", false, "{}"); }
+        }
+        @JavascriptInterface public void prepareModel(String requestId, String lang) {
+            try {
+                DigitalInkRecognitionModel m = model(lang);
+                RemoteModelManager manager = RemoteModelManager.getInstance();
+                manager.isModelDownloaded(m).addOnSuccessListener(ready -> {
+                    if (ready) { modelPrepared(requestId, true, null); return; }
+                    try {
+                        manager.download(m, new DownloadConditions.Builder().build())
+                            .addOnSuccessListener(x -> modelPrepared(requestId, true, null))
+                            .addOnFailureListener(e -> modelPrepared(requestId, false, "Не удалось загрузить модель " + lang + ": " + e.getMessage()))
+                            .addOnCanceledListener(() -> modelPrepared(requestId, false, "Загрузка модели отменена"));
+                    } catch (Exception e) { modelPrepared(requestId, false, e.getMessage()); }
+                }).addOnFailureListener(e -> modelPrepared(requestId, false, "Проверка модели: " + e.getMessage()))
+                  .addOnCanceledListener(() -> modelPrepared(requestId, false, "Проверка модели отменена"));
+            } catch (Exception e) { modelPrepared(requestId, false, e.getMessage()); }
+        }
         @JavascriptInterface public void download(String lang){try{DigitalInkRecognitionModel m=model(lang);RemoteModelManager.getInstance().download(m,new DownloadConditions.Builder().build()).addOnSuccessListener(x->callback("inkModelResult",true,"Модель готова. Теперь можно распознавать офлайн.")).addOnFailureListener(e->callback("inkModelResult",false,"Загрузка: "+e.getMessage()));}catch(Exception e){callback("inkModelResult",false,e.getMessage());}}
         @JavascriptInterface public void languages(){
             try{java.util.TreeSet<String> tags=new java.util.TreeSet<>();
