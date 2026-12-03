@@ -451,6 +451,19 @@ public class RussianInkBenchmark {
                 +"const color=getComputedStyle(tab).color,bg=getComputedStyle(tab).backgroundColor;document.body.classList.toggle('dark',dark);"
                 +"return color!==bg&&['graph','practice','wide','music'].every(v=>document.querySelector('#paper option[value='+v+']'))&&document.getElementById('zoomRange').max==='1000'})()";
             assertEquals("true",evaluate(inst,web,compactUi));
+            String notebookToolbar="(()=>{const core=document.querySelector('.writing-core'),actions=document.querySelector('.writing-actions'),extra=document.getElementById('writingExtra'),more=document.getElementById('moreInk');"
+                +"if(!core||!actions||!extra||!more||core.children.length!==7||actions.children.length!==5||extra.children.length!==8)return false;"
+                +"const width=document.documentElement.clientWidth;for(const b of [...core.children,...actions.children]){const r=b.getBoundingClientRect();if(r.width<40||r.height<40||r.left<0||r.right>width+1)return false}"
+                +"if(getComputedStyle(extra).display!=='none')return false;"
+                +"more.click();try{return more.getAttribute('aria-expanded')==='true'&&getComputedStyle(extra).display!=='none'&&Array.from(extra.children).every(b=>b.getBoundingClientRect().width>=40)}finally{more.click()}})()";
+            assertEquals("true",evaluate(inst,web,notebookToolbar));
+            // Preserve a real emulator capture of the editor, not just the review dialog.
+            android.graphics.Bitmap editorFrame=inst.getUiAutomation().takeScreenshot();
+            if(editorFrame!=null){
+                try(FileOutputStream out=new FileOutputStream(new File(inst.getTargetContext().getFilesDir(),"ink-editor-ui.png"))){
+                    assertTrue(editorFrame.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out));
+                }finally{editorFrame.recycle();}
+            }
             String directRecognition="(()=>{const panel=document.getElementById('inkRecognitionStatus'),message=document.getElementById('inkRecognitionMessage');"
                 +"try{recognitionButtons(true);reportInkProgress('Строка 2 из 4');status('Аудиозапись сохранена');"
                 +"return !panel.hidden&&message.textContent==='Строка 2 из 4'&&document.getElementById('inkRecognitionStop').getBoundingClientRect().height>=40;"
