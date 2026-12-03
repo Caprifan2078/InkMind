@@ -385,6 +385,14 @@ public class RussianInkBenchmark {
                 +"const samples=[{tool:'pen',width:2,points:[[30,20],[30,40]]},{tool:'marker',width:2,points:[[100,20],[100,40]]}];"
                 +"return InkGeometry.erasePath(samples,[[0,30],[60,30]],false).length===1&&InkGeometry.erasePath(samples,[[0,30],[150,30]],true)[0]===samples[0]})()";
             assertEquals("true",evaluate(inst,web,inkPixels));
+            // Check actual rendered toolbar contrast, hit areas and paper presets.
+            String compactUi="(()=>{const pen=document.querySelector('[data-tool=pen]'),tab=document.getElementById('writeTab');"
+                +"if(!pen.classList.contains('tool-icon')||!tab.classList.contains('tool-icon')||!pen.getAttribute('aria-label'))return false;"
+                +"const r=pen.getBoundingClientRect();if(r.width<40||r.height<40||getComputedStyle(pen,'::before').maskImage==='none')return false;"
+                +"const dark=document.body.classList.contains('dark');document.body.classList.add('dark');"
+                +"const color=getComputedStyle(tab).color,bg=getComputedStyle(tab).backgroundColor;document.body.classList.toggle('dark',dark);"
+                +"return color!==bg&&['graph','practice','wide','music'].every(v=>document.querySelector('#paper option[value='+v+']'))&&document.getElementById('zoomRange').max==='1000'})()";
+            assertEquals("true",evaluate(inst,web,compactUi));
             // Controlled UI fixture; deliberately not an accuracy test or personal note.
             String script="(()=>{const make=(candidates)=>({candidates,strokes:[{tool:'pen',color:'#223366',width:2,points:[[15,20,0,.5],[28,10,5,.5],[40,30,10,.5],[50,15,20,.5]]}],width:60,height:40});"
                 +"const lines=[make(['Первая строка','Первая строчка']),make(['Цена 15 рублей','Цена 150 рублей']),make(['Третья строка','Третья строчка'])];"
