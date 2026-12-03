@@ -38,6 +38,7 @@ jobs:
           node tests/train_tiny_ink_ctc.cjs --selftest
           node tests/ink_personal_ui.test.cjs
       - name: Fetch only public word and isolated letter traces (pinned revision)
+        id: tracked_words
         uses: actions/checkout@v4
         with:
           repository: Skvayzer/russian_handwritings_tracked
@@ -230,16 +231,18 @@ jobs:
             echo "No actual predictions available; correction training not performed"
           fi
       - name: Prepare real handwriting and experimental neural training
-        if: always()
+        if: ${{ !cancelled() && steps.tracked_words.outcome == 'success' }}
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - name: Install CPU-only neural training runtime
-        if: always()
+        if: ${{ !cancelled() && steps.tracked_words.outcome == 'success' }}
         run: python3 -m pip install --disable-pip-version-check --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
       - name: Train CTC character recognizer on actual pen trajectories
-        if: always()
+        if: ${{ !cancelled() && steps.tracked_words.outcome == 'success' }}
+        shell: bash
         run: |
+          set -euo pipefail
           mkdir -p benchmark-output
           python3 tests/ink_ctc_training_metrics.py
           python3 tests/import_tracked_words.py _tracked_words tests/corpus/russian-ink.jsonl --characters-output tests/corpus/russian-characters.jsonl | tee benchmark-output/training-source.jsonl
