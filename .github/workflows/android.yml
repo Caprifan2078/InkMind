@@ -34,6 +34,8 @@ jobs:
           node tests/ink_live_comparison.test.cjs
           node tests/ink_verified_corpus.test.cjs
           node tests/ink_training_review_guard.test.cjs
+          node tests/ink_personal_case.test.cjs
+          node tests/ink_personal_candidates.cjs --selftest
           node tests/ink_personal_real_audit.cjs --selftest
           python3 tests/ink_lexical_prior.py --selftest
           python3 tests/ink_agreement_audit.py --selftest

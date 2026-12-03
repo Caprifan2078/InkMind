@@ -1098,9 +1098,10 @@ function openPersonalInk(){
  const profile=loadPersonalInk(),div=el('div');
  div.append(el('p','Личная модель сравнивает оригинальные штрихи с вашими подтверждёнными словами. Она не заменяет ML Kit и не угадывает новые слова.','muted'));
  for(const lang of ['ru','en']){
-  const count=profile.items.filter(x=>x.language===lang).length,cal=profile.calibration[lang];
+  const items=profile.items.filter(x=>x.language===lang),count=items.length,cal=profile.calibration[lang],unique=new Set(items.map(x=>x.word)).size;
   div.append(el('p',(lang==='ru'?'Русский':'English')+': '+count+' / '+InkExemplarCore.PERSONAL_LIMIT+' образцов · '+(cal?'калибровка пройдена':'подсказки пока выключены')));
-  if(count>=18)div.append(btn((lang==='ru'?'Русский':'English')+' · повторная калибровка',()=>{
+  div.append(el('p','Разных слов: '+unique+'. Для калибровки нужно не менее 18 образцов и 5 разных слов; повторите каждое слово несколько раз.','muted'));
+  if(count>=18&&unique>=5)div.append(btn((lang==='ru'?'Русский':'English')+' · повторная калибровка',()=>{
    try{const next=InkExemplarCore.recalibratePersonal(loadPersonalInk(),lang);localStorage.setItem(personalInkKey,JSON.stringify(next));$('modal').close();status(next.calibration[lang]?'Повторная калибровка пройдена.':'Недостаточно надёжных образцов. Подсказки отключены.')}
    catch(e){status(e.message)}
   }));
@@ -1111,6 +1112,18 @@ function openPersonalInk(){
  ask('Личная модель почерка',div,()=>true,'Закрыть');
 }
 $('personalInk').onclick=openPersonalInk;
+// BEGIN PERSONAL DISPLAY CASE
+// Templates use case-folded labels. Prefer actual engine spelling, and
+// preserve explicit initial/all-capital case rather than silently lowercasing.
+function personalDisplayWord(label,primary,candidates,language,wordLabel){
+ if(wordLabel(primary,language)===label)return primary;
+ const compatible=(candidates||[]).filter(v=>typeof v==='string'&&wordLabel(v,language)===label);
+ if(primary&&primary===primary.toUpperCase()&&primary!==primary.toLowerCase())return compatible.find(v=>v===v.toUpperCase())||label.toUpperCase();
+ const initial=primary&&primary[0]===primary[0].toUpperCase()&&primary[0]!==primary[0].toLowerCase()&&primary.slice(1)===primary.slice(1).toLowerCase();
+ if(initial)return compatible.find(v=>v[0]===v[0].toUpperCase()&&v.slice(1)===v.slice(1).toLowerCase())||label[0].toUpperCase()+label.slice(1);
+ return compatible[0]||label;
+}
+// END PERSONAL DISPLAY CASE
 function personalInkReview(line,lang,onApply){
  const language=String(lang).toLowerCase().split('-')[0];
  const primary=line.candidates?.[line.choice||0]||'';
@@ -1123,8 +1136,9 @@ function personalInkReview(line,lang,onApply){
    const profile=loadPersonalInk();if(!profile.calibration[language]){result.textContent='Нужно больше проверенных слов и успешная локальная калибровка.';return}
    const hint=InkExemplarCore.personalHintValidated(profile,line.strokes,language);
    if(!hint){result.textContent='Нет достаточно надёжного совпадения. Оригинальный результат оставлен.';return}
-   const word=InkExemplarCore.wordLabel(hint.word,language);
-   if(!word){result.textContent='Недопустимый личный образец.';return}
+   const label=InkExemplarCore.wordLabel(hint.word,language);
+   if(!label){result.textContent='Недопустимый личный образец.';return}
+   const word=personalDisplayWord(label,primary,line.candidates,language,InkExemplarCore.wordLabel);
    if(word===primary){result.textContent='Личный образец совпадает с исходным словом. Это не гарантия точности.';return}
    result.textContent='Похожий личный образец: «'+word+'». Сверьте оригинал; текст не заменён.';
    if(typeof onApply==='function'){

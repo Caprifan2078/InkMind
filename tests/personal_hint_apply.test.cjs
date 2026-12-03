@@ -8,7 +8,7 @@ function run(source){
  let profile={calibration:{en:{},ru:{}}},hint={word:'hello'},confirmed=false,messages=[],insertions=0;
  const InkExemplarCore={wordLabel:(word,lang)=>(lang==='en'?/^[a-z]+$/u:/^[а-яё]+$/u).test(word.toLowerCase())?word.toLowerCase():null,personalHintValidated:()=>hint};
  const loadPersonalInk=()=>profile,confirm=()=>confirmed,status=x=>messages.push(x);
- const core=Function('el','btn','InkExemplarCore','loadPersonalInk','confirm','status',range('function personalInkReview(','// BEGIN GUIDED INK PRACTICE')+range('function replaceReviewedLine(','function renderInkWordReview(')+';return {personalInkReview,applyReviewedLine}')(el,btn,InkExemplarCore,loadPersonalInk,confirm,status);
+ const core=Function('el','btn','InkExemplarCore','loadPersonalInk','confirm','status',range('// BEGIN PERSONAL DISPLAY CASE','// BEGIN GUIDED INK PRACTICE')+range('function replaceReviewedLine(','function renderInkWordReview(')+';return {personalInkReview,applyReviewedLine}')(el,btn,InkExemplarCore,loadPersonalInk,confirm,status);
  const line={candidates:['hallo'],choice:0,strokes:[]},lines=[{candidates:['first']},line,{candidates:['last']}];
  const raw=JSON.stringify(lines);
  const area={value:'first\nhallo\nlast',dataset:{},focus(){},setSelectionRange(a,b){this.selection=[a,b]}};
