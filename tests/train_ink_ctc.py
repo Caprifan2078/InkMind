@@ -17,6 +17,7 @@ from torch.nn import functional as F
 from ink_benchmark import load, align
 from ink_ctc_decode import prefix_beam
 from ink_training_integrity import geometry_key, deduplicate
+from ink_synthetic_curriculum import curriculum
 
 ALPHABETS={"ru":" абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
            "en":" abcdefghijklmnopqrstuvwxyz"}
@@ -162,7 +163,7 @@ def evaluate(model,x,rows,alphabet,mode="greedy"):
     return dict(samples=len(rows),exact_correct=correct,exact_accuracy=correct/len(rows),
                 character_errors=errors,reference_characters=total_char,cer=errors/max(1,total_char)),records
 
-def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,character_epochs):
+def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,character_epochs,synthetic_count=0,synthetic_epochs=3):
     torch.manual_seed(SEED);random.seed(SEED)
     train,val,test,held=partition(rows,unseen_words)
     tx,ty=tensors(train,alphabet);vx,vy=tensors(val,alphabet);xx,xy=tensors(test,alphabet)
@@ -187,6 +188,27 @@ def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,charact
                 loss.backward();nn.utils.clip_grad_norm_(model.parameters(),5.);optim.step()
                 total+=float(loss.detach())*len(ids)
             print(json.dumps(dict(protocol=name,phase="real_isolated_character_pretraining",epoch=epoch,loss=total/len(glyphs))),flush=True)
+        optim=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.0001)
+    # Synthetic curriculum is generated only AFTER the human split and glyph
+    # deduplication. Never use it in validation, checkpoint selection or scoring.
+    synthetic=curriculum(glyphs,training_writers,held,synthetic_count,SEED) if "ё" in alphabet and synthetic_count else []
+    assert all(r["kind"]=="synthetic" and r["writer_id"] in training_writers for r in synthetic)
+    assert not (set(held)&vocabulary(synthetic))
+    if synthetic:
+        sx,sy=tensors(synthetic,alphabet)
+        for epoch in range(1,synthetic_epochs+1):
+            model.train();order=torch.randperm(len(synthetic));total=0.
+            for start in range(0,len(synthetic),32):
+                ids=order[start:start+32];labels=[sy[i] for i in ids.tolist()]
+                optim.zero_grad(set_to_none=True)
+                loss=batch_loss(model,augment_features(sx[ids]),labels)
+                # Retain genuine word trajectories while learning artificial combinations.
+                ri=torch.randint(len(train),(min(12,len(train)),))
+                loss=loss+.5*batch_loss(model,augment_features(tx[ri]),[ty[i] for i in ri.tolist()])
+                if not torch.isfinite(loss):raise RuntimeError("Nonfinite synthetic training loss")
+                loss.backward();nn.utils.clip_grad_norm_(model.parameters(),5.);optim.step()
+                total+=float(loss.detach())*len(ids)
+            print(json.dumps(dict(protocol=name,phase="synthetic_curriculum_with_real_replay",epoch=epoch,loss=total/len(synthetic))),flush=True)
         optim=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.0001)
     best=float("inf");checkpoint=None;best_epoch=0;replay_batches=0
     for epoch in range(1,epochs+1):
@@ -228,7 +250,11 @@ def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,charact
         train_unique_words=len(vocabulary(train)),test_unique_words=len(vocabulary(test)),
         unseen_test_words=len(vocabulary(test)-vocabulary(train)-vocabulary(val)),
         pretraining_glyph_samples=len(glyphs),pretraining_glyph_epochs=character_epochs if glyphs else 0,
-        glyph_integrity=glyph_integrity,replay_batches=replay_batches,train_augmentation='mild affine shear and scale',
+        glyph_integrity=glyph_integrity,replay_batches=replay_batches,
+        synthetic_train_samples=len(synthetic),synthetic_unique_texts=len({r["text"] for r in synthetic}),
+        synthetic_epochs=synthetic_epochs if synthetic else 0,
+        synthetic_scope="Artificial glyph compositions only; excluded from all evaluation and human counts.",
+        train_augmentation='mild affine shear and scale',
         parameters=sum(p.numel() for p in model.parameters()),model_bytes=model_file.stat().st_size,
         unseen_characters=sorted(set("".join(normalize(r["text"]) for r in test))-set("".join(normalize(r["text"]) for r in train))),
         unseen_characters_after_glyph_pretraining=sorted(set("".join(normalize(r["text"]) for r in test))-set("".join(normalize(r["text"]) for r in train+(glyphs if gx is not None else [])))))
@@ -241,7 +267,11 @@ def main():
     p.add_argument("--epochs",type=int,default=60)
     p.add_argument("--characters")
     p.add_argument("--character-epochs",type=int,default=8)
+    p.add_argument("--synthetic-count",type=int,default=640)
+    p.add_argument("--synthetic-epochs",type=int,default=3)
     a=p.parse_args()
+    if not 0<=a.synthetic_count<=10000 or not 0<=a.synthetic_epochs<=20:p.error("Synthetic training budget exceeded")
+    if not a.synthetic_epochs:a.synthetic_count=0
     torch.set_num_threads(2);torch.set_num_interop_threads(1)
     alphabet=ALPHABETS[a.language]
     all_rows=list(load(a.corpus).values())
@@ -256,7 +286,7 @@ def main():
                 unique_reference_texts=len({normalize(r["text"]) for r in rows}),geometry_integrity=integrity,
                 scope="Experimental character CTC, not a production replacement. No test writer in training.")
     for name,holdout in [("writer_holdout",False),("writer_and_word_holdout",True)]:
-        report[name]=train_protocol(rows,alphabet,out,name,a.epochs,holdout,characters,a.character_epochs)
+        report[name]=train_protocol(rows,alphabet,out,name,a.epochs,holdout,characters,a.character_epochs,a.synthetic_count,a.synthetic_epochs)
     (out/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     print(json.dumps(report,ensure_ascii=False),flush=True)
 if __name__=="__main__":main()
