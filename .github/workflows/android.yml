@@ -21,6 +21,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Core handwriting and review regression
+        run: node tests/ink_careful.test.cjs
       - name: Offline library search regression
         run: node tests/library_search_unicode.test.cjs
       - name: Worksheet and backup regression
@@ -42,6 +44,10 @@ jobs:
           node tests/four_way_sheet.test.cjs
           node tests/dictation_insert.test.cjs
           node tests/dictation_target.test.cjs
+          node tests/partial_transcript.test.cjs
+          node tests/asset_identity.test.cjs
+          node tests/primary_ink_input.test.cjs
+          node tests/ink_recognition_status.test.cjs
       - name: Native regression tests
         run: |
           mkdir -p /tmp/ink-java

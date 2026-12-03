@@ -393,6 +393,11 @@ public class RussianInkBenchmark {
                 +"const color=getComputedStyle(tab).color,bg=getComputedStyle(tab).backgroundColor;document.body.classList.toggle('dark',dark);"
                 +"return color!==bg&&['graph','practice','wide','music'].every(v=>document.querySelector('#paper option[value='+v+']'))&&document.getElementById('zoomRange').max==='1000'})()";
             assertEquals("true",evaluate(inst,web,compactUi));
+            String directRecognition="(()=>{const panel=document.getElementById('inkRecognitionStatus'),message=document.getElementById('inkRecognitionMessage');"
+                +"try{recognitionButtons(true);status('Строка 2 из 4');"
+                +"return !panel.hidden&&message.textContent==='Строка 2 из 4'&&document.getElementById('inkRecognitionStop').getBoundingClientRect().height>=40;"
+                +"}finally{recognitionButtons(false)}})()";
+            assertEquals("true",evaluate(inst,web,directRecognition));
             String zoomDetail="(()=>{const z=zoom,q=qualityMode,box=canvas.parentElement,l=box.scrollLeft,t=box.scrollTop;"
                 +"try{qualityMode='auto';setZoom(10);box.scrollLeft=0;box.scrollTop=0;drawDetail();"
                 +"const c=detailCanvas;if(!c||c.hidden||c.width*c.height>2000000||getComputedStyle(c).pointerEvents!=='none')return false;"
@@ -415,6 +420,9 @@ public class RussianInkBenchmark {
                 +"const content=document.getElementById('modalContent'),area=content.querySelector('textarea');"
                 +"const select=content.querySelector('select[data-ink-review-line=\"1\"]');"
                 +"if(!area||!select)return false;"
+                +"const actions=content.querySelector('.review-actions');if(!actions||actions.children.length!==2||!actions.children[0].disabled)return false;"
+                +"const partial=omitUnrecognizedLines('Цена 150 рублей\\n[не распознано]\\nКонец');if(partial.removed!==1||partial.text!=='Цена 150 рублей\\nКонец')return false;"
+                +"if(getComputedStyle(content.querySelector('.ink-transcript-review')).overflowY!=='visible')return false;"
                 +"area.value='Моя первая правка\\nЦена 15 рублей\\nМоя третья правка';area.dispatchEvent(new Event('input',{bubbles:true}));"
                 +"select.value='1';select.dispatchEvent(new Event('change',{bubbles:true}));"
                 +"if(area.value!=='Моя первая правка\\nЦена 150 рублей\\nМоя третья правка')return false;"
