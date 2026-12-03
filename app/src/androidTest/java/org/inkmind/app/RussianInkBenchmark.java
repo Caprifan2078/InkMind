@@ -476,6 +476,13 @@ public class RussianInkBenchmark {
                 +"qualityMode='economy';drawDetail();return c.hidden&&c.width===1&&c.height===1;"
                 +"}finally{qualityMode=q;setZoom(z);box.scrollLeft=l;box.scrollTop=t;draw()}})()";
             assertEquals("true",evaluate(inst,web,zoomDetail));
+            String centeredZoom="(()=>{const z=zoom,box=canvas.parentElement,l=box.scrollLeft,t=box.scrollTop;"
+                +"try{setZoom(2);box.scrollLeft=20;box.scrollTop=20;const v={left:box.scrollLeft,top:box.scrollTop,width:box.clientWidth,height:box.clientHeight},plan=zoomPlan(2,2.5,v);"
+                +"document.getElementById('zoomIn').click();if(Math.abs(zoom-2.5)>1e-8)return false;"
+                +"if(Math.abs(box.scrollLeft-Math.min(plan.left,box.scrollWidth-box.clientWidth))>2||Math.abs(box.scrollTop-Math.min(plan.top,box.scrollHeight-box.clientHeight))>2)return false;"
+                +"document.getElementById('zoomOut').click();return Math.abs(zoom-2)<1e-8;"
+                +"}finally{setZoom(z);box.scrollLeft=l;box.scrollTop=t}})()";
+            assertEquals("true",evaluate(inst,web,centeredZoom));
             String sheetFocus="(()=>{const p=curPage(),saved=snapshot(p),oldUndo=undo.slice(),oldRedo=redo.slice(),oldFocus=document.body.classList.contains('focus');"
                 +"try{const v=planSheetExpansion({width:800,height:1000,strokes:[{points:[[20,30,123,.4]]}],objects:[{x:10,y:15}]},'left',400);"
                 +"if(!v||v.strokes[0].points[0][0]!==420||v.objects[0].x!==410)return false;"
@@ -491,7 +498,7 @@ public class RussianInkBenchmark {
                 +"const content=document.getElementById('modalContent'),area=content.querySelector('textarea');"
                 +"const select=content.querySelector('select[data-ink-review-line=\"1\"]');"
                 +"if(!area||!select)return false;"
-                +"const actions=content.querySelector('.review-actions');if(!actions||actions.children.length!==2||!actions.children[0].disabled)return false;"
+                +"const actions=content.querySelector('.review-actions');if(!actions||actions.children.length!==2||!actions.children[0].disabled||getComputedStyle(actions.children[0]).display!=='none'||actions.children[1].getBoundingClientRect().height<40)return false;"
                 +"const partial=omitUnrecognizedLines('Цена 150 рублей\\n[не распознано]\\nКонец');if(partial.removed!==1||partial.text!=='Цена 150 рублей\\nКонец')return false;"
                 +"if(getComputedStyle(content.querySelector('.ink-transcript-review')).overflowY!=='visible')return false;"
                 +"area.value='Моя первая правка\\nЦена 15 рублей\\nМоя третья правка';area.dispatchEvent(new Event('input',{bubbles:true}));"
