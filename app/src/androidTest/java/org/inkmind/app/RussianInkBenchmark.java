@@ -400,6 +400,14 @@ public class RussianInkBenchmark {
                 +"qualityMode='economy';drawDetail();return c.hidden&&c.width===1&&c.height===1;"
                 +"}finally{qualityMode=q;setZoom(z);box.scrollLeft=l;box.scrollTop=t;draw()}})()";
             assertEquals("true",evaluate(inst,web,zoomDetail));
+            String sheetFocus="(()=>{const p=curPage(),saved=snapshot(p),oldUndo=undo.slice(),oldRedo=redo.slice(),oldFocus=document.body.classList.contains('focus');"
+                +"try{const v=planSheetExpansion({width:800,height:1000,strokes:[{points:[[20,30,123,.4]]}],objects:[{x:10,y:15}]},'left',400);"
+                +"if(!v||v.strokes[0].points[0][0]!==420||v.objects[0].x!==410)return false;"
+                +"if(!oldFocus)document.getElementById('focus').click();"
+                +"const tabs=document.querySelector('.worktabs'),pen=document.querySelector('[data-tool=pen]');"
+                +"return document.body.classList.contains('focus')&&getComputedStyle(tabs).display==='none'&&pen.getBoundingClientRect().width>=40&&canvas.getBoundingClientRect().width>0;"
+                +"}finally{if(document.body.classList.contains('focus')!==oldFocus)document.getElementById('focus').click();restoreSnapshot(saved);undo=oldUndo;redo=oldRedo;draw();historyButtons()}})()";
+            assertEquals("true",evaluate(inst,web,sheetFocus));
             // Controlled UI fixture; deliberately not an accuracy test or personal note.
             String script="(()=>{const make=(candidates)=>({candidates,strokes:[{tool:'pen',color:'#223366',width:2,points:[[15,20,0,.5],[28,10,5,.5],[40,30,10,.5],[50,15,20,.5]]}],width:60,height:40});"
                 +"const lines=[make(['Первая строка','Первая строчка']),make(['Цена 15 рублей','Цена 150 рублей']),make(['Третья строка','Третья строчка'])];"
