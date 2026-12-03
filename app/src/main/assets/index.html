@@ -689,8 +689,9 @@ $('inkLanguage').onclick=()=>{
   for(const {base,b} of choices)b.setAttribute('aria-pressed',String(lang.value.toLowerCase().split('-')[0]===base));
   hint.textContent=inkModeHint(mode.value);
  }
- lang.onchange=()=>{mode.value=defaultInkMode(lang.value,note.recognitionMode);refresh()};
- mode.onchange=refresh;refresh();
+ let explicitMode=false;
+ lang.onchange=()=>{if(!explicitMode)mode.value=defaultInkMode(lang.value,note.recognitionMode);refresh()};
+ mode.onchange=()=>{explicitMode=true;refresh()};refresh();
  div.append(el('label','Основные языки'),quick,el('label','Все языки'),lang,el('label','Режим распознавания'),mode,hint,
   el('p',native()?'Рукопись остаётся на устройстве. Для нового языка один раз потребуется загрузка модели.':'В браузере работает редактор; распознавание штрихов доступно в Android.','muted'));
  ask('Распознавание',div,()=>applyInkSettings(note,lang.value,mode.value),'Применить');
