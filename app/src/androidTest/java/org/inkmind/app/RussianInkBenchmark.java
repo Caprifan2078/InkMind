@@ -457,6 +457,9 @@ public class RussianInkBenchmark {
                 +"if(getComputedStyle(extra).display!=='none')return false;"
                 +"more.click();try{return more.getAttribute('aria-expanded')==='true'&&getComputedStyle(extra).display!=='none'&&Array.from(extra.children).every(b=>b.getBoundingClientRect().width>=40)}finally{more.click()}})()";
             assertEquals("true",evaluate(inst,web,notebookToolbar));
+            String mobileFit="(()=>{if(innerWidth>700||innerHeight<560)return true;const bar=document.querySelector('.pagebar'),sheet=canvas.parentElement;"
+                +"return bar.getBoundingClientRect().bottom<=innerHeight+2&&sheet.getBoundingClientRect().height>=150})()";
+            assertEquals("true",evaluate(inst,web,mobileFit));
             // Preserve a real emulator capture of the editor, not just the review dialog.
             android.graphics.Bitmap editorFrame=inst.getUiAutomation().takeScreenshot();
             if(editorFrame!=null){
