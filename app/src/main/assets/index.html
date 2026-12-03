@@ -1212,7 +1212,16 @@ function showReview(done){let div=el('div',undefined,'ink-transcript-review'),fi
 // Only the last 20 UTF-16 units are sent to the SDK; avoid joining all earlier lines.
 // Failed lines must break the context chain; never join text across an unknown gap.
 function recognitionContext(lines,end){let tail='';const column=lines[end]?.column;for(let i=end-1;i>=0&&tail.length<20;i--){if(lines[i].column!==column)break;const part=String(lines[i].candidates?.[0]||'').trim();if(!part||lines[i].error)break;tail=(part+(tail?'\n':'')+tail).slice(-20)}return /^[\uDC00-\uDFFF]/u.test(tail)?tail.slice(1):tail}
-function mergeInkCandidates(primary,secondary){return [...new Set([...primary,...secondary].filter(x=>typeof x==='string'&&x.trim()))].slice(0,10)}
+function mergeInkCandidates(primary,secondary){
+ const seen=new Set(),out=[];
+ for(const list of [primary,secondary])for(const value of list){
+  if(typeof value!=='string')continue;
+  const key=value.normalize('NFC').trim().replace(/[ \t]+/g,' ');
+  if(!key||seen.has(key))continue;
+  seen.add(key);out.push(value);if(out.length===10)return out;
+ }
+ return out;
+}
 function retryInkWithoutContext(mode,context,alreadyRetried,ok,candidates,variant=false){return mode==='careful'&&(!!context||variant)&&!alreadyRetried&&ok}
 // Estimate a line's baseline from substantial strokes; alternate geometry only, never overwrite the manuscript.
 function deskewInk(line){
@@ -1518,7 +1527,7 @@ const AudioCapture = (() => {
       finally { finish(s); }
     }
     async function toggle(target) {
-      if (active) { if (active.phase === 'recording') stop(active); return; }
+      if (active) { if (active.phase === 'recording') stop(active); else if(active.phase==='permission'){const pending=active;finish(pending);notice('Запрос микрофона отменён.');} return; }
       if (!exists(target)) { notice('Сначала откройте страницу.'); return; }
       const s = {target, chunks:[], bytes:0, started:clock(), ended:0, phase:'permission'};
       active = s; phase(s, 'permission');
@@ -1549,7 +1558,7 @@ const audioCapture = AudioCapture.create({
   encode:blob=>new Promise((resolve,reject)=>{let r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(r.error||Error('Не удалось прочитать аудио'));r.onabort=()=>reject(Error('Чтение отменено'));r.readAsDataURL(blob)}),
   exists:t=>!!t?.n&&!!t?.p&&state?.notes.includes(t.n)&&t.n.pages.includes(t.p),
   commit:async(t,clip)=>{t.p.audio.push(clip);markNoteChanged(t.n);if(curPage()===t.p)renderAudio();await save();if(!db||savedRevision!==saveRevision)throw Error('Запись осталась в памяти. Сделайте резервную копию.');},
-  update:phase=>{for(const b of [$('record'),$('recordInk')]){b.disabled=['permission','stopping','saving'].includes(phase);b.textContent=({idle:'● Аудио',permission:'Микрофон…',recording:'■ Стоп',stopping:'Завершение…',saving:'Сохранение…'})[phase];b.setAttribute('aria-pressed',String(phase==='recording'));b.setAttribute('aria-label',phase==='recording'?'Остановить запись аудио':phase==='idle'?'Запись аудио':b.textContent);b.title=b.getAttribute('aria-label');}},
+  update:phase=>{for(const b of [$('record'),$('recordInk')]){b.disabled=['stopping','saving'].includes(phase);b.textContent=({idle:'● Аудио',permission:'Отменить',recording:'■ Стоп',stopping:'Завершение…',saving:'Сохранение…'})[phase];b.setAttribute('aria-pressed',String(phase==='recording'));b.setAttribute('aria-label',phase==='recording'?'Остановить запись аудио':phase==='permission'?'Отменить запрос микрофона':phase==='idle'?'Запись аудио':b.textContent);b.title=b.getAttribute('aria-label');}},
   notice:status
 });
 $('record').onclick=()=>{if(voiceTarget){status('Сначала завершите диктовку.');return}if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){status('Запись недоступна в этой среде.');return}return audioCapture.toggle({n:current(),p:curPage()})};
