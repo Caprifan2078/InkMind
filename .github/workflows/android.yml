@@ -52,6 +52,7 @@ jobs:
           node tests/scale_aware_deskew.test.cjs
           node tests/dictionary_review.test.cjs
           node tests/russian_quality_retry.test.cjs
+          python3 tests/ink_synthetic_curriculum.py
       - name: Native regression tests
         run: |
           mkdir -p /tmp/ink-java
