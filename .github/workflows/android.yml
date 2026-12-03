@@ -21,6 +21,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Core handwriting and review regression
+        run: node tests/ink_careful.test.cjs
       - name: Offline library search regression
         run: node tests/library_search_unicode.test.cjs
       - name: Worksheet and backup regression
