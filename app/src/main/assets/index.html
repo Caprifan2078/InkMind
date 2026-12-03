@@ -1155,6 +1155,8 @@ function personalInkReview(line,lang,onApply){
  const compare=btn('Сверить по моим образцам',()=>{
   try{
    box.replaceChildren(compare,result);
+   const primary=line.candidates?.[line.choice||0]||'';
+   if(primary&&!InkExemplarCore.wordLabel(primary,language)){result.textContent='Выберите отдельное слово для сверки.';return}
    const profile=loadPersonalInk();
    const constrained=candidatePersonalHint(InkExemplarCore,profile,line,language,primary);
    if(!constrained&&!profile.calibration[language]){result.textContent='Нужно больше проверенных слов и успешная локальная калибровка.';return}
