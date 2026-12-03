@@ -452,11 +452,15 @@ public class RussianInkBenchmark {
                 +"return color!==bg&&['graph','practice','wide','music'].every(v=>document.querySelector('#paper option[value='+v+']'))&&document.getElementById('zoomRange').max==='1000'})()";
             assertEquals("true",evaluate(inst,web,compactUi));
             String notebookToolbar="(()=>{const core=document.querySelector('.writing-core'),actions=document.querySelector('.writing-actions'),extra=document.getElementById('writingExtra'),more=document.getElementById('moreInk');"
-                +"if(!core||!actions||!extra||!more||core.children.length!==7||actions.children.length!==5||extra.children.length!==8)return false;"
+                +"if(!core||!actions||!extra||!more||core.children.length!==7||actions.children.length!==6||extra.children.length!==8)return false;"
                 +"const width=document.documentElement.clientWidth;for(const b of [...core.children,...actions.children]){const r=b.getBoundingClientRect();if(r.width<40||r.height<40||r.left<0||r.right>width+1)return false}"
                 +"if(getComputedStyle(extra).display!=='none')return false;"
                 +"more.click();try{return more.getAttribute('aria-expanded')==='true'&&getComputedStyle(extra).display!=='none'&&Array.from(extra.children).every(b=>b.getBoundingClientRect().width>=40)}finally{more.click()}})()";
             assertEquals("true",evaluate(inst,web,notebookToolbar));
+            String languageSettings="(()=>{const b=document.getElementById('inkLanguage'),expected=recognitionSettings(document.getElementById('lang').value,document.getElementById('recognitionMode').value);"
+                +"if(b.textContent!==expected.short||!b.getAttribute('aria-label').includes(expected.tag))return false;"
+                +"b.click();try{const c=document.getElementById('modalContent'),selects=c.querySelectorAll('select');return selects.length===2&&selects[0].value===expected.tag&&selects[1].value===expected.mode}finally{document.getElementById('modal').close()}})()";
+            assertEquals("true",evaluate(inst,web,languageSettings));
             String mobileFit="(()=>{if(innerWidth>700||innerHeight<560)return true;const bar=document.querySelector('.pagebar'),sheet=canvas.parentElement;"
                 +"return bar.getBoundingClientRect().bottom<=innerHeight+2&&sheet.getBoundingClientRect().height>=150})()";
             assertEquals("true",evaluate(inst,web,mobileFit));
