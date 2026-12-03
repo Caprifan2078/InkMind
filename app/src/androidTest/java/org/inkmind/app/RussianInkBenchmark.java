@@ -505,6 +505,8 @@ public class RussianInkBenchmark {
                 +"const content=document.getElementById('modalContent'),area=content.querySelector('textarea');"
                 +"const select=content.querySelector('select[data-ink-review-line=\"1\"]');"
                 +"if(!area||!select)return false;"
+                +"const priority=content.querySelector('.review-priority button'),originals=content.querySelectorAll('details[data-ink-original]'),before=area.value;"
+                +"if(!priority||originals.length!==3)return false;priority.click();if(!originals[1].open||area.value!==before)return false;originals[1].open=false;"
                 +"const actions=content.querySelector('.review-actions');if(!actions||actions.children.length!==2||!actions.children[0].disabled||getComputedStyle(actions.children[0]).display!=='none'||actions.children[1].getBoundingClientRect().height<40)return false;"
                 +"const partial=omitUnrecognizedLines('Цена 150 рублей\\n[не распознано]\\nКонец');if(partial.removed!==1||partial.text!=='Цена 150 рублей\\nКонец')return false;"
                 +"if(getComputedStyle(content.querySelector('.ink-transcript-review')).overflowY!=='visible')return false;"

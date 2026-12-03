@@ -262,7 +262,7 @@ assert.ok(source.includes("el('div',undefined,'ink-transcript-review')"));
 assert.ok(source.includes("el('label',undefined,'review-check')"));
 assert.ok(source.includes('.review-check input[type=checkbox]{width:18px;height:18px;'));
 assert.ok(source.includes('.review-check{display:flex;align-items:center;gap:8px;min-height:44px;'));
-assert.ok(source.includes('card.append(area,actions,details,info,wordReview)'));
+assert.match(source,/card\.append\(area,actions,(?:priority,)?details,info,wordReview\)/,'Review keeps the editor, actions and original details in order');
 assert.ok(source.includes("el('div',undefined,'review-actions')"));
 console.log('PASS: 6 review layout and touch target contracts (actual layout checked separately on Android)');
 
