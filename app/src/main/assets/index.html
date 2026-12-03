@@ -604,7 +604,7 @@ function inkReviewIssues(text,lines){
   const line=lines?.[i],chosen=line?.candidates?.[line.choice||0];
   if(parts[i]!==chosen)continue;
   const ref=inkReviewTokens(chosen),base=inkCriticalSignature(chosen);
-  for(const candidate of (line.candidates||[]).slice(0,5)){
+  for(const candidate of (line.candidates||[]).slice(0,10)){
    if(candidate===chosen)continue;
    const alt=inkReviewTokens(candidate),signature=inkCriticalSignature(candidate),kinds=[];
    if(ref.length!==alt.length)kinds.push('word_count');
@@ -614,16 +614,41 @@ function inkReviewIssues(text,lines){
  }
  return issues;
 }
+// Exact personal rules win. Only unambiguous lowercase rules may be
+// applied as case-preserving suggestions to sentence starts or uppercase.
+function inkDictionaryLookup(rules){
+ const exact=new Map(),folded=new Map(),conflicts=new Set();
+ for(const [a,b] of rules||[]){
+  const tokens=inkReviewTokens(a);
+  if(tokens.length!==1||tokens[0].word!==a||a===b||typeof b!=='string')continue;
+  exact.set(a,b);
+  const key=a.normalize('NFC').toLowerCase(),value=b.normalize('NFC').toLowerCase();
+  if(folded.has(key)&&folded.get(key)!==value)conflicts.add(key);else folded.set(key,value);
+ }
+ return word=>{
+  if(exact.has(word))return exact.get(word);
+  const key=word.normalize('NFC').toLowerCase();
+  if(conflicts.has(key)||!exact.has(key))return null;
+  const target=exact.get(key);
+  if(target!==target.toLowerCase()||inkReviewTokens(target).length!==1||inkReviewTokens(target)[0].word!==target)return null;
+  const upper=word.toUpperCase(),lower=word.toLowerCase();
+  if(word===upper&&word!==lower)return target.toUpperCase();
+  const chars=Array.from(word),first=chars[0];
+  if(first&&first===first.toUpperCase()&&first!==first.toLowerCase()&&chars.slice(1).join('')===chars.slice(1).join('').toLowerCase()){
+   const out=Array.from(target);return out[0].toUpperCase()+out.slice(1).join('');
+  }
+  return null;
+ };
+}
 function inkReviewMarks(text,lines,rules){
- const result=[],parts=String(text).split('\n'),known=new Map();
- for(const [a,b] of rules||[])if(inkReviewTokens(a).length===1&&inkReviewTokens(a)[0].word===a&&a!==b)known.set(a,b);
+ const result=[],parts=String(text).split('\n'),suggest=inkDictionaryLookup(rules);
  let offset=0;
  for(let i=0;i<parts.length;i++){
   const part=parts[i],words=inkReviewTokens(part),line=lines?.[i],chosen=line?.candidates?.[line.choice||0],flags=new Map();
-  for(let j=0;j<words.length;j++){let w=words[j];if(known.has(w.word))flags.set(j,{kind:'spelling',options:[known.get(w.word)]})}
+  for(let j=0;j<words.length;j++){let w=words[j],option=suggest(w.word);if(option&&option!==w.word)flags.set(j,{kind:'spelling',options:[option]})}
   // Do not attach stale alternative positions to manually changed text.
   if(part===chosen&&words.length<=128){
-   for(const candidate of (line.candidates||[]).slice(0,4)){
+   for(const candidate of (line.candidates||[]).slice(0,10)){
     if(candidate===chosen)continue;const alt=inkReviewTokens(candidate);
     const aligned=inkReviewAlign(words,alt);
     if(!aligned||aligned.ambiguous||aligned.distance>Math.max(1,Math.ceil(words.length*.35)))continue;
