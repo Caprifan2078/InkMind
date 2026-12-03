@@ -310,7 +310,11 @@ assert.ok(api.segmentInk([p(20,0),p(440,500)],'columns',800).every(x=>x.layoutWa
 assert.equal(api.recognitionContext([{column:1,candidates:['первая']},{column:2,candidates:['вторая']}],1),'');
 assert.equal(api.recognitionContext([{column:1,candidates:['первая']},{column:2,candidates:['вторая']},{column:2}],2),'вторая');
 assert.ok(source.includes('value="columns"'));
-assert.ok(source.includes("['page','careful','columns']"));
+const modePolicy=vm.runInNewContext(range('function defaultInkMode(', 'function nextRecognition(')+'\ndefaultInkMode');
+for(const mode of ['lines','page','careful','columns'])assert.equal(modePolicy('ru',mode),mode);
+assert.equal(modePolicy('ru',undefined),'careful');
+assert.equal(modePolicy('en-US',undefined),'lines');
+assert.ok(source.includes('defaultInkMode(tag,n.recognitionMode)'));
 console.log('PASS: 13 explicit column segmentation and context isolation checks');
 
 assert.ok(source.includes("$('recognitionMode').value==='columns'?'columns':'lines'"));
