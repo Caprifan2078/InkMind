@@ -1,0 +1,97 @@
+name: InkMind OCR diagnostic research
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ['tests/ink_raster_diagnostics.py', '.github/workflows/ocr-diagnostics.yml']
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  raster-ocr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [ru, en]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fetch only public word and isolated letter traces (pinned revision)
+        if: matrix.language == 'ru'
+        uses: actions/checkout@v4
+        with:
+          repository: Skvayzer/russian_handwritings_tracked
+          ref: c6629026b1fdef51fd08e3d2fddffd82f97e60a5
+          path: _tracked_words
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /w_*/extra/съешь
+            /w_*/extra/съешь_times
+            /w_*/extra/cъешь
+            /w_*/extra/cъешь_times
+            /w_*/extra/ещё
+            /w_*/extra/ещё_times
+            /w_*/extra/этих
+            /w_*/extra/этих_times
+            /w_*/extra/мягких
+            /w_*/extra/мягких_times
+            /w_*/extra/французских
+            /w_*/extra/французских_times
+            /w_*/extra/булок
+            /w_*/extra/булок_times
+            /w_*/extra/да
+            /w_*/extra/да_times
+            /w_*/extra/выпей
+            /w_*/extra/выпей_times
+            /w_*/extra/чаю
+            /w_*/extra/чаю_times
+      - name: Fetch English research evaluation words
+        if: matrix.language == 'en'
+        uses: actions/checkout@v4
+        with:
+          repository: cwiep/gw-online-dataset
+          ref: dedfc7f6b44cd7a203fd04de8d4d4d406f8eb11c
+          path: _gw_english
+          persist-credentials: false
+      - name: Install raster test dependency
+        run: python3 -m pip install --disable-pip-version-check Pillow==11.3.0
+      - name: Validate geometry and metrics
+        run: |
+          python3 tests/ink_raster_ocr.py --selftest
+          python3 tests/ink_raster_diagnostics.py --selftest
+          test -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf || (sudo apt-get update && sudo apt-get install -y fonts-dejavu-core)
+      - name: Prepare real trajectories (local only)
+        shell: bash
+        env:
+          LANG_CODE: ${{ matrix.language }}
+        run: |
+          set -euo pipefail
+          if [ "$LANG_CODE" = ru ]; then
+            python3 tests/import_tracked_words.py _tracked_words /tmp/ink.jsonl
+          else
+            python3 tests/import_gw_english.py --source _gw_english --output /tmp/ink.jsonl --research-only
+          fi
+          test -s /tmp/ink.jsonl
+      - name: Install pinned OCR CPU runtime
+        run: |
+          python3 -m pip install --disable-pip-version-check paddlepaddle==3.2.0
+          python3 -m pip install --disable-pip-version-check paddleocr==3.3.1 paddlex==3.3.10
+      - name: Evaluate pretrained image recognition locally
+        env:
+          LANG_CODE: ${{ matrix.language }}
+          FLAGS_use_mkldnn: '0'
+          OMP_NUM_THREADS: '2'
+        run: python3 tests/ink_raster_diagnostics.py --corpus /tmp/ink.jsonl --language "$LANG_CODE" --limit 128 --research-only --output "raster-research/$LANG_CODE.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: raster-diagnostics-${{ matrix.language }}-aggregate
+          path: raster-research/*.json
+          if-no-files-found: warn
