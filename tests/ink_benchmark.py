@@ -124,6 +124,54 @@ def diagnostics(rows,predictions):
               scope="Top5 is a lower bound when candidate lists are missing, not automatic accuracy; ё-optional is supplementary")
     return report
 
+def paired_recognition(rows,predictions):
+    """Fixed diagnostic only: same human IDs, no label-based candidate selection.
+    Separately measure rank fusion and oracle coverage. No automatic deployment.
+    """
+    modes=("denseGeometry","localWritingArea")
+    out={}
+    for mode in modes:
+        c=collections.Counter()
+        for key,row in rows.items():
+            if row["kind"]!="human":
+                continue
+            c["human_samples"]+=1
+            base=predictions.get(key,{})
+            alt=base.get("variants",{}).get(mode,{})
+            if any("error" in p or not isinstance(p.get("prediction"),str) for p in (base,alt)):
+                c["missing_pairs"]+=1
+                continue
+            ref=tuple(words(row["text"],row.get("language","ru")))
+            a=tuple(prediction_words(base["prediction"]))
+            b=tuple(prediction_words(alt["prediction"]))
+            c["paired_samples"]+=1
+            c["baseline_correct"]+=a==ref
+            c["alternate_correct"]+=b==ref
+            c["alternate_fixed"]+=a!=ref and b==ref
+            c["alternate_harmed"]+=a==ref and b!=ref
+            scores={}
+            for p in (base,alt):
+                seen=set()
+                for text in p.get("candidates",[p["prediction"]])[:5]:
+                    candidate=tuple(prediction_words(text))
+                    if not candidate or candidate in seen:
+                        continue
+                    seen.add(candidate)
+                    scores[candidate]=scores.get(candidate,0)+1/len(seen)
+            # Dict insertion order is deterministic; baseline wins exact ties.
+            fusion=max(scores,key=scores.get) if scores else ()
+            c["fusion_correct"]+=fusion==ref
+            c["fusion_fixed"]+=fusion==ref and a!=ref
+            c["fusion_harmed"]+=fusion!=ref and a==ref
+            c["candidate_union_oracle"]+=ref in scores
+        n=c["paired_samples"]
+        if n:
+            out[mode]=dict(c,baseline_rate=c["baseline_correct"]/n,
+                alternate_rate=c["alternate_correct"]/n,fusion_rate=c["fusion_correct"]/n,
+                union_oracle_rate=c["candidate_union_oracle"]/n,
+                scope="Exploratory paired human rows, not unseen-writer validation; oracle is NOT automatic accuracy.")
+    return out
+
 def selftest():
     assert align(["а","б"],["а","в"])==(1,0,0)
     assert align(["а","б"],["а"])==(0,1,0)
@@ -154,6 +202,11 @@ def selftest():
     assert diagnostics(tiny,{})["baseline"]["unprocessed_samples"]==1
     assert diagnostics(tiny,{"x":{"prediction":"мама"}})["baseline"]["candidate_list_coverage"]==0
     assert d["baseline"]["candidate_list_coverage"]==1
+    paired=paired_recognition(tiny,{"x":{"prediction":"рама","candidates":["рама","мама"],"variants":{"denseGeometry":{"prediction":"мама","candidates":["мама","рама"]}}}})["denseGeometry"]
+    assert paired["paired_samples"]==1 and paired["alternate_fixed"]==1 and paired["candidate_union_oracle"]==1
+    assert paired["fusion_correct"]==0 and paired["baseline_correct"]==0  # ties preserve baseline
+    assert paired_recognition(tiny,{})=={}
+    assert paired_recognition({"x":dict(tiny["x"],kind="synthetic")},{"x":{"prediction":"мама","variants":{"denseGeometry":{"prediction":"мама"}}}})=={}
     print(json.dumps(result,ensure_ascii=False))
 
 if __name__=="__main__":
@@ -171,5 +224,6 @@ if __name__=="__main__":
             preds=load(a.predictions)
             result=score(rows,preds)
             result["diagnostics"]=diagnostics(rows,preds)
+            result["paired_diagnostics"]=paired_recognition(rows,preds)
             print(json.dumps(result,ensure_ascii=False,indent=2))
         else: print("Corpus validated:",a.expected)
