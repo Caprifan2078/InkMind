@@ -1876,23 +1876,68 @@ $('recognitionQuality').onclick=()=>{
  div.append(btn('Измерить',evaluate,'primary'),btn('Скачать результат JSONL',()=>{try{result();let record={language:h.lang,style:style.value,reference:reference.value,prediction,accepted,at:h.at,engine:'ML Kit Digital Ink (сохранённая история)',sampleId:p.id};download(new Blob([JSON.stringify(record)+'\n'],{type:'application/jsonl;charset=utf-8'}),'InkMind-recognition.jsonl')}catch(e){out.textContent=e.message}}));ask('Проверка точности CER / WER',div,()=>true,'Закрыть');
 };
 // A real SDK-only benchmark. Reference is used only after the SDK responds.
+// BEGIN LIVE MODE COMPARISON
+function liveBenchmarkModes(mode){
+ if(mode==='compare')return ['lines','careful','page'];
+ if(['lines','careful','page','columns'].includes(mode))return [mode];
+ throw Error('Неизвестный режим теста.');
+}
+function liveBenchmarkPlan(page,lang,mode,width,copy,range){
+ if(!page||!inkBudget(page.strokes,100000,10000).ok)throw Error('Для сравнения выберите лист до 100 000 точек и 10 000 штрихов.');
+ const snapshot={id:page.id,text:'',strokes:page.strokes.filter(s=>s.tool==='pen'&&s.points?.length).map(copy)};
+ const runs=liveBenchmarkModes(mode).map(m=>{
+  const plan=range([snapshot],0,0,m,()=>width);
+  if(!plan.ok||!plan.items.length)throw Error('Режим '+m+': разделите рукопись на меньшие листы.');
+  return {lang,mode:m,items:plan.items,index:0,line:0,total:plan.lines,completed:0};
+ });
+ return runs;
+}
+function liveBenchmarkRecord(done,truth,style,author){
+ try{return QualityCore.benchmarkRecord(done,truth,style,done.mode,author)}
+ catch(e){
+  const item=done.items[0],lines=item.lines;
+  return {schema:2,language:done.lang,style,mode:done.mode,writer:author,reference:truth,
+   prediction:lines.map(l=>l.candidates?.[0]||'').join('\n'),sampleId:item.id,
+   status:'unscored',failedLines:lines.filter(l=>!l.candidates?.length).length,totalLines:lines.length,
+   elapsedMs:Math.round(Math.max(0,performance.now()-done.started)),metricError:e.message,at:new Date().toISOString(),engine:'ML Kit Digital Ink'};
+ }
+}
+// END LIVE MODE COMPARISON
 $('liveBenchmark').onclick=()=>{
  if(!native()){status('Живой тест доступен в Android с загруженной моделью.');return}
- if(batch||!curPage()?.strokes.some(s=>s.tool==='pen'&&s.points.length)){status('Откройте рукописный лист, завершите текущее распознавание.');return}
+ if(batch||drawing||!curPage()?.strokes.some(s=>s.tool==='pen'&&s.points.length)){status('Откройте рукописный лист, завершите текущее действие.');return}
  const target=curPage(), div=el('div'),reference=el('textarea'),writer=el('input'),style=el('select'),mode=el('select');
  reference.placeholder='Независимый эталон, до 4000 символов';reference.maxLength=4000;reference.spellcheck=false;writer.placeholder='Псевдоним автора (необязательно)';writer.maxLength=80;
  style.append(new Option('Пропись','cursive'),new Option('Печатные от руки','print'),new Option('Смешанный','mixed'),new Option('Неразборчивый','difficult'));
- mode.append(new Option('По строкам','lines'),new Option('Сложный почерк','careful'),new Option('Целая страница','page'));
- div.append(el('p','Запишите обычный текст от руки. Введите независимую расшифровку. Она не передаётся модели. Тест не меняет лекцию, не применяет словарь и не исключает нераспознанные строки.','muted'),el('label','Эталон'),reference,el('label','Автор'),writer,el('label','Стиль'),style,el('label','Режим'),mode);
+ mode.append(new Option('По строкам','lines'),new Option('Сложный почерк','careful'),new Option('Целая страница','page'),new Option('Две колонки','columns'),new Option('Сравнить три режима','compare'));
+ mode.value=defaultInkMode($('lang').value,$('recognitionMode').value);
+ div.append(el('p','Запишите обычный текст от руки. Введите независимую расшифровку. Она не передаётся модели. Три режима сравниваются на одном снимке штрихов, без изменений лекции и без словаря. Пропущенные строки учитываются в ошибках.','muted'),el('label','Эталон'),reference,el('label','Автор'),writer,el('label','Стиль'),style,el('label','Режим'),mode);
  div.append(btn('Сохранить образец в корпус JSONL',()=>{try{if(curPage()!==target)throw Error('Страница изменилась');let sample=CorpusCore.capture(target,$('lang').value,reference.value,pageSize(target).w,writer.value.trim(),style.value,uid());download(new Blob([JSON.stringify(sample)+'\n'],{type:'application/jsonl;charset=utf-8'}),'InkMind-ink-sample.jsonl');status('Образец содержит исходную рукопись и эталон. Храните его локально.')}catch(e){status(e.message)}}));
  ask('Живой тест ML Kit',div,()=>{
-  const truth=reference.value, author=writer.value.trim(), selected=mode.value, handwritingStyle=style.value;
-  if(curPage()!==target||batch)return false;
-  try{QualityCore.metrics(truth,'')}catch(e){status(e.message);return false}
-  // Wait for this dialog to close before displaying the result, including immediate failures.
-  setTimeout(()=>{if(curPage()!==target||batch)return;startRecognition(false,{mode:selected,onDone:done=>{
-   let result=el('div');try{let record=QualityCore.benchmarkRecord(done,truth,handwritingStyle,selected,author);result.append(el('p',`CER ${(100*record.metrics.CER).toFixed(2)}% · WER ${(100*record.metrics.WER).toFixed(2)}%`),el('p',`Не распознано строк: ${record.failedLines}/${record.totalLines} · ${record.elapsedMs} мс · ${record.status}`),el('label','Ответ движка'),el('pre',record.prediction||'(пусто)'),btn('Скачать результат JSONL',()=>download(new Blob([JSON.stringify(record)+'\n'],{type:'application/jsonl;charset=utf-8'}),'InkMind-live-benchmark.jsonl')))}catch(e){result.append(el('p',e.message))}ask('Результат живого теста',result,()=>true,'Закрыть');
-  }})},0);return true;
+  const truth=reference.value,author=writer.value.trim(),handwritingStyle=style.value;
+  if(curPage()!==target||batch||drawing)return false;
+  let runs;try{QualityCore.metrics(truth,'');runs=liveBenchmarkPlan(target,$('lang').value,mode.value,pageSize(target).w,clone,recognitionRange)}catch(e){status(e.message);return false}
+  const records=[];let index=0,finished=false;
+  const finish=()=>{
+   if(finished)return;finished=true;
+   const result=el('div'),labels={lines:'По строкам',careful:'Точный',page:'Целый лист',columns:'Колонки'};
+   result.append(el('p','Завершено '+records.length+' из '+runs.length+' режимов. CER — доля ошибок символов, WER — доля ошибок слов, включая лишние слова. Чем меньше, тем лучше. Показатели относятся только к этому образцу.','muted'));
+   for(const record of records){
+    const card=el('section',undefined,'reviewcard');card.append(el('strong',labels[record.mode]||record.mode));
+    card.append(el('p',record.metrics?'CER '+(100*record.metrics.CER).toFixed(2)+'% · WER '+(100*record.metrics.WER).toFixed(2)+'% · '+record.metrics.wordErrors+' ошибок / '+record.metrics.words+' эталонных слов':record.metricError||'Нет оценки'),el('p','Не распознано фрагментов: '+record.failedLines+'/'+record.totalLines+' · '+record.elapsedMs+' мс (с подготовкой модели)','muted'),el('pre',record.prediction||'(пусто)'));result.append(card);
+   }
+   if(records.length)result.append(btn('Скачать результаты JSONL',()=>download(new Blob([records.map(x=>JSON.stringify(x)).join('\n')+'\n'],{type:'application/jsonl;charset=utf-8'}),'InkMind-live-benchmark.jsonl')));
+   const show=()=>ask('Результат живого теста',result,()=>true,'Закрыть');
+   if($('modal').open)$('modal').addEventListener('close',show,{once:true});else show();
+  };
+  const step=()=>{
+   if(finished)return;
+   if(index>=runs.length||batch||drawing){finish();return}
+   const run=runs[index++];run.started=performance.now();
+   run.onDone=done=>{if(finished||done!==run)return;records.push(liveBenchmarkRecord(done,truth,handwritingStyle,author));setTimeout(step,0)};
+   run.onCancel=finish;batch=run;recognitionButtons(true);prepareRecognitionModel();
+  };
+  setTimeout(step,0);return true;
  },'Запустить тест');
 };
 // END QUALITY MODULES
