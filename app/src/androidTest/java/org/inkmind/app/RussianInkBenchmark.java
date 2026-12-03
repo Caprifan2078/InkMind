@@ -393,6 +393,11 @@ public class RussianInkBenchmark {
                 +"const color=getComputedStyle(tab).color,bg=getComputedStyle(tab).backgroundColor;document.body.classList.toggle('dark',dark);"
                 +"return color!==bg&&['graph','practice','wide','music'].every(v=>document.querySelector('#paper option[value='+v+']'))&&document.getElementById('zoomRange').max==='1000'})()";
             assertEquals("true",evaluate(inst,web,compactUi));
+            String directRecognition="(()=>{const panel=document.getElementById('inkRecognitionStatus'),message=document.getElementById('inkRecognitionMessage');"
+                +"try{recognitionButtons(true);status('Строка 2 из 4');"
+                +"return !panel.hidden&&message.textContent==='Строка 2 из 4'&&document.getElementById('inkRecognitionStop').getBoundingClientRect().height>=40;"
+                +"}finally{recognitionButtons(false)}})()";
+            assertEquals("true",evaluate(inst,web,directRecognition));
             String zoomDetail="(()=>{const z=zoom,q=qualityMode,box=canvas.parentElement,l=box.scrollLeft,t=box.scrollTop;"
                 +"try{qualityMode='auto';setZoom(10);box.scrollLeft=0;box.scrollTop=0;drawDetail();"
                 +"const c=detailCanvas;if(!c||c.hidden||c.width*c.height>2000000||getComputedStyle(c).pointerEvents!=='none')return false;"
