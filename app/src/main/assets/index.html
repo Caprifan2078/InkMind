@@ -1193,6 +1193,27 @@ function openInkPractice(){
  ask('Тренировка почерка',div,()=>true,'Закрыть');
 }
 $('inkPractice').onclick=openInkPractice;
+// BEGIN TRAINING REVIEW GUARD
+function trainingPreviewGate(){
+ let active=null;
+ return {
+  open(owner,release){if(active?.owner===owner)return;const previous=active;active={owner,release};previous?.release()},
+  close(owner){if(active?.owner===owner)active=null},
+  dispose(){const previous=active;active=null;previous?.release()}
+ };
+}
+function bindTrainingVerification(entries,settings,consent,progress){
+ const refresh=()=>{
+  // Verification belongs to the exact labels and settings the author checked.
+  consent.checked=false;
+  const count=entries.filter(e=>e.input.value.trim()).length;
+  progress.textContent='Заполнено строк: '+count+' из '+entries.length+'. После изменений подтвердите сверку заново.';
+ };
+ for(const {input} of entries)input.oninput=refresh;
+ for(const control of settings){control.oninput=refresh;control.onchange=refresh}
+ refresh();
+}
+// END TRAINING REVIEW GUARD
 function openTrainingExport(){
  const p=curPage();if(!p||drawing||batch)return;
  if(!inkBudget(p.strokes,100000,10000).ok){status('Слишком много точек для экспорта обучающих образцов. Разделите страницу.');return}
@@ -1208,32 +1229,35 @@ function openTrainingExport(){
  writer.placeholder='Например, writer_01';writer.maxLength=48;writer.autocomplete='off';
  try{writer.value=localStorage.getItem('inkmind-training-writer')||'writer_'+uid().replace(/[^a-zA-Z0-9_-]/g,'').slice(0,12)}catch{writer.value='writer_'+uid().replace(/[^a-zA-Z0-9_-]/g,'').slice(0,12)}
  div.append(el('p','Создайте проверенный набор для обучения: прочитайте оригинальную рукопись и вручную введите точный текст. Пустые строки не экспортируются. Не включайте личные или чужие конфиденциальные данные. Файл остаётся на устройстве до вашего решения о передаче.','muted'),el('label','Язык'),language,el('label','Стиль почерка'),style,el('label','Анонимный код автора (одинаковый для одного автора)'),writer);
- const entries=[],holder=el('div');holder.style.maxHeight='48vh';holder.style.overflow='auto';
+ const entries=[],holder=el('div'),previewGate=trainingPreviewGate();holder.style.maxHeight='48vh';holder.style.overflow='auto';
  samples.forEach((line,i)=>{
   const card=el('div',undefined,'reviewcard'),input=el('textarea');input.placeholder=(line.column?'Колонка '+line.column+' · ':'')+'Точный текст строки '+(i+1)+' — вручную';input.maxLength=4000;input.spellcheck=false;input.rows=2;
   const show=el('details');show.append(el('summary','Строка '+(i+1)+' · показать оригинал'));
   let preview=null;
+  const release=()=>{if(preview){preview.width=1;preview.height=1;preview.remove();preview=null}show.open=false;previewGate.close(show)};
   show.ontoggle=()=>{
-   if(!show.open){if(preview){preview.width=1;preview.height=1;preview.remove();preview=null}return}
+   if(!show.open){release();return}
    if(preview)return;
+   previewGate.open(show,release);
    try{
     const row=verifiedInkSample(line,'sample','en','unknown','preview','preview');
     preview=el('canvas');const scale=Math.min(2,900/row.width,280/row.height);preview.width=Math.max(1,Math.ceil(row.width*scale));preview.height=Math.max(1,Math.ceil(row.height*scale));preview.style.width='100%';preview.style.height='auto';preview.style.background='#fffef9';
     const ctx=preview.getContext('2d');ctx.setTransform(scale,0,0,scale,0,0);ctx.fillStyle='#fffef9';ctx.fillRect(0,0,row.width,row.height);ctx.strokeStyle='#233f83';ctx.fillStyle='#233f83';ctx.lineWidth=1.6;ctx.lineCap='round';ctx.lineJoin='round';
     for(const points of row.strokes){if(points.length===1){ctx.beginPath();ctx.arc(points[0][0],points[0][1],.8,0,Math.PI*2);ctx.fill();continue}ctx.beginPath();ctx.moveTo(points[0][0],points[0][1]);for(const pt of points.slice(1))ctx.lineTo(pt[0],pt[1]);ctx.stroke()}
     show.append(preview);
-   }catch(e){status(e.message)}
+   }catch(e){release();status(e.message)}
   };
   card.append(show,input);holder.append(card);entries.push({line,input});
  });
  const consent=el('input');consent.type='checkbox';const label=el('label');label.append(consent,document.createTextNode(' Я сверил введённые строки с оригиналом и разрешаю сохранить выбранные образцы локально.'));
- div.append(holder,label,el('p','Для личной модели вводите по одному слову на строку. Нужны повторные написания разных слов. Локальная память не шифруется; не добавляйте конфиденциальные сведения.','muted'),btn('Обучить личную модель',()=>{
+ const progress=el('p',undefined,'muted');progress.setAttribute('aria-live','polite');bindTrainingVerification(entries,[language,style,writer],consent,progress);
+ div.append(holder,progress,label,el('p','Для личной модели вводите по одному слову на строку. Нужны повторные написания разных слов. Локальная память не шифруется; не добавляйте конфиденциальные сведения.','muted'),btn('Обучить личную модель',()=>{
   try{
    if(!consent.checked)throw Error('Подтвердите проверку текста.');
    const rows=entries.filter(e=>e.input.value.trim()).map(e=>verifiedInkSample(e.line,e.input.value,language.value,style.value,writer.value.trim(),uid()));
    if(!rows.length)throw Error('Введите проверенные слова.');
    const learned=InkExemplarCore.learnPersonal(loadPersonalInk(),rows,language.value);
-   if(learned.added)localStorage.setItem(personalInkKey,JSON.stringify(learned.profile));
+   if(learned.added){localStorage.setItem(personalInkKey,JSON.stringify(learned.profile));try{localStorage.setItem('inkmind-training-writer',writer.value.trim())}catch{}}
    const message='Добавлено: '+learned.added+'; всего: '+learned.total+'; дубликаты: '+learned.duplicates+'; конфликтующие: '+learned.conflicts+'; пропущены: '+learned.skipped+'. '+(learned.calibrated?'Калибровка пройдена; доступны ручные подсказки.':'Подсказки ещё выключены — нужно больше разных подтверждённых написаний.');
    status(message);alert(message);
   }catch(e){status(e.message);alert(e.message)}
@@ -1251,6 +1275,7 @@ function openTrainingExport(){
    return true;
   }catch(e){status(e.message);return false}
  },'Экспортировать локально');
+ $('modal').addEventListener('close',()=>previewGate.dispose(),{once:true});
 }
 $('trainingExport').onclick=openTrainingExport;
 function reviewOriginalLine(line,number){
