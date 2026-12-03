@@ -252,7 +252,35 @@ const InkGeometry = (() => {
       const pts=s.points;for(let i=0;i<pts.length;i++){if(stats)stats.segments++;if(distance2(a,b,pts[i-1]||pts[i],pts[i])<r*r)return false;}return true;
     });
   }
-  return {erase,distance2};
+  // Sweep a coalesced pointer event in one pass over the page. Preserve the
+  // same per-segment hit test and marker filtering as single-point erasing.
+  function erasePath(strokes,path,markerOnly=false,stats=null){
+    if(!path.length||!strokes.length)return strokes;
+    const segments=[];let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+    for(let i=0;i<path.length;i++){
+      const a=path[i?i-1:0],b=path[i];
+      if(i===0&&path.length>1)continue;
+      const l=Math.min(a[0],b[0]),r=Math.max(a[0],b[0]),t=Math.min(a[1],b[1]),d=Math.max(a[1],b[1]);
+      segments.push({a,b,l,r,t,d});x0=Math.min(x0,l);y0=Math.min(y0,t);x1=Math.max(x1,r);y1=Math.max(y1,d);
+    }
+    const survivors=strokes.filter(s=>{
+      if(stats)stats.scanned=(stats.scanned||0)+1;
+      if(markerOnly&&s.tool!=='marker')return true;
+      const radius=12+s.width,box=bounds(s);
+      if(box.x1<x0-radius||box.x0>x1+radius||box.y1<y0-radius||box.y0>y1+radius)return true;
+      for(const q of segments){
+        if(box.x1<q.l-radius||box.x0>q.r+radius||box.y1<q.t-radius||box.y0>q.d+radius)continue;
+        if(stats)stats.candidates=(stats.candidates||0)+1;
+        const pts=s.points;for(let i=0;i<pts.length;i++){
+          if(stats)stats.segments=(stats.segments||0)+1;
+          if(distance2(q.a,q.b,pts[i-1]||pts[i],pts[i])<radius*radius)return false;
+        }
+      }
+      return true;
+    });
+    return survivors.length===strokes.length?strokes:survivors;
+  }
+  return {erase,erasePath,distance2};
 })();
 // END INK GEOMETRY
 // BEGIN SELECTION CORE
@@ -291,7 +319,13 @@ const SelectionCore=(()=>{
 })();
 // END SELECTION CORE
 function isEraser(t){return t==='eraser'||t==='markerErase'}
-function erase(p){if(!drawing||drawing.page!==curPage())return;let a=drawing.erasedStrokes||drawing.page.strokes,b=InkGeometry.erase(a,drawing.lastErase||p,p,tool==='markerErase');drawing.lastErase=p;if(b.length!==a.length)drawing.erasedStrokes=b}
+function erasePoints(points){
+ if(!drawing||drawing.page!==curPage()||!points.length)return;
+ const a=drawing.erasedStrokes||drawing.page.strokes,path=drawing.lastErase?[drawing.lastErase,...points]:points;
+ const b=InkGeometry.erasePath(a,path,tool==='markerErase');
+ drawing.lastErase=points[points.length-1];if(b.length!==a.length)drawing.erasedStrokes=b;
+}
+function erase(p){erasePoints([p])}
 function pushHistory(before){undo.push(before);if(undo.length>30)undo.shift();redo=[];historyButtons()}function historyButtons(){$('undo').disabled=!undo.length;$('redo').disabled=!redo.length}
 function shapeCanCommit(start,end,kind){
  const dx=Math.abs(end[0]-start[0]),dy=Math.abs(end[1]-start[1]);
@@ -318,7 +352,7 @@ function lineEndpoints(o){
 function canAddObject(p){return (p.objects||[]).length<500}
 
 canvas.onpointerdown=e=>{if(replayPointer(e))return;if(!displayInk.pen||!displayInk.marker||!displayInk.objects){status("Включите все слои, чтобы редактировать лист.");return}if(!curPage()||drawing||panning||!displayInk.pen||!displayInk.marker||!displayInk.objects||e.button!==0||($('penOnly').checked&&e.pointerType!=='pen'))return;e.preventDefault();canvas.setPointerCapture(e.pointerId);let p=coords(e);drawing={id:e.pointerId,before:snapshot(),start:p,page:curPage()};if(tool==='select'&&!shapePlacement){drawing.selection=inkSelection&&inside(p,inkSelection.bounds)?'move':selectionMode;drawing.end=p;if(drawing.selection!=='move'){inkSelection=null;if(drawing.selection==='lasso')drawing.polygon=[p]}}else if(shapePlacement){drawing.shape=shapeAt(p,p,shapePlacement)}else{drawing.s={tool,color,width:+$('width').value,points:[p]};if(isEraser(tool))erase(p)}draw()};
-canvas.onpointermove=e=>{if(drawing?.id!==e.pointerId)return;let events=e.getCoalescedEvents?.()||[];if(!events.length)events=[e];let rect=canvas.getBoundingClientRect(),size=pageSize(curPage());for(let ev of events){let p=coords(ev,rect,size);if(drawing.selection){drawing.end=p;if(drawing.selection==='lasso')drawing.polygon=SelectionCore.addPoint(drawing.polygon,p)}else if(drawing.shape){drawing.shape=shapeAt(drawing.start,p,shapePlacement)}else if(isEraser(tool))erase(p);else drawing.s.points.push(p)}scheduleDraw()};
+canvas.onpointermove=e=>{if(drawing?.id!==e.pointerId)return;let events=e.getCoalescedEvents?.()||[];if(!events.length)events=[e];let rect=canvas.getBoundingClientRect(),size=pageSize(curPage());if(!drawing.selection&&!drawing.shape&&isEraser(tool)){erasePoints(events.map(ev=>coords(ev,rect,size)));scheduleDraw();return}for(let ev of events){let p=coords(ev,rect,size);if(drawing.selection){drawing.end=p;if(drawing.selection==='lasso')drawing.polygon=SelectionCore.addPoint(drawing.polygon,p)}else if(drawing.shape){drawing.shape=shapeAt(drawing.start,p,shapePlacement)}else if(isEraser(tool))erase(p);else drawing.s.points.push(p)}scheduleDraw()};
 function cancelActiveInk(){if(!drawing)return;drawing=null;invalidate()}
 function finish(e,cancel=false){if(drawing?.id!==e.pointerId)return;let d=drawing;if(!cancel&&!d.selection&&!d.shape&&isEraser(tool))erase(coords(e));drawing=null;if(cancel){invalidate();draw();return}let p=curPage();if(d.selection){completeSelection(d,coords(e));draw();return}if(d.shape){let o=shapeAt(d.start,coords(e),shapePlacement);if(shapeCanCommit(d.start,coords(e),shapePlacement)&&canAddObject(p)){p.objects=[...objects(p),o];pushHistory(d.before);changed();status('Фигура добавлена.')}else status(canAddObject(p)?'Фигура слишком мала.':'Достигнут предел 500 объектов на листе.');shapePlacement=null;$('placementHint').classList.add('hidden')}else if(!isEraser(tool)){d.s.points.push(coords(e));appendPen(p,d.s);pushHistory(d.before);changed()}else if(d.erasedStrokes&&d.erasedStrokes.length!==p.strokes.length){p.strokes=d.erasedStrokes;pushHistory(d.before);changed()}draw()}
 canvas.onpointerup=e=>finish(e);canvas.onpointercancel=e=>finish(e,true);canvas.onlostpointercapture=e=>{if(drawing?.id===e.pointerId)finish(e,true)};
