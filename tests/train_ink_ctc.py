@@ -18,6 +18,7 @@ from ink_benchmark import load, align
 from ink_ctc_decode import prefix_beam
 from ink_training_integrity import geometry_key, deduplicate
 from ink_synthetic_curriculum import curriculum
+from ink_geometry_features import geometry_features
 
 ALPHABETS={"ru":" абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
            "en":" abcdefghijklmnopqrstuvwxyz"}
@@ -49,7 +50,9 @@ def sample_indices(strokes, budget=STEPS):
     assert len(result)==budget
     return result
 
-def encode(row):
+def encode(row,sampling="indices"):
+    if sampling=="arc":return torch.tensor(geometry_features(row,STEPS),dtype=torch.float32)
+    if sampling!="indices":raise ValueError("Invalid sampling mode")
     # Sampling never interpolates across pen-up boundaries or drops detached dots.
     strokes=row["strokes"]
     pts=[(float(x),float(y),int(t)) for stroke in strokes for x,y,t in stroke]
@@ -125,9 +128,9 @@ def partition(rows,unseen_words=False):
     assert not (groups[0]&groups[1] or groups[0]&groups[2] or groups[1]&groups[2]), "Geometry leakage"
     return train,validation,testing,sorted(held)
 
-def tensors(rows,alphabet):
+def tensors(rows,alphabet,sampling="indices"):
     lookup={c:i+1 for i,c in enumerate(alphabet)}
-    x=torch.stack([encode(r) for r in rows])
+    x=torch.stack([encode(r,sampling) for r in rows])
     labels=[torch.tensor([lookup[c] for c in normalize(r["text"])],dtype=torch.long) for r in rows]
     return x,labels
 
@@ -186,10 +189,10 @@ def score_transcripts(rows,predictions):
                 per_writer=writers,macro_writer_exact_accuracy=sum(w["exact_accuracy"] for w in writers.values())/len(writers),
                 scope="Lowercase alphabet; raw prediction exact/CER, split word WER; not case, numeral, or punctuation accuracy")
 
-def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,character_epochs,synthetic_count=0,synthetic_epochs=3,synthetic_replay_weight=0.):
+def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,character_epochs,synthetic_count=0,synthetic_epochs=3,synthetic_replay_weight=0.,sampling="indices"):
     torch.manual_seed(SEED);random.seed(SEED)
     train,val,test,held=partition(rows,unseen_words)
-    tx,ty=tensors(train,alphabet);vx,vy=tensors(val,alphabet);xx,xy=tensors(test,alphabet)
+    tx,ty=tensors(train,alphabet,sampling);vx,vy=tensors(val,alphabet,sampling);xx,xy=tensors(test,alphabet,sampling)
     model=InkCTC(len(alphabet));optim=torch.optim.AdamW(model.parameters(),lr=.002,weight_decay=.0001)
     # Character pretraining is restricted to training writers, never validation/test authors.
     training_writers={r["writer_id"] for r in train}
@@ -200,7 +203,7 @@ def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,charact
     glyphs,glyph_integrity=deduplicate(glyphs)
     gx=gy=None
     if glyphs and character_epochs:
-        gx,gy=tensors(glyphs,alphabet)
+        gx,gy=tensors(glyphs,alphabet,sampling)
         for epoch in range(1,character_epochs+1):
             model.train();order=torch.randperm(len(glyphs));total=0.
             for start in range(0,len(glyphs),32):
@@ -218,7 +221,7 @@ def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,charact
     assert all(r["kind"]=="synthetic" and r["writer_id"] in training_writers for r in synthetic)
     assert not (set(held)&vocabulary(synthetic))
     if synthetic:
-        sx,sy=tensors(synthetic,alphabet)
+        sx,sy=tensors(synthetic,alphabet,sampling)
         for epoch in range(1,synthetic_epochs+1):
             model.train();order=torch.randperm(len(synthetic));total=0.
             for start in range(0,len(synthetic),32):
@@ -272,10 +275,10 @@ def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,charact
     report,predictions=evaluate(model,xx,test,alphabet,chosen)
     report.update(decoder=chosen,validation_decoders=validation_modes)
     model_file=out/(name+".pt")
-    torch.save(dict(state_dict=checkpoint,alphabet=alphabet,steps=STEPS,features=FEATURES,seed=SEED,feature_version="stroke-endpoints-v2",decoder=chosen),model_file)
+    torch.save(dict(state_dict=checkpoint,alphabet=alphabet,steps=STEPS,features=FEATURES,seed=SEED,feature_version="arc-length-v1" if sampling=="arc" else "stroke-endpoints-v2",decoder=chosen),model_file)
     with (out/(name+"-predictions.jsonl")).open("w",encoding="utf-8") as f:
         for record in predictions:f.write(json.dumps(record,ensure_ascii=False)+"\n")
-    report.update(protocol=name,train_samples=len(train),validation_samples=len(val),test_samples=len(test),
+    report.update(protocol=name,sampling=sampling,train_samples=len(train),validation_samples=len(val),test_samples=len(test),
         train_writers=sorted({r["writer_id"] for r in train}),validation_writers=sorted({r["writer_id"] for r in val}),
         test_writers=sorted({r["writer_id"] for r in test}),heldout_words=held,test_ids=[r["id"] for r in test],best_epoch=best_epoch,validation_loss=best,
         train_unique_words=len(vocabulary(train)),test_unique_words=len(vocabulary(test)),
@@ -302,6 +305,7 @@ def main():
     p.add_argument("--synthetic-count",type=int,default=2000)
     p.add_argument("--synthetic-epochs",type=int,default=3)
     p.add_argument("--synthetic-replay-weight",type=float,default=0.)
+    p.add_argument("--sampling",choices=["indices","arc"],default="indices")
     a=p.parse_args()
     if not 0<=a.synthetic_count<=10000 or not 0<=a.synthetic_epochs<=20:p.error("Synthetic training budget exceeded")
     if not 0<=a.synthetic_replay_weight<=1:p.error("Synthetic replay weight must be between zero and one")
@@ -321,7 +325,7 @@ def main():
                 unique_reference_texts=len({normalize(r["text"]) for r in rows}),geometry_integrity=integrity,
                 scope="Experimental character CTC, not a production replacement. No test writer in training.")
     for name,holdout in [("writer_holdout",False),("writer_and_word_holdout",True)]:
-        report[name]=train_protocol(rows,alphabet,out,name,a.epochs,holdout,characters,a.character_epochs,a.synthetic_count,a.synthetic_epochs,a.synthetic_replay_weight)
+        report[name]=train_protocol(rows,alphabet,out,name,a.epochs,holdout,characters,a.character_epochs,a.synthetic_count,a.synthetic_epochs,a.synthetic_replay_weight,a.sampling)
     (out/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     print(json.dumps(report,ensure_ascii=False),flush=True)
 if __name__=="__main__":main()

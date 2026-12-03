@@ -22,7 +22,10 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Core handwriting and review regression
-        run: node tests/ink_careful.test.cjs
+        run: |
+          node tests/ink_careful.test.cjs
+          node tests/ink_personal_ui.test.cjs
+          node tests/ink_exemplar.cjs
       - name: Offline library search regression
         run: |
           node tests/library_search_unicode.test.cjs
@@ -55,6 +58,7 @@ jobs:
           node tests/dictionary_review.test.cjs
           node tests/russian_quality_retry.test.cjs
           python3 tests/ink_synthetic_curriculum.py
+          python3 tests/ink_geometry_features.py
           node tests/notebook_toolbar.test.cjs
           node tests/centered_zoom.test.cjs
           node tests/recognition_settings.test.cjs

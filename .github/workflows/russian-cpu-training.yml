@@ -183,6 +183,7 @@ jobs:
         run: python3 -m pip install --disable-pip-version-check --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
       - name: Verify training and metrics integrity
         run: |
+          python3 tests/ink_geometry_features.py
           python3 tests/ink_training_integrity.py
           python3 tests/ink_synthetic_curriculum.py
           python3 tests/ink_ctc_training_metrics.py
@@ -191,7 +192,7 @@ jobs:
           mkdir -p russian-research
           python3 tests/import_tracked_words.py _tracked_words tests/corpus/russian-ink.jsonl --characters-output tests/corpus/russian-characters.jsonl | tee russian-research/source.jsonl
       - name: Train Russian CTC without depending on Android emulator
-        run: python3 tests/train_ink_ctc.py --corpus tests/corpus/russian-ink.jsonl --characters tests/corpus/russian-characters.jsonl --output russian-research/model --epochs 120 --character-epochs 12 --synthetic-count 4000 --synthetic-epochs 5 --synthetic-replay-weight 0.15
+        run: python3 tests/train_ink_ctc.py --corpus tests/corpus/russian-ink.jsonl --characters tests/corpus/russian-characters.jsonl --output russian-research/model --epochs 120 --character-epochs 12 --synthetic-count 4000 --synthetic-epochs 5 --synthetic-replay-weight 0.15 --sampling arc
       - uses: actions/upload-artifact@v4
         if: always()
         with:
