@@ -241,6 +241,7 @@ jobs:
         if: always()
         run: |
           mkdir -p benchmark-output
+          python3 tests/ink_ctc_training_metrics.py
           python3 tests/import_tracked_words.py _tracked_words tests/corpus/russian-ink.jsonl --characters-output tests/corpus/russian-characters.jsonl | tee benchmark-output/training-source.jsonl
           python3 tests/train_ink_ctc.py --corpus tests/corpus/russian-ink.jsonl --output benchmark-output/neural-ctc --epochs 60 --characters tests/corpus/russian-characters.jsonl --character-epochs 8
       - name: Compare models on identical held-out real handwriting

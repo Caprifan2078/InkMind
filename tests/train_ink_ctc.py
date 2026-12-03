@@ -139,6 +139,10 @@ def augment_features(x):
     vertical=.92+torch.rand((len(x),1),device=x.device)*.16
     y[:,:,1]=vertical*x[:,:,1]+shear*(x[:,:,0]-.5)
     y[:,:,3]=vertical*x[:,:,3]+shear*x[:,:,2]
+    # Some tablets and imported trajectories lack reliable timing. Train a
+    # minority of complete examples without time, not with invented timestamps.
+    missing_time=torch.rand(len(x),device=x.device)<.20
+    y[missing_time,:,4]=0
     return y
 
 def batch_loss(model,x,labels):
@@ -154,14 +158,33 @@ def evaluate(model,x,rows,alphabet,mode="greedy"):
             logits=model(x[i:i+32])
             if mode=="beam":predictions.extend(prefix_beam(seq,alphabet) for seq in logits.cpu().tolist())
             else:predictions.extend(decode(logits,alphabet))
-    total_char=errors=correct=0
-    records=[]
+    report=score_transcripts(rows,predictions)
+    return report,[dict(id=r["id"],prediction=p) for r,p in zip(rows,predictions)]
+
+def score_transcripts(rows,predictions):
+    """Report word and character errors and per-writer exact accuracy.
+    References are lowercased, whitespace-normalized; digits and punctuation are
+    excluded by the current sequence alphabet, not claimed as supported.
+    """
+    if not rows or len(rows)!=len(predictions):raise ValueError("Missing or extra predictions")
+    total_char=errors=correct=total_words=word_errors=0
+    writers={}
     for r,p in zip(rows,predictions):
-        ref=normalize(r["text"]);s,d,i=align(ref,p)
-        errors+=s+d+i;total_char+=len(ref);correct+=p==ref
-        records.append(dict(id=r["id"],prediction=p))
+        ref=normalize(r["text"]);pred=p
+        s,d,i=align(ref,pred)
+        errors+=s+d+i;total_char+=len(ref);correct+=pred==ref
+        ws,wd,wi=align(ref.split(),pred.split())
+        total_words+=len(ref.split());word_errors+=ws+wd+wi
+        w=writers.setdefault(r["writer_id"],dict(samples=0,exact_correct=0,reference_words=0,word_errors=0))
+        w["samples"]+=1;w["exact_correct"]+=int(pred==ref);w["reference_words"]+=len(ref.split());w["word_errors"]+=ws+wd+wi
+    for w in writers.values():
+        w["exact_accuracy"]=w["exact_correct"]/w["samples"]
+        w["wer"]=w["word_errors"]/max(1,w["reference_words"])
     return dict(samples=len(rows),exact_correct=correct,exact_accuracy=correct/len(rows),
-                character_errors=errors,reference_characters=total_char,cer=errors/max(1,total_char)),records
+                character_errors=errors,reference_characters=total_char,cer=errors/max(1,total_char),
+                word_errors=word_errors,reference_words=total_words,wer=word_errors/max(1,total_words),
+                per_writer=writers,macro_writer_exact_accuracy=sum(w["exact_accuracy"] for w in writers.values())/len(writers),
+                scope="Lowercase alphabet; raw prediction exact/CER, split word WER; not case, numeral, or punctuation accuracy")
 
 def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,character_epochs,synthetic_count=0,synthetic_epochs=3):
     torch.manual_seed(SEED);random.seed(SEED)
@@ -254,7 +277,7 @@ def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,charact
         synthetic_train_samples=len(synthetic),synthetic_unique_texts=len({r["text"] for r in synthetic}),
         synthetic_epochs=synthetic_epochs if synthetic else 0,
         synthetic_scope="Artificial glyph compositions only; excluded from all evaluation and human counts.",
-        train_augmentation='mild affine shear and scale',
+        train_augmentation='mild affine shear and scale; 20% full-example timestamp dropout',
         parameters=sum(p.numel() for p in model.parameters()),model_bytes=model_file.stat().st_size,
         unseen_characters=sorted(set("".join(normalize(r["text"]) for r in test))-set("".join(normalize(r["text"]) for r in train))),
         unseen_characters_after_glyph_pretraining=sorted(set("".join(normalize(r["text"]) for r in test))-set("".join(normalize(r["text"]) for r in train+(glyphs if gx is not None else [])))))
