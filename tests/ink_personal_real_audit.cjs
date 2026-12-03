@@ -78,8 +78,9 @@ function selftest(){
  assert.equal(split([],r=>r.text).train.length,0);
  console.log('PASS: deterministic within-writer known and unseen word splits');
 }
-if(process.argv.includes('--selftest'))selftest();
-else{
+module.exports={loadCore,split,ordered};
+if(require.main===module&&process.argv.includes('--selftest'))selftest();
+else if(require.main===module){
  const [corpus,predictions,output]=process.argv.slice(2);
  if(!output)throw Error('Usage: node tests/ink_personal_real_audit.cjs corpus predictions output');
  const read=p=>fs.readFileSync(p,'utf8').trim().split(/\r?\n/).filter(Boolean).map(JSON.parse);
