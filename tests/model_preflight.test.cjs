@@ -5,7 +5,7 @@ function run(source){
  const engine={},calls=[],timers=new Map();let seq=0;
  const w={InkNative:{prepareModel:(id,lang)=>calls.push(['prepare',id,lang])}};
  const api=Function('$','window','calls','timers',`let batch=null,requestCounter=0,recognitionTarget=null,recognitionTimer;
- const status=m=>calls.push(['status',m]),nextRecognition=()=>calls.push(['recognize']),recognitionButtons=b=>calls.push(['busy',b]),showReview=b=>calls.push(['review',b]);
+ const status=m=>calls.push(['status',m]),reportInkProgress=status,nextRecognition=()=>calls.push(['recognize']),recognitionButtons=b=>calls.push(['busy',b]),showReview=b=>calls.push(['review',b]);
  const setTimeout=(fn,ms)=>{const id=timers.size+1;timers.set(id,{fn,ms});return id},clearTimeout=id=>timers.delete(id);
  `+source+';return {start:b=>{batch=b;prepareRecognitionModel()},cancel:()=>{batch=null;recognitionTarget=null},inspect:()=>batch}')(()=>engine,w,calls,timers);
  const fixture=()=>({lang:'ru',items:[{lines:[{},{}]}]});
