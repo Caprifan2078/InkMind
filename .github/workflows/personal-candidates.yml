@@ -1,0 +1,77 @@
+name: InkMind candidate-constrained personal research
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ['tests/ink_personal_candidates.cjs', '.github/workflows/personal-candidates.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  personal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fetch only public word and isolated letter traces (pinned revision)
+        uses: actions/checkout@v4
+        with:
+          repository: Skvayzer/russian_handwritings_tracked
+          ref: c6629026b1fdef51fd08e3d2fddffd82f97e60a5
+          path: _tracked_words
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /w_*/extra/съешь
+            /w_*/extra/съешь_times
+            /w_*/extra/cъешь
+            /w_*/extra/cъешь_times
+            /w_*/extra/ещё
+            /w_*/extra/ещё_times
+            /w_*/extra/этих
+            /w_*/extra/этих_times
+            /w_*/extra/мягких
+            /w_*/extra/мягких_times
+            /w_*/extra/французских
+            /w_*/extra/французских_times
+            /w_*/extra/булок
+            /w_*/extra/булок_times
+            /w_*/extra/да
+            /w_*/extra/да_times
+            /w_*/extra/выпей
+            /w_*/extra/выпей_times
+            /w_*/extra/чаю
+            /w_*/extra/чаю_times
+      - name: Recover actual successful 0.60 public benchmark predictions
+        uses: actions/download-artifact@v4
+        with:
+          name: ink-benchmark-results
+          run-id: '47175570363'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: Caprifan2078/InkMind
+          path: /tmp/ink-benchmark
+      - name: Validate split and prepare deduplicated reference rows
+        run: |
+          set -euo pipefail
+          node tests/ink_personal_real_audit.cjs --selftest
+          node tests/ink_personal_candidates.cjs --selftest
+          python3 tests/ink_training_integrity.py
+          python3 tests/import_tracked_words.py _tracked_words /tmp/ink.jsonl
+          PYTHONPATH=tests python3 -c 'import json; from ink_training_integrity import deduplicate; rows,report=deduplicate([json.loads(l) for l in open("/tmp/ink.jsonl",encoding="utf-8")]); print(report); open("/tmp/unique-ink.jsonl","w",encoding="utf-8").writelines(json.dumps(r,ensure_ascii=False)+"\n" for r in rows)'
+          test -s /tmp/ink-benchmark/predictions.jsonl
+      - name: Evaluate actual app matcher on held-out trajectories
+        run: |
+          mkdir -p personal-research
+          node tests/ink_personal_candidates.cjs /tmp/unique-ink.jsonl /tmp/ink-benchmark/predictions.jsonl personal-research/report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: personal-candidate-aggregate
+          path: personal-research/report.json
+          if-no-files-found: warn
