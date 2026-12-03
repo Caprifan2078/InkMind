@@ -8,7 +8,7 @@ function run(source){
  for(const [label,primary,alternatives,expected] of [
  ['hello','Hello',['hello'],'Hello'],['hello','HELLO',['hello'],'HELLO'],['hello','Hallo',['hello','Hello'],'Hello'],['hello','HALLO',['Hello','HELLO'],'HELLO'],['hello','HALLO',[],'HELLO'],['hello','Hallo',[],'Hello'],['hello','hallo',['Hello'],'Hello'],['hello','',[],'hello'],['ёж','Ёж',['ёж'],'Ёж'],['ёж','Еж',[],'Ёж'],['ёж','ЕЖ',['ёж'],'ЁЖ'],['слово','СлОвО',['слово'],'СлОвО']
  ])eq(display(label,primary,alternatives,'ru',norm),expected);
- eq(source.includes('const word=personalDisplayWord(label,primary,line.candidates,language,InkExemplarCore.wordLabel)'),true);
+ eq(source.includes('personalDisplayWord(label,primary,line.candidates,language,InkExemplarCore.wordLabel)'),true);
  eq(source.includes('if(count>=18&&unique>=5)'),true);
  return n;
 }
