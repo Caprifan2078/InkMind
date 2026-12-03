@@ -736,12 +736,14 @@ function inkCriticalSignature(text){
  return {numbers,relations,negations,math};
 }
 function inkReviewIssues(text,lines){
- const parts=String(text).split('\n'),issues=[];
- // A changed line count invalidates the index mapping to the manuscript.
- if(!Array.isArray(lines)||parts.length!==lines.length)return issues;
+ const issues=[];
+ if(!Array.isArray(lines))return issues;
+ const parts=lines.length===1?[String(text)]:String(text).split('\n');
+ // With several source segments, changed line counts invalidate their mapping.
+ if(parts.length!==lines.length)return issues;
  for(let i=0;i<parts.length;i++){
   const line=lines?.[i],chosen=line?.candidates?.[line.choice||0];
-  if(parts[i]!==chosen)continue;
+  if(typeof chosen!=='string'||parts[i]!==chosen.replace(/\r\n?/g,'\n'))continue;
   const ref=inkReviewTokens(chosen),base=inkCriticalSignature(chosen);
   for(const candidate of (line.candidates||[]).slice(0,10)){
    if(candidate===chosen)continue;
@@ -811,7 +813,16 @@ function inkReviewMarks(text,lines,rules){
 // If a user joins/splits lines, the original line indexes no longer identify
 // their transcript reliably. Refuse the replacement rather than guessing.
 function replaceReviewedLine(text,lines,index,alternative,allowEdited=false){
- if(typeof text!=='string'||!Array.isArray(lines)||!Number.isInteger(index)||index<0||index>=lines.length||typeof alternative!=='string'||/[\r\n]/.test(alternative))return {ok:false,reason:'invalid'};
+ if(typeof text!=='string'||!Array.isArray(lines)||!Number.isInteger(index)||index<0||index>=lines.length||typeof alternative!=='string'||!alternative.trim())return {ok:false,reason:'invalid'};
+ // A single recognition segment represents the entire editable block. A
+ // multi-line alternative can safely replace it with explicit confirmation
+ // if edited; no other segments or pages are touched.
+ if(lines.length===1){
+  const expected=(lines[0].candidates?.[lines[0].choice||0]||'[не распознано]').replace(/\r\n?/g,'\n');
+  if(text!==expected&&!allowEdited)return {ok:false,reason:'edited'};
+  const normalized=alternative.replace(/\r\n?/g,'\n');return {ok:true,text:normalized,start:0,end:normalized.length};
+ }
+ if(/[\r\n]/.test(alternative))return {ok:false,reason:'invalid'};
  const parts=text.split('\n');
  if(parts.length!==lines.length)return {ok:false,reason:'structure'};
  const line=lines[index],expected=line.candidates?.[line.choice||0]||'[не распознано]';
@@ -824,7 +835,7 @@ function replaceReviewedLine(text,lines,index,alternative,allowEdited=false){
 function applyReviewedLine(area,lines,index,alternative){
  let result=replaceReviewedLine(area.value,lines,index,alternative);
  if(!result.ok&&result.reason==='edited'){
-  if(!confirm('Заменить ручную правку только в строке '+(index+1)+'? Остальные строки сохранятся.'))return false;
+  if(!confirm(lines.length===1?'Заменить вручную изменённый текст этого распознанного блока целиком? Исходная рукопись не изменится.':'Заменить ручную правку только в строке '+(index+1)+'? Остальные строки сохранятся.'))return false;
   result=replaceReviewedLine(area.value,lines,index,alternative,true);
  }
  if(!result.ok){status(result.reason==='structure'?'Вы изменили количество строк. Вставьте нужный вариант вручную, чтобы не потерять правки.':'Вариант нельзя безопасно вставить.');return false}
@@ -833,7 +844,7 @@ function applyReviewedLine(area,lines,index,alternative){
 function renderInkWordReview(container,area,lines,rules,onEdit){
  container.replaceChildren();
  const text=area.value,marks=inkReviewMarks(text,lines,rules),issues=inkReviewIssues(text,lines);
- const structureChanged=text.split('\n').length!==lines.length;
+ const structureChanged=lines.length!==1&&text.split('\n').length!==lines.length;
  if(structureChanged)container.append(el('p','Количество строк изменено. Подсказки по исходным строкам отключены; словарные исправления доступны.','muted'));
  const REVIEW_VISIBLE_LIMIT=40;
  if(issues.length){const warning=el('details',undefined,'reviewcard');warning.append(el('summary','Смысловые расхождения: '+issues.length+' вариантов требуют сверки'));const labels={word_count:'пропущенные или лишние слова',numbers:'числа',relations:'знаки сравнения',negations:'отрицания',math:'формулы, степени или единицы'};let shown=0;const more=btn('Показать ещё',()=>appendIssues());function appendIssues(){const end=Math.min(issues.length,shown+REVIEW_VISIBLE_LIMIT);for(const issue of issues.slice(shown,end)){const row=el('div');row.append(el('p','Строка '+(issue.line+1)+': '+issue.kinds.map(k=>labels[k]).join(', '),'muted'),el('p',issue.alternative),btn('Выбрать вариант строки',()=>{if(area.value!==text)return;if(!applyReviewedLine(area,lines,issue.line,issue.alternative))return;const line=lines[issue.line],index=line.candidates.indexOf(issue.alternative);if(index>=0){line.choice=index;const select=container.closest('.reviewcard')?.querySelector('select[data-ink-review-line="'+issue.line+'"]');if(select)select.value=String(index)}onEdit()}));warning.append(row)}shown=end;more.remove();if(shown<issues.length){more.textContent='Показать ещё ('+(issues.length-shown)+')';warning.append(more)}}appendIssues();container.append(warning)}
