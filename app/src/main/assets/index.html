@@ -316,7 +316,7 @@ function dbWrite(data){return lectureStorage.write(db,data,uid())}
 function current(){return state?.notes.find(n=>n.id===ni)}function curPage(){return current()?.pages[pi]}function currentFolder(){return state?.folders.find(f=>f.id===fi)}let saveRevision=0,savedRevision=-1;function markNoteChanged(n){saveRevision++;if(n){n.updated=now();lectureStorage.mark(n)}$('saveState').textContent='Сохранение…'}function changed(){markNoteChanged(current());clearTimeout(saveTimer);saveTimer=setTimeout(save,650)}function rememberPosition(){try{localStorage.setItem('inkmind-position',JSON.stringify({folder:fi,note:ni,page:curPage()?.id}))}catch{}}function restorePosition(){try{let v=JSON.parse(localStorage.getItem('inkmind-position')||'null');if(!v)return;let n=state.notes.find(n=>n.id===v.note);if(n){ni=n.id;fi=n.folderId;pi=Math.max(0,n.pages.findIndex(p=>p.id===v.page))}else if(state.folders.some(f=>f.id===v.folder)){fi=v.folder;ni=state.notes.find(n=>n.folderId===fi)?.id;pi=0}}catch{}}function save(){clearTimeout(saveTimer);if(!state||!db)return;rememberPosition();saveQueue=saveQueue.catch(()=>{}).then(async()=>{let revision=saveRevision;if(savedRevision===revision)return;await dbWrite(state);savedRevision=revision;if(savedRevision===saveRevision)$('saveState').textContent='✓ Сохранено локально'}).catch(e=>{$('saveState').textContent='Ошибка сохранения';status('Не удалось сохранить: '+e.message+' — экспортируйте резервную копию')});return saveQueue}function flushPending(){if(state&&db&&savedRevision!==saveRevision)return save();rememberPosition()}window.inkFlush=flushPending;document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushPending()});window.addEventListener('pagehide',flushPending);function status(s){$('status').textContent=s}
 function reportInkProgress(s){status(s);const panel=$('inkRecognitionStatus');if(panel&&!panel.hidden)$('inkRecognitionMessage').textContent=s}function path(f){let a=[],seen=new Set();while(f&&!seen.has(f.id)){seen.add(f.id);a.unshift(f.name);f=state.folders.find(x=>x.id===f.parent)}return a.join(' / ')}function descend(id){return LibraryCore.descendants(state.folders,id)}
 function el(tag,txt,cls){let n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n}function btn(txt,fn,cls){let b=el('button',txt,cls);b.type='button';b.onclick=fn;return b}function selectNote(id){cancelActiveInk();ni=id;let n=current();if(n)fi=n.folderId;pi=0;undo=[];redo=[];drawing=null;document.body.classList.remove('menu');render();rememberPosition()}function selectFolder(id){cancelActiveInk();fi=id;ni=state.notes.find(n=>n.folderId===id)?.id;pi=0;undo=[];redo=[];drawing=null;render();rememberPosition()}
-function renderSide(){const fs=$('folders'),ns=$('notes'),q=LibraryCore.norm($('search').value);fs.replaceChildren();ns.replaceChildren();const ix=LibraryCore.index(state.folders,state.notes),stack=(ix.children.get(null)||[]).slice().reverse().map(f=>[f,0]),seen=new Set();while(stack.length){let [f,depth]=stack.pop();if(seen.has(f.id))continue;seen.add(f.id);let b=btn('▱ '+f.name,()=>selectFolder(f.id),'sideitem'+(fi===f.id?' selected':''));b.style.paddingLeft=(9+Math.min(depth,8)*13)+'px';b.append(el('small',ix.counts.get(f.id)||0));fs.append(b);let kids=ix.children.get(f.id)||[];for(let i=kids.length-1;i>=0;i--)stack.push([kids[i],depth+1]);}let found=state.notes.filter(n=>q?(LibraryCore.norm(n.title+' '+ix.pathFor(n.folderId)).includes(q)||n.pages.some(p=>LibraryCore.norm(p.label).includes(q)||LibraryCore.norm(p.text).includes(q))):n.folderId===fi).sort((a,b)=>Number(b.favorite)-Number(a.favorite)||b.updated.localeCompare(a.updated));let limit=100;function show(){ns.replaceChildren();for(const n of found.slice(0,limit)){let b=btn((n.favorite?'★ ':'')+n.title,()=>selectNote(n.id),'sideitem'+(n.id===ni?' selected':''));b.append(el('small',lectureDate(n).slice(5)+' · '+n.pages.length+' стр.'));ns.append(b)}if(!found.length)ns.append(el('div',q?'Ничего не найдено':'Нет лекций','muted'));if(found.length>limit)ns.append(btn('Показать ещё ('+(found.length-limit)+')',()=>{limit+=100;show()},'sideitem'));}show()}
+function renderSide(){const fs=$('folders'),ns=$('notes'),q=LibraryCore.norm($('search').value);fs.replaceChildren();ns.replaceChildren();const ix=LibraryCore.index(state.folders,state.notes),stack=(ix.children.get(null)||[]).slice().reverse().map(f=>[f,0]),seen=new Set();while(stack.length){let [f,depth]=stack.pop();if(seen.has(f.id))continue;seen.add(f.id);let b=btn('▱ '+f.name,()=>selectFolder(f.id),'sideitem'+(fi===f.id?' selected':''));b.style.paddingLeft=(9+Math.min(depth,8)*13)+'px';b.append(el('small',ix.counts.get(f.id)||0));fs.append(b);let kids=ix.children.get(f.id)||[];for(let i=kids.length-1;i>=0;i--)stack.push([kids[i],depth+1]);}let found=state.notes.filter(n=>q?(LibraryCore.norm(n.title+' '+ix.pathFor(n.folderId)).includes(q)||n.pages.some(p=>LibraryCore.pageMatches(p,q))):n.folderId===fi).sort((a,b)=>Number(b.favorite)-Number(a.favorite)||b.updated.localeCompare(a.updated));let limit=100;function show(){ns.replaceChildren();for(const n of found.slice(0,limit)){let b=btn((n.favorite?'★ ':'')+n.title,()=>selectNote(n.id),'sideitem'+(n.id===ni?' selected':''));b.append(el('small',lectureDate(n).slice(5)+' · '+n.pages.length+' стр.'));ns.append(b)}if(!found.length)ns.append(el('div',q?'Ничего не найдено':'Нет лекций','muted'));if(found.length>limit)ns.append(btn('Показать ещё ('+(found.length-limit)+')',()=>{limit+=100;show()},'sideitem'));}show()}
 function render(){setReplayMode(false);inkSelection=null;refreshSelection();refreshFolio();shapePlacement=null;$('placementHint').classList.add('hidden');renderSide();let n=current(),p=curPage();$('editor').classList.toggle('hidden',!n);$('noNote').classList.toggle('hidden',!!n);if(!n)return;$('crumb').textContent=path(currentFolder())+' / Лекция';$('noteTitle').value=n.title;$('favorite').textContent=n.favorite?'★':'☆';$('paper').value=p.paper;$('transcript').value=p.text;let tag=typeof n.recognitionLang==='string'&&/^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/.test(n.recognitionLang)?n.recognitionLang:'ru';if(tag!==$('lang').value)addLanguage(tag);$('recognitionMode').value=defaultInkMode(tag,n.recognitionMode);refreshInkLanguage();$('transcript').lang=$('lang').value||'ru';$('pageLabel').textContent=`${pi+1} / ${n.pages.length}`;$('prev').disabled=pi===0;$('next').disabled=pi===n.pages.length-1;$('deletePage').disabled=n.pages.length===1;draw();updateZoom();counts();renderAudio();historyButtons();$('fileCount').textContent=String(attachments(n).length);if(document.body.classList.contains('view-files'))renderMaterials();if(document.body.classList.contains('view-time'))renderTimeline();$('lectureDate').value=lectureDate(n);if(document.body.classList.contains('view-book'))renderBook()}
 function paperRules(kind,w,h){
  const result=[],line=(color,width,x1,y1,x2,y2)=>result.push({color,width,x1,y1,x2,y2});
@@ -2394,6 +2394,27 @@ const JournalUI = (() => {
 const LibraryCore = (() => {
   const displayText = value => String(value ?? '').normalize('NFKC').replace(/\s+/gu,' ').trim();
   const norm = value => displayText(value).toLowerCase();
+  // Bound cached raw and normalized strings; never hold page or notebook objects.
+  // Cache by content, so edits, imports and deletions cannot yield stale search hits.
+  function createSearchNormalizer(normalize=norm,maxChars=2000000,maxEntries=12000,maxItem=32768){
+    const cache=new Map();let chars=0;
+    return value=>{
+      const raw=String(value??'');
+      if(!raw||raw.length>maxItem||maxEntries<=0||maxChars<=0)return normalize(raw);
+      if(cache.has(raw)){
+        const hit=cache.get(raw);cache.delete(raw);cache.set(raw,hit);return hit;
+      }
+      const result=normalize(raw),cost=raw.length+result.length;
+      if(cost>maxChars)return result;
+      while(cache.size&&(cache.size>=maxEntries||chars+cost>maxChars)){
+        const [key,old]=cache.entries().next().value;
+        chars-=key.length+old.length;cache.delete(key);
+      }
+      cache.set(raw,result);chars+=cost;return result;
+    };
+  }
+  const searchNorm=createSearchNormalizer();
+  function pageMatches(page,q){return searchNorm(page.label).includes(q)||searchNorm(page.text).includes(q);}
   function index(folders, notes) {
     const byId = new Map(folders.map(f=>[f.id,f])), children=new Map(), counts=new Map(), paths=new Map();
     for (const f of folders) {if(!children.has(f.parent)) children.set(f.parent,[]);children.get(f.parent).push(f);}
@@ -2443,13 +2464,13 @@ const LibraryCore = (() => {
       if(q&&filter!=='bookmarks'&&meta.includes(q)) add(n,null,0,'note','');
       for(let i=0;i<n.pages.length;i++){
         const p=n.pages[i];if(filter==='bookmarks'&&!p.bookmark)continue;
-        if(q&&!norm(p.label).includes(q)&&!norm(p.text).includes(q))continue;
+        if(q&&!pageMatches(p,q))continue;
         add(n,p,i,'page',()=>snippet(p.text,q));
       }
     }
     return {rows,total};
   }
-  return {norm,index,search,descendants,validTree};
+  return {norm,index,search,descendants,validTree,pageMatches,createSearchNormalizer};
 })();
 // Independent bookshelf dialog: only opens the study library, never the private journal.
 const LibraryUI=(()=>{
