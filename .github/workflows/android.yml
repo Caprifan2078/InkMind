@@ -55,6 +55,8 @@ jobs:
           python3 tests/ink_synthetic_curriculum.py
           node tests/notebook_toolbar.test.cjs
           node tests/centered_zoom.test.cjs
+          node tests/recognition_settings.test.cjs
+          node tests/duplicate_transcript.test.cjs
       - name: Native regression tests
         run: |
           mkdir -p /tmp/ink-java
