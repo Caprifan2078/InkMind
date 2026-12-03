@@ -27,7 +27,7 @@ jobs:
       - name: Install CPU PyTorch
         run: python3 -m pip install --disable-pip-version-check --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
       - name: Train on real strokes and evaluate official held-out writers
-        run: python3 tests/train_uji_characters.py --zip /tmp/uji.zip --output english-training --epochs 20
+        run: python3 tests/train_uji_characters.py --zip /tmp/uji.zip --output english-training --epochs 40
       - uses: actions/upload-artifact@v4
         if: always()
         with:

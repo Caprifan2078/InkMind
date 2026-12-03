@@ -1,0 +1,43 @@
+name: InkMind English sequence research
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ['tests/train_english_sequences.py', '.github/workflows/english-sequences.yml']
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  train-sequences:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fetch official licensed UJI corpus
+        run: |
+          curl --fail --location --retry 3 --max-time 120 'https://archive.ics.uci.edu/static/public/177/uji%2Bpen%2Bcharacters%2Bversion%2B2.zip' -o /tmp/uji.zip
+          echo '0881b522911b99d9922820289441b50fd3d307f71cd7f9cc70e86872424a5f90  /tmp/uji.zip' | sha256sum -c
+      - name: Fetch external evaluation only (non-commercial research)
+        uses: actions/checkout@v4
+        with:
+          repository: cwiep/gw-online-dataset
+          ref: dedfc7f6b44cd7a203fd04de8d4d4d406f8eb11c
+          path: _gw_english
+          persist-credentials: false
+      - name: Install CPU PyTorch
+        run: python3 -m pip install --disable-pip-version-check --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
+      - name: Validate composition
+        run: python3 tests/train_english_sequences.py --selftest
+      - name: Train English sequence model and evaluate external connected words
+        run: python3 tests/train_english_sequences.py --zip /tmp/uji.zip --gw _gw_english --output sequence-research --epochs 24
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: english-sequence-aggregate
+          path: sequence-research/report.json
+          if-no-files-found: warn

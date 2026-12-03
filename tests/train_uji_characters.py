@@ -122,33 +122,49 @@ def train(rows,output,epochs,source_sha256=None):
     def tensors(rs):
         return torch.tensor([features(r["strokes"],r["writer"].split("_")[1]) for r in rs],dtype=torch.float32),torch.tensor([LABELS.index(r["label"]) for r in rs])
     (x,y),(vx,vy),(tx,ty)=map(tensors,parts)
-    model=nn.Sequential(nn.Conv1d(10,32,5,padding=2),nn.BatchNorm1d(32),nn.GELU(),
-        nn.Conv1d(32,64,5,padding=2),nn.BatchNorm1d(64),nn.GELU(),nn.MaxPool1d(2),
-        nn.Conv1d(64,96,3,padding=1),nn.GELU(),nn.AdaptiveAvgPool1d(8),nn.Flatten(),
-        nn.Linear(768,128),nn.GELU(),nn.Dropout(.15),nn.Linear(128,len(LABELS)))
-    opt=torch.optim.AdamW(model.parameters(),lr=.002)
-    criterion=nn.CrossEntropyLoss()
-    def predict(data):
+    # Three predetermined seeds; validation selects the checkpoint for each.
+    # Average probabilities, not test-selected weights. No test-based selection.
+    def make_model():
+        return nn.Sequential(nn.Conv1d(10,48,5,padding=2),nn.BatchNorm1d(48),nn.GELU(),
+            nn.Conv1d(48,64,5,padding=2),nn.BatchNorm1d(64),nn.GELU(),nn.MaxPool1d(2),
+            nn.Conv1d(64,96,3,padding=1),nn.BatchNorm1d(96),nn.GELU(),
+            nn.Conv1d(96,128,3,padding=1),nn.GELU(),nn.AdaptiveAvgPool1d(12),nn.Flatten(),
+            nn.Linear(1536,192),nn.GELU(),nn.Dropout(.2),nn.Linear(192,len(LABELS)))
+    def predict(model,data):
         model.eval()
         with torch.no_grad():return torch.cat([model(batch.transpose(1,2)) for batch in data.split(128)])
-    best=-1;checkpoint=None;best_epoch=0
-    for epoch in range(1,epochs+1):
-        model.train()
-        for ids in torch.randperm(len(x)).split(128):
-            batch=x[ids].clone()
-            shear=(torch.rand((len(ids),1))-.5)*.12
-            batch[:,:,0]+=shear*batch[:,:,1];batch[:,:,2]+=shear*batch[:,:,3]
-            opt.zero_grad(set_to_none=True)
-            loss=criterion(model(batch.transpose(1,2)),y[ids])
-            if not torch.isfinite(loss):raise RuntimeError("Nonfinite loss")
-            loss.backward();nn.utils.clip_grad_norm_(model.parameters(),5);opt.step()
-        accuracy=float((predict(vx).argmax(1)==vy).float().mean())
-        print(json.dumps(dict(epoch=epoch,validation_accuracy=accuracy)),flush=True)
-        if accuracy>best:
-            best=accuracy;best_epoch=epoch;checkpoint={k:v.detach().clone() for k,v in model.state_dict().items()}
-        if epoch-best_epoch>=5:break
-    model.load_state_dict(checkpoint)
-    logits=predict(tx);pred=logits.argmax(1);top3=logits.topk(3,dim=1).indices
+    checkpoints=[];epochs_used=[];validation_scores=[];test_probs=[];val_probs=[]
+    for seed in (2718,3141,5772):
+        torch.manual_seed(seed)
+        model=make_model();opt=torch.optim.AdamW(model.parameters(),lr=.002,weight_decay=.0005)
+        schedule=torch.optim.lr_scheduler.CosineAnnealingLR(opt,T_max=epochs,eta_min=.00008)
+        criterion=nn.CrossEntropyLoss(label_smoothing=.03)
+        best=-1;checkpoint=None;best_epoch=0
+        for epoch in range(1,epochs+1):
+            model.train()
+            for ids in torch.randperm(len(x)).split(128):
+                batch=x[ids].clone()
+                shear=(torch.rand((len(ids),1))-.5)*.12
+                batch[:,:,0]+=shear*batch[:,:,1];batch[:,:,2]+=shear*batch[:,:,3]
+                # Apply small, consistent physical-size variation, never
+                # erase the size cues needed to distinguish uppercase.
+                scale=.94+torch.rand((len(ids),1))*.12
+                batch[:,:,7]*=scale;batch[:,:,8]*=scale
+                opt.zero_grad(set_to_none=True)
+                loss=criterion(model(batch.transpose(1,2)),y[ids])
+                if not torch.isfinite(loss):raise RuntimeError("Nonfinite loss")
+                loss.backward();nn.utils.clip_grad_norm_(model.parameters(),5);opt.step()
+            schedule.step()
+            accuracy=float((predict(model,vx).argmax(1)==vy).float().mean())
+            print(json.dumps(dict(seed=seed,epoch=epoch,validation_accuracy=accuracy)),flush=True)
+            if accuracy>best:
+                best=accuracy;best_epoch=epoch;checkpoint={k:v.detach().clone() for k,v in model.state_dict().items()}
+        if checkpoint is None:raise RuntimeError("No validation checkpoint")
+        model.load_state_dict(checkpoint)
+        checkpoints.append(checkpoint);epochs_used.append(best_epoch);validation_scores.append(best)
+        val_probs.append(predict(model,vx).softmax(1));test_probs.append(predict(model,tx).softmax(1))
+    validation_accuracy=float((torch.stack(val_probs).mean(0).argmax(1)==vy).float().mean())
+    probs=torch.stack(test_probs).mean(0);pred=probs.argmax(1);top3=probs.topk(3,dim=1).indices
     groups={}
     for name,predicate in [("all",lambda c:True),("lowercase",str.islower),("uppercase",str.isupper),("digits",str.isdigit)]:
         ids=[i for i,r in enumerate(parts[2]) if predicate(r["label"])]
@@ -159,10 +175,10 @@ def train(rows,output,epochs,source_sha256=None):
     for i,r in enumerate(parts[2]):
         c=writers.setdefault(r["writer"],Counter());c["samples"]+=1;c["correct"]+=int(pred[i]==ty[i])
     output.mkdir(parents=True,exist_ok=True)
-    torch.save(dict(state_dict=checkpoint,labels=LABELS,steps=STEPS,features=10,feature_version="geometry-with-physical-size-v2",source=SOURCE),output/"character-model.pt")
-    report=dict(source=SOURCE,source_sha256=source_sha256,license="CC BY 4.0",attribution="Prat, F., Castro, M., Llorens, D., Marzal, A., & Vilar, J. (2008). UJI Pen Characters (Version 2), UCI Machine Learning Repository",feature_version="geometry-with-physical-size-v2",scope="isolated English ASCII letters and digits, not connected handwriting",
+    torch.save(dict(state_dicts=checkpoints,architecture="cnn-ensemble-v3",labels=LABELS,steps=STEPS,features=10,feature_version="geometry-with-physical-size-v2",source=SOURCE),output/"character-model.pt")
+    report=dict(source=SOURCE,source_sha256=source_sha256,license="CC BY 4.0",attribution="Prat, F., Castro, M., Llorens, D., Marzal, A., & Vilar, J. (2008). UJI Pen Characters (Version 2), UCI Machine Learning Repository",feature_version="geometry-with-physical-size-v2",experiment="fixed three-seed ensemble; repeated official holdout is exploratory, not fresh final evaluation",scope="isolated English ASCII letters and digits, not connected handwriting",
         samples=[len(p) for p in parts],writers=[sorted({r["writer"] for r in p}) for p in parts],
-        best_epoch=best_epoch,validation_accuracy=best,test=groups,per_writer=writers,
+        best_epochs=epochs_used,member_validation_accuracy=validation_scores,validation_accuracy=validation_accuracy,member_test_accuracy=[float((p.argmax(1)==ty).float().mean()) for p in test_probs],test=groups,per_writer=writers,
         confusion=Counter(parts[2][i]["label"]+" -> "+LABELS[int(pred[i])] for i in range(len(pred)) if pred[i]!=ty[i]))
     (output/"report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     print(json.dumps(report),flush=True)
@@ -177,6 +193,8 @@ def main():
         if len(matches)!=1 or matches[0].file_size>20_000_000:raise ValueError("Unexpected archive")
         rows=list(parse(z.read(matches[0]).decode("utf-8-sig")))
     if len(rows)!=7440 or len({r["writer"] for r in rows})!=60:raise ValueError("Incomplete UJI ASCII corpus")
-    train(rows,a.output,a.epochs,hashlib.sha256(a.zip.read_bytes()).hexdigest())
+    digest=hashlib.sha256(a.zip.read_bytes()).hexdigest()
+    if digest!="0881b522911b99d9922820289441b50fd3d307f71cd7f9cc70e86872424a5f90":raise ValueError("Unexpected corpus digest")
+    train(rows,a.output,a.epochs,digest)
 
 if __name__=="__main__":main()
