@@ -42,6 +42,8 @@ jobs:
           node tests/four_way_sheet.test.cjs
           node tests/dictation_insert.test.cjs
           node tests/dictation_target.test.cjs
+          node tests/partial_transcript.test.cjs
+          node tests/asset_identity.test.cjs
       - name: Native regression tests
         run: |
           mkdir -p /tmp/ink-java
