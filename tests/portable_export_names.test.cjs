@@ -11,3 +11,6 @@ assert.equal(safe('a'.repeat(89)+'😀'),'a'.repeat(89)+'😀');
 assert.equal(safe('a'.repeat(89)+'😀b'),'a'.repeat(89)+'😀');
 const p=s.indexOf('function portableBase(n)'),q=s.indexOf('async function extractMaterials',p);const note={id:'note',title:'Test',folderId:null};const base=Function('state','folderSegments','safe',s.slice(p,q)+';return portableBase')({folders:[],notes:[note]},()=>[],safe);assert.equal(base(note),'InkMind/Test-001-note/');
 console.log('PASS attachment extensions, Unicode boundary and root export path');
+
+const ia=s.indexOf('function offlineLibraryIndex(rows)'),ib=s.indexOf('function archiveEntries(notes,folders)',ia);assert.ok(ia>=0&&ib>ia);const index=Function(s.slice(ia,ib)+';return offlineLibraryIndex')();const html=index([{title:'<script>alert(1)</script>',folder:'A & B',pages:2,files:1,base:'InkMind/Лекция #1/'}]);assert.ok(html.includes('&lt;script&gt;'));assert.ok(!html.includes('<script>'));assert.ok(html.includes('A &amp; B'));assert.ok(html.includes('InkMind/'+encodeURIComponent('Лекция #1')+'/lecture.txt'));assert.ok(html.includes('Content-Security-Policy'));assert.ok(index([]).includes('Лекций: 0'));
+console.log('PASS offline archive index, escaped titles and relative URLs');
