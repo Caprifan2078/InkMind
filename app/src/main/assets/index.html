@@ -1955,7 +1955,10 @@ const CorpusCore=(()=>{
    let x;try{x=JSON.parse(line)}catch{fail('некорректный JSON')}
    if(!x||typeof x.id!=='string'||!x.id.trim()||x.id.length>120||ids.has(x.id))fail('некорректный или повторный ID');
    if(typeof x.language!=='string'||!/^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/.test(x.language)||/-x-/i.test(x.language))fail('неверный язык');
-   if(typeof x.reference!=='string'||!QualityCore.normalized(x.reference)||x.reference.length>4000)fail('нужен независимый эталон до 4000 символов');
+   const verified=x.kind==='human'&&x.sample_unit==='verified_line'&&x.source==='InkMind: manually verified real digital ink'&&x.stroke_boundaries==='recorded';
+   if(verified&&typeof x.reference==='string'&&typeof x.text==='string'&&QualityCore.normalized(x.reference)!==QualityCore.normalized(x.text))fail('эталоны reference и text расходятся');
+   const reference=typeof x.reference==='string'?x.reference:verified?x.text:undefined;
+   if(typeof reference!=='string'||!QualityCore.normalized(reference)||reference.length>4000)fail('нужен независимый эталон до 4000 символов');
    if(!Array.isArray(x.strokes)||!x.strokes.length||x.strokes.length>20000)fail('нет штрихов или слишком много штрихов');
    if(!Number.isFinite(x.width)||x.width<=0||x.width>1000000)fail('неверная ширина');
    let points=0,lastTime=0;
@@ -1967,7 +1970,7 @@ const CorpusCore=(()=>{
      return [p[0],p[1],Math.round(p[2]),.5];
     });return {tool:'pen',points:pts};
    });
-   ids.add(x.id);samples.push({id:x.id,language:x.language,reference:x.reference,width:x.width,strokes,style:typeof x.style==='string'?x.style.slice(0,40):'unknown',writer:typeof x.writer==='string'?x.writer.slice(0,80):''});
+   ids.add(x.id);samples.push({id:x.id,language:x.language,reference,width:x.width,strokes,style:typeof x.style==='string'?x.style.slice(0,40):'unknown',writer:typeof x.writer==='string'?x.writer.slice(0,80):verified&&typeof x.writer_id==='string'?x.writer_id.slice(0,80):''});
   }
   if(!samples.length)throw Error('Корпус пуст');return samples;
  }
@@ -1984,30 +1987,36 @@ const CorpusCore=(()=>{
   const origin=strokes[0]?.[0]?.[2]??0;for(const stroke of strokes)for(const p of stroke)p[2]-=origin;
   const sample={id,language,reference,width,writer,style,strokes};parse(JSON.stringify(sample));return sample;
  }
- return {parse,makeBatch,result,capture,LIMIT,MAX_SAMPLES};
+ function summarize(records){
+  const groups=new Map();
+  for(const r of records){const key=JSON.stringify([r.language,r.mode]);let g=groups.get(key);if(!g){g={language:r.language,mode:r.mode,samples:0,scored:0,failed:0,partial:0,characters:0,words:0,characterErrors:0,wordErrors:0};groups.set(key,g)}g.samples++;g.failed+=Number(r.status==='failed');g.partial+=Number(r.status==='partial');const m=r.metrics;if(!m||!['characters','words','characterErrors','wordErrors'].every(k=>Number.isSafeInteger(m[k])&&m[k]>=0)||!m.characters||!m.words)continue;g.scored++;for(const k of ['characters','words','characterErrors','wordErrors'])g[k]+=m[k];}
+  return [...groups.values()].map(g=>({...g,CER:g.characters?g.characterErrors/g.characters:null,WER:g.words?g.wordErrors/g.words:null}));
+ }
+ return {parse,makeBatch,result,capture,summarize,LIMIT,MAX_SAMPLES};
 })();
 $('corpusBenchmark').onclick=()=>{
  if(!native()){status('Пакетный тест требует Android и загруженных языковых моделей.');return}
  if(batch){status('Завершите текущее распознавание.');return}
- const div=el('div'),file=el('input'),mode=el('select'),log=el('p'),progress=el('progress');let samples=[],records=[],running=false,reading=false,active=null,closed=false,job=0;
+ const div=el('div'),file=el('input'),mode=el('select'),log=el('p'),progress=el('progress'),summary=el('div');let samples=[],records=[],running=false,reading=false,active=null,closed=false,job=0;
  file.type='file';file.accept='.jsonl,application/jsonl,text/plain';mode.append(new Option('По строкам','lines'),new Option('Сложный почерк','careful'),new Option('Целая страница','page'),new Option('Все режимы','both'));progress.max=1;progress.value=0;
  const start=btn('Начать пакетный тест',()=>{
   if(running||reading||batch||!samples.length)return;
-  records=[];running=true;start.disabled=true;file.disabled=true;mode.disabled=true;stop.disabled=false;out.disabled=true;
+  records=[];summary.replaceChildren();running=true;start.disabled=true;file.disabled=true;mode.disabled=true;stop.disabled=false;out.disabled=true;
   const selected=mode.value==='both'?['lines','careful','page']:[mode.value],count=samples.length*selected.length;let i=0;progress.max=count;progress.value=0;const generation=++job;
-  const finish=()=>{running=false;active=null;file.disabled=false;mode.disabled=false;start.disabled=!samples.length;stop.disabled=true;out.disabled=!records.length;log.textContent=`Завершено ${records.length}/${count}. Неудачных: ${records.filter(r=>r.status==='failed').length}; частичных: ${records.filter(r=>r.status==='partial').length}.`};
+  const renderSummary=()=>{summary.replaceChildren();for(const g of CorpusCore.summarize(records)){summary.append(el('p',g.language+' · '+g.mode+' — '+g.scored+'/'+g.samples+' оценено; CER '+(g.CER===null?'—':(100*g.CER).toFixed(2)+'%')+'; WER '+(g.WER===null?'—':(100*g.WER).toFixed(2)+'%')+'; ошибок слов '+g.wordErrors+'/'+g.words+'; отказов '+g.failed,'muted'))}};
+  const finish=()=>{renderSummary();running=false;active=null;file.disabled=false;mode.disabled=false;start.disabled=!samples.length;stop.disabled=true;out.disabled=!records.length;log.textContent=`Завершено ${records.length}/${count}. Неудачных: ${records.filter(r=>r.status==='failed').length}; частичных: ${records.filter(r=>r.status==='partial').length}.`};
   const step=()=>{
    if(closed||!running||generation!==job)return;
    if(i>=count){finish();return}if(batch){log.textContent='Движок занят';finish();return;}
    const sample=samples[Math.floor(i/selected.length)],m=selected[i%selected.length];log.textContent=`Образец ${i+1}/${count} · ${sample.language} · ${m}`;
-   active=CorpusCore.makeBatch(sample,m,segmentInk,done=>{active=null;if(closed||!running||generation!==job)return;records.push(CorpusCore.result(sample,m,done));progress.value=++i;out.disabled=false;setTimeout(step,0)},()=>{if(!closed)finish()});batch=active;recognitionButtons(true);nextRecognition();
+   active=CorpusCore.makeBatch(sample,m,segmentInk,done=>{active=null;if(closed||!running||generation!==job)return;records.push(CorpusCore.result(sample,m,done));renderSummary();progress.value=++i;out.disabled=false;setTimeout(step,0)},()=>{if(!closed)finish()});batch=active;recognitionButtons(true);prepareRecognitionModel();
   };step();
  },'primary');
  const stop=btn('Остановить',()=>{if(!running)return;job++;if(active&&batch===active)stopRecognition();else{running=false;file.disabled=false;mode.disabled=false;start.disabled=!samples.length;stop.disabled=true;out.disabled=!records.length;log.textContent=`Остановлено. Завершённых образцов: ${records.length}.`}});
  const out=btn('Скачать результаты JSONL',()=>{if(records.length)download(new Blob([records.map(x=>JSON.stringify(x)).join('\n')+'\n'],{type:'application/jsonl;charset=utf-8'}),'InkMind-corpus-results.jsonl')});
  start.disabled=stop.disabled=out.disabled=true;
  file.onchange=async()=>{if(running||reading)return;reading=true;start.disabled=true;samples=[];try{const f=file.files[0];if(!f)return;if(f.size>CorpusCore.LIMIT)throw Error('Файл больше 10 МБ');const parsed=CorpusCore.parse(await f.text());if(closed)return;samples=parsed;log.textContent=`Готово: ${samples.length} образцов, языки: ${[...new Set(samples.map(s=>s.language))].join(', ')}`;}catch(e){log.textContent=e.message;}finally{reading=false;start.disabled=!samples.length}};
- div.append(el('p','Импорт траекторий пера с независимыми эталонами, до 500 образцов. Не фотографии. Локальный движок получает только штрихи, язык и контекст своих предыдущих ответов. Тест не меняет тетрадь.','muted'),el('label','Корпус JSONL'),file,el('label','Режим'),mode,start,stop,progress,log,out,el('p','Формат: одна строка JSON с id, language, reference, width, strokes (массив штрихов, в каждом точки [x,y,t] в миллисекундах); writer и style необязательны. Результаты содержат эталоны и распознанный текст.','muted'));
+ div.append(el('p','Импорт траекторий пера с независимыми эталонами, до 500 образцов. Поддерживаются файлы из «Проверенные рукописные образцы». Не фотографии. Локальный движок получает только штрихи, язык и контекст своих предыдущих ответов. Тест не меняет тетрадь.','muted'),el('label','Корпус JSONL'),file,el('label','Режим'),mode,start,stop,progress,log,summary,out,el('p','Формат: одна строка JSON с id, language, reference, width, strokes (массив штрихов, в каждом точки [x,y,t] в миллисекундах); writer и style необязательны. Результаты содержат эталоны и распознанный текст.','muted'));
  ask('Пакетный тест ML Kit',div,()=>!running,'Закрыть');$('modal').addEventListener('close',()=>{closed=true;job++;running=false;if(active&&batch===active)stopRecognition();},{once:true});
 };
 // END CORPUS MODULES
