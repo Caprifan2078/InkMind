@@ -74,7 +74,7 @@ assert.ok(messages.at(-1).includes('удалены'));
 assert.ok(source.includes('id="personalInk"'));
 assert.ok(source.includes('Обучить личную модель'));
 assert.ok(source.includes("if(!consent.checked)throw Error('Подтвердите проверку текста.')"));
-assert.ok(source.includes('personalInkReview(line,done.lang)'));
+assert.ok(source.includes('personalInkReview(line,done.lang,word=>'));
 assert.equal(JSON.stringify(line),snapshot);
 // An old untagged calibration cannot be silently reused.
 const oldProfile=JSON.parse(JSON.stringify(learned.profile));
