@@ -53,6 +53,7 @@ jobs:
           node tests/dictionary_review.test.cjs
           node tests/russian_quality_retry.test.cjs
           python3 tests/ink_synthetic_curriculum.py
+          node tests/notebook_toolbar.test.cjs
       - name: Native regression tests
         run: |
           mkdir -p /tmp/ink-java
