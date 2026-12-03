@@ -1070,11 +1070,14 @@ function mergeInkCandidates(primary,secondary){return [...new Set([...primary,..
 function retryInkWithoutContext(mode,context,alreadyRetried,ok,candidates,variant=false){return mode==='careful'&&(!!context||variant)&&!alreadyRetried&&ok}
 // Estimate a line's baseline from substantial strokes; alternate geometry only, never overwrite the manuscript.
 function deskewInk(line){
- const boxes=line.strokes.map(inkBounds).filter(b=>b.h>=7);
+ const all=line.strokes.map(inkBounds),heights=all.map(b=>b.h).filter(v=>Number.isFinite(v)&&v>0).sort((a,b)=>a-b);
+ const reference=heights[Math.floor((heights.length-1)*.75)]||0;
+ if(!reference)return null;
+ const boxes=all.filter(b=>b.h>=reference*.35);
  if(boxes.length<4)return null;
  const h=median(boxes.map(b=>b.h)),centers=boxes.map(b=>[(b.x0+b.x1)/2,b.cy]);
  const xmin=Math.min(...centers.map(p=>p[0])),xmax=Math.max(...centers.map(p=>p[0]));
- if(xmax-xmin<Math.max(30,3*h))return null;
+ if(xmax-xmin<3*h)return null;
  const n=centers.length,mx=centers.reduce((a,p)=>a+p[0],0)/n,my=centers.reduce((a,p)=>a+p[1],0)/n;
  let xx=0,xy=0,yy=0;for(let [x,y] of centers){xx+=(x-mx)**2;xy+=(x-mx)*(y-my);yy+=(y-my)**2}
  const slope=xy/xx;
