@@ -163,14 +163,14 @@ def evaluate(model,x,rows,alphabet,mode="greedy"):
 
 def score_transcripts(rows,predictions):
     """Report word and character errors and per-writer exact accuracy.
-    Scores are lowercased, whitespace-normalized; digits and punctuation are
+    References are lowercased, whitespace-normalized; digits and punctuation are
     excluded by the current sequence alphabet, not claimed as supported.
     """
     if not rows or len(rows)!=len(predictions):raise ValueError("Missing or extra predictions")
     total_char=errors=correct=total_words=word_errors=0
     writers={}
     for r,p in zip(rows,predictions):
-        ref=normalize(r["text"]);pred=normalize(p)
+        ref=normalize(r["text"]);pred=p
         s,d,i=align(ref,pred)
         errors+=s+d+i;total_char+=len(ref);correct+=pred==ref
         ws,wd,wi=align(ref.split(),pred.split())
@@ -184,7 +184,7 @@ def score_transcripts(rows,predictions):
                 character_errors=errors,reference_characters=total_char,cer=errors/max(1,total_char),
                 word_errors=word_errors,reference_words=total_words,wer=word_errors/max(1,total_words),
                 per_writer=writers,macro_writer_exact_accuracy=sum(w["exact_accuracy"] for w in writers.values())/len(writers),
-                scope="Lowercase alphabet and whitespace; not case, numeral, or punctuation accuracy")
+                scope="Lowercase alphabet; raw prediction exact/CER, split word WER; not case, numeral, or punctuation accuracy")
 
 def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,character_epochs,synthetic_count=0,synthetic_epochs=3):
     torch.manual_seed(SEED);random.seed(SEED)
