@@ -1,0 +1,36 @@
+name: InkMind English character training
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ['tests/train_uji_characters.py', '.github/workflows/english-training.yml']
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  train-english:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate parser and geometry
+        run: python3 tests/train_uji_characters.py --selftest
+      - name: Fetch official licensed UJI corpus
+        run: |
+          curl --fail --location --retry 3 --max-time 120 'https://archive.ics.uci.edu/static/public/177/uji%2Bpen%2Bcharacters%2Bversion%2B2.zip' -o /tmp/uji.zip
+          sha256sum /tmp/uji.zip
+      - name: Install CPU PyTorch
+        run: python3 -m pip install --disable-pip-version-check --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
+      - name: Train on real strokes and evaluate official held-out writers
+        run: python3 tests/train_uji_characters.py --zip /tmp/uji.zip --output english-training --epochs 20
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: english-character-research
+          path: english-training/
+          if-no-files-found: warn
