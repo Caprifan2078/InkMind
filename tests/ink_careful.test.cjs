@@ -25,6 +25,9 @@ assert.equal(api.segmentInk([],'careful').length,0);
 assert.equal(api.recognitionContext([{candidates:['первая']},{error:'timeout',candidates:[]}],2),'');
 assert.equal(api.recognitionContext([{candidates:['первая']},{error:'timeout'},{candidates:['новая']}],3),'новая');
 assert.equal(api.recognitionContext([{candidates:['один']},{candidates:['два']}],2),'один\nдва');
+// Disagreement and uncertain column layout must not contaminate the next line.
+for(const [rows,end,expected] of [[[{"candidates":["ошибочная строка"],"consensus":{"passes":2,"agreement":false}}],1,""],[[{"candidates":["проверено"],"consensus":{"passes":2,"agreement":true}},{"candidates":["ошибочная строка"],"consensus":{"passes":2,"agreement":false}}],2,""],[[{"candidates":["ошибочная строка"],"consensus":{"passes":2,"agreement":false}},{"candidates":["проверено"],"consensus":{"passes":2,"agreement":true}}],2,"проверено"],[[{"candidates":["проверено"],"consensus":{"passes":2,"agreement":true}},{"candidates":["проверено"],"consensus":{"passes":2,"agreement":true}}],2,"проверено\nпроверено"],[[{"candidates":["первая"],"layoutWarning":true}],1,""],[[{"candidates":["один"],"column":1},{"column":2}],1,""],[[{"candidates":["обычная"]}],1,"обычная"]])assert.equal(api.recognitionContext(rows,end),expected);
+console.log('PASS: 7 context isolation checks; disagreement remains a review signal, not calibrated confidence');
 assert.equal(api.recognitionContext([{candidates:['длинная строка из нескольких слов']}],1).length,20);
 assert.deepEqual(Array.from(api.mergeInkCandidates(['мама','мама'],['мама','рама',''])),['мама','рама']);
 assert.equal(api.mergeInkCandidates(Array.from({length:12},(_,i)=>String(i)),[]).length,10);
