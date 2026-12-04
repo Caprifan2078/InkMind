@@ -21,3 +21,5 @@ assert.equal(cardExport([{cards:[]}]),'');
 assert.equal(cardExport([{cards:[{front:'Вопрос "А"',back:'строка 1\nстрока 2\tпример <текст>'}]}]),'#separator:Tab\n#html:false\n#columns:Front\tBack\n"Вопрос ""А"""\t"строка 1\nстрока 2\tпример <текст>"\n');
 assert.equal(cardExport([{cards:[{front:'A',back:'B'}]},{cards:[{front:'C',back:'D'}]}]).split('\n').length,6);
 console.log('PASS Anki UTF-8 card export and multiline fields');
+
+const grouped=index([{title:'Первая',folder:'Учёба / Тема',folderKey:'one',pages:1,files:0,cards:2,base:'InkMind/A/'},{title:'Вторая',folder:'Учёба / Тема',folderKey:'one',pages:2,files:0,cards:0,base:'InkMind/B/'},{title:'Третья',folder:'Учёба / Тема',folderKey:'two',pages:1,files:0,cards:0,base:'InkMind/C/'}]);assert.equal((grouped.match(/<details open/g)||[]).length,2);assert.ok(grouped.includes('Папок: 2'));assert.ok(grouped.includes('InkMind/A/study-cards.txt'));assert.ok(!grouped.includes('InkMind/B/study-cards.txt'));assert.ok(grouped.includes('href="study-cards-anki.txt"'));assert.ok(!index([]).includes('study-cards-anki.txt'));console.log('PASS grouped offline index and conditional review links');
