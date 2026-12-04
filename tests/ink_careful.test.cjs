@@ -157,6 +157,10 @@ assert.equal(c([['булок','булак'],['булак','булок'],['бул
 assert.equal(c([['a','b','b'],['b'],[]]).suggested,null);
 assert.equal(c([['hello world',' hello  world '],['hello world']]).candidates[0],'hello world');
 assert.equal(c([[],['read'],[]]).primary,'read');
+for(const [passes,agreement,count,primary] of [[[['ошибка'],[]],false,2,'ошибка'],[[['ошибка'],[],['ошибка']],false,3,'ошибка'],[[[],['слово'],[]],false,3,'слово'],[[['слово'],['слово']],true,2,'слово'],[[[],[]],false,2,'']]){
+ const result=c(passes);assert.equal(result.agreement,agreement);assert.equal(result.passes,count);assert.equal(result.primary,primary);
+ assert.equal(api.recognitionContext([{candidates:result.candidates,consensus:result}],1),agreement?primary:'');
+}
 assert.equal(adaptive.shouldThirdInkPass([['one'],['two']],'careful'),true);
 assert.equal(adaptive.shouldThirdInkPass([['one'],['one']],'careful'),false);
 assert.equal(adaptive.shouldThirdInkPass([['one'],['two'],['three']],'careful'),false);

@@ -1535,16 +1535,16 @@ function densifyInk(strokes,step=5,limit=24000){
  return added?out:null;
 }
 function inkPassConsensus(passes){
- const lists=passes.map(list=>{const seen=new Set(),out=[];for(const value of list||[]){if(typeof value!=='string')continue;const key=inkCandidateKey(value);if(!key||seen.has(key))continue;seen.add(key);out.push(value);if(out.length===5)break}return out}).filter(l=>l.length);
- const primary=lists[0]?.[0]||'',counts=new Map();
+ const lists=passes.map(list=>{const seen=new Set(),out=[];for(const value of list||[]){if(typeof value!=='string')continue;const key=inkCandidateKey(value);if(!key||seen.has(key))continue;seen.add(key);out.push(value);if(out.length===5)break}return out});
+ const primary=lists.find(l=>l.length)?.[0]||'',counts=new Map();
  lists.forEach((list,pass)=>list.forEach((value,i)=>{
   const key=inkCandidateKey(value),item=counts.get(key)||{text:value,key,top:0,support:0,rank:0,first:pass*5+i};
   item.support++;item.top+=Number(i===0);item.rank+=1/(i+1);counts.set(key,item);
  }));
  const ranked=[...counts.values()].sort((a,b)=>b.top-a.top||b.support-a.support||b.rank-a.rank||a.first-b.first);
- const agreement=lists.length>=2&&lists.every(l=>inkCandidateKey(l[0])===inkCandidateKey(primary));
+ const agreement=lists.length>=2&&lists.every(l=>l.length>0&&inkCandidateKey(l[0])===inkCandidateKey(primary));
  // A vote is not a calibrated confidence. Never replace the primary automatically.
- const suggested=lists.length>=3&&!agreement&&ranked[0]?.top>=2&&ranked[0].key!==inkCandidateKey(primary)?ranked[0].text:null;
+ const suggested=lists.filter(l=>l.length).length>=3&&!agreement&&ranked[0]?.top>=2&&ranked[0].key!==inkCandidateKey(primary)?ranked[0].text:null;
  return {primary,agreement,passes:lists.length,suggested,candidates:[primary,...ranked.filter(x=>x.key!==inkCandidateKey(primary)).map(x=>x.text)].filter(Boolean).slice(0,10)};
 }
 function shouldThirdInkPass(passes,mode){
