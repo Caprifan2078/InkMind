@@ -2440,7 +2440,12 @@ async function showInline(a,host){if(isImage(a)){let img=el('img',undefined,'boo
 // BEGIN READ ONLY INK
 function inkReaderIndex(index,count){return Number.isInteger(index)&&Number.isInteger(count)&&count>0?Math.max(0,Math.min(count-1,index)):0}
 function inkReaderScale(scale){return Number.isFinite(scale)?Math.max(.15,Math.min(5,scale)):1}
-function inkReaderSize(w,h,dpr=1){const k=Math.min(2,Math.max(1,dpr),Math.sqrt(4000000/(w*h)));return {w:Math.max(1,Math.floor(w*k)),h:Math.max(1,Math.floor(h*k))}}
+function inkReaderSize(w,h,dpr=1){
+ if(!Number.isFinite(w)||!Number.isFinite(h)||w<=0||h<=0)return {w:1,h:1};
+ const density=Number.isFinite(dpr)?Math.max(1,dpr):1;
+ const k=Math.min(2,density,2000/Math.sqrt(w)/Math.sqrt(h),8192/Math.max(w,h));
+ return {w:Math.max(1,Math.min(8192,Math.floor(w*k))),h:Math.max(1,Math.min(8192,Math.floor(h*k)))};
+}
 // END READ ONLY INK
 let inkReaderState=null,inkReaderGeneration=0;
 function inkReaderLayout(reset=false){
