@@ -85,7 +85,8 @@ function suggest(query,templates,maxDistance,minMargin){
 const PERSONAL_LIMIT=96,PERSONAL_VERSION=1;
 function wordLabel(text,language){
  if(!['ru','en'].includes(language))return null;
- const s=String(text??'').normalize('NFC').trim().toLowerCase();
+ if(typeof text!=='string')return null;
+ const s=text.normalize('NFC').trim().toLowerCase().replace(/[\u2010\u2011]/gu,'-').replace(/\u2019/gu,"'");
  if(s.length<1||s.length>40)return null;
  const re=language==='ru'?/^[а-яё]+(?:[-'][а-яё]+)*$/u:/^[a-z]+(?:[-'][a-z]+)*$/u;
  return re.test(s)?s:null;
@@ -117,11 +118,20 @@ function calibrationTag(items){
 function cleanPersonal(profile){
  const result={version:PERSONAL_VERSION,items:[],calibration:{ru:null,en:null}};
  if(!profile||profile.version!==PERSONAL_VERSION||!Array.isArray(profile.items))return result;
- const seen=new Set(),counts={ru:0,en:0};
+ const seen=new Set(),counts={ru:0,en:0},labels=new Map(),ambiguous=new Set();
+ // Imported profiles may contain a single exact geometry with conflicting
+ // labels. Quarantine the shape instead of trusting arbitrary list order.
+ for(const item of profile.items.slice(-PERSONAL_LIMIT*2)){
+  const word=wordLabel(item?.word,item?.language),features=compactFeatures(item?.features);
+  if(!word||!features)continue;
+  const key=item.language+':'+featureKey(features),prior=labels.get(key);
+  if(prior!==undefined&&prior!==word)ambiguous.add(key);
+  else labels.set(key,word);
+ }
  for(const item of profile.items.slice(-PERSONAL_LIMIT*2).reverse()){
   const word=wordLabel(item?.word,item?.language),features=compactFeatures(item?.features);
   if(!word||!features||counts[item.language]>=PERSONAL_LIMIT)continue;
-  const key=item.language+':'+featureKey(features);if(seen.has(key))continue;
+  const key=item.language+':'+featureKey(features);if(seen.has(key)||ambiguous.has(key))continue;
   seen.add(key);counts[item.language]++;result.items.push({language:item.language,word,features});
  }
  result.items.reverse();
@@ -217,11 +227,20 @@ function selftest(){
  assert.equal(wordLabel('тест test','ru'),null);
  assert.equal(wordLabel('2026','en'),null);
  assert.equal(wordLabel('first-word','en'),'first-word');
+ assert.equal(wordLabel('кто\u2011то','ru'),'кто-то');
+ assert.equal(wordLabel('по\u2010русски','ru'),'по-русски');
+ assert.equal(wordLabel('don\u2019t','en'),"don't");
+ assert.equal(wordLabel(['слово'],'ru'),null);
+ assert.equal(wordLabel('кто — то','ru'),null);
  assert.equal(compactFeatures({points:[]}),null);
  assert.equal(personalCalibration([]),null);
  const first=learnPersonal(null,[{text:'слово',strokes:a}],'ru');
  assert.equal(first.added,1);
  assert.equal(first.calibrated,false);
+ const item=first.profile.items[0];
+ const conflict=cleanPersonal({version:1,items:[item,{...item,word:'другое'},{...item,language:'en',word:'word'}]});
+ assert.equal(conflict.items.length,1);assert.equal(conflict.items[0].language,'en');
+ assert.equal(cleanPersonal({version:1,items:[item,{...item}]}).items.length,1);
  assert.equal(personalHint(first.profile,a,'ru'),null);
  const dupe=learnPersonal(first.profile,[{text:'слово',strokes:b},{text:'другое',strokes:b}],'ru');
  assert.equal(dupe.duplicates,1);assert.equal(dupe.conflicts,1);assert.equal(dupe.added,0);
