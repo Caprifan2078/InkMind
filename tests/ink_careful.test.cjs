@@ -85,6 +85,11 @@ const big=reader.inkReaderSize(3200,2500,3);
 assert.ok(big.w*big.h<=4000000);
 assert.ok(Math.abs(big.w/big.h-3200/2500)<.002);
 assert.equal(reader.inkReaderSize(800,1000,1).w,800);
+for(const args of [[1,1e15,3],[1e15,1,3],[800,100000,2],[800,1000,1],[3200,2500,3],[0,100,2],[NaN,100,1],[800,1000,NaN],[1e308,1e308,2]]){
+ const pixels=reader.inkReaderSize(...args);
+ assert.ok(Number.isInteger(pixels.w)&&Number.isInteger(pixels.h)&&pixels.w>=1&&pixels.h>=1&&pixels.w<=8192&&pixels.h<=8192&&pixels.w*pixels.h<=4000000);
+}
+
 const viewer=range('let inkReaderState=null','function renderBook(){');
 assert.ok(!/\b(?:changed|save|goto|pushHistory|appendPen|erase)\s*\(/.test(viewer),'Reader must not mutate editor or save history');
 assert.ok(viewer.includes('paintInk(x,p.strokes||[])'));
