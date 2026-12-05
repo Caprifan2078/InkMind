@@ -76,11 +76,17 @@ def rapidocr_engine(model_path):
         "EngineConfig.onnxruntime.intra_op_num_threads":2,
         "EngineConfig.onnxruntime.inter_op_num_threads":1,
     })
-    # Match the model author's recommended RapidOCR resize profile.
+    # RapidOCR 3.10 lazily initializes the recognition engine on first use.
+    # Initialize it explicitly so the pinned model's resize profile can be set
+    # before inference. This is intentionally version-pinned in CI.
+    load_rec=getattr(model,"_load_rec_model",None)
+    if not callable(load_rec):
+        raise RuntimeError("RapidOCR 3.10 recognition initializer is unavailable")
+    load_rec()
     text_rec=getattr(model,"text_rec",None)
     original_resize=getattr(text_rec,"resize_norm_img",None)
     if not callable(original_resize):
-        raise RuntimeError("RapidOCR recognition adapter is unavailable")
+        raise RuntimeError("RapidOCR recognition resize adapter is unavailable")
     text_rec.rec_image_shape=[3,48,48]
     text_rec.resize_norm_img=lambda img,ratio:original_resize(img,max(640/48,1.5*ratio))
     def recognize(image,lang):
