@@ -300,7 +300,25 @@ function studySearchTargetRegression(source){
   p.strokes[0].points[0][0]++;assert.equal(api.LibraryCore.search(data,'printed fragment '+i).total,0);
   assert.equal(api.LibraryCore.search(data,'тема занятия '+i).rows[0].source,'label');
  }
- assert.ok(source.includes("r.source==='printed'&&r.pageId&&curPage()?.id===r.pageId)openInkReader(true)"));
+ assert.ok(source.includes("r.source==='printed'&&r.pageId&&curPage()?.id===r.pageId)openInkReader(true,{query:q})"));
  console.log('PASS: 2000 search source/preview/navigation cases and stale ink exclusion');
 }
 studySearchTargetRegression(html);
+
+function precisePrintedSearchRegression(source){
+ const range=(a,b)=>{const x=source.indexOf(a),y=source.indexOf(b,x+a.length);assert.ok(x>=0&&y>x);return source.slice(x,y)};
+ const api=Function(range('// BEGIN TYPESET CORE','// END TYPESET CORE')+range('const LibraryCore =','// Independent bookshelf dialog')+';return {printedSearchTarget,typesetCapture,typesetAdd,LibraryCore}')();
+ const pen=(x,y)=>({tool:'pen',color:'#223344',width:2,points:[[x,y,1,.5],[x+40,y+16,2,.5]]});
+ for(let i=0;i<2000;i++){
+  const p={id:'p',text:'',strokes:[pen(30,80),pen(40,20),pen(200,200)],objects:[],width:800,height:1000};
+  p.typesetBlocks=api.typesetAdd(p,api.typesetCapture(p,[p.strokes[0]]),'Повтор '+i);
+  p.typesetBlocks=api.typesetAdd(p,api.typesetCapture(p,[p.strokes[1]]),'ПОВТОР '+i);
+  p.typesetBlocks=api.typesetAdd(p,api.typesetCapture(p,[p.strokes[2]]),'Другая строка');
+  const target=q=>api.printedSearchTarget(p,q,api.LibraryCore.norm),before=JSON.stringify(p);
+  assert.equal(target('повтор '+i).index,1);assert.equal(target('другая строка').index,2);assert.equal(target('несуществующее'),null);assert.equal(target(' '),null);assert.equal(JSON.stringify(p),before);
+  p.strokes[1].points[0][0]++;assert.equal(target('повтор '+i).index,0);p.strokes[0].points[0][0]++;assert.equal(target('повтор '+i),null);
+ }
+ assert.ok(source.includes('printedSearchTarget(p,requested.query,LibraryCore.norm)'));assert.ok(source.includes("classList.add('reader-search-hit')"));
+ console.log('PASS: 2000 precise printed search target cases, reading order, duplicate matches, stale fallback and source preservation');
+}
+precisePrintedSearchRegression(html);
