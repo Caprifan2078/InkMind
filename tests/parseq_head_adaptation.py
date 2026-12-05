@@ -40,9 +40,41 @@ def predict_rows(model, tokenizer, rows):
         for r in rows:
             x=preprocess(render(r["strokes"],96,4))
             logits=model(tokenizer,x)
-            labels,_=tokenizer.decode(logits.softmax(-1))
-            out[r["id"]]={"prediction":labels[0]}
+            labels,probs=tokenizer.decode(logits.softmax(-1))
+            confidence=float(probs[0].mean()) if len(probs[0]) else 0.0
+            out[r["id"]]={"prediction":labels[0],"confidence":confidence}
     return out
+
+def fuse(rows, baseline, raster, policy):
+    """Fixed candidate policies, never use reference text at inference."""
+    mode, threshold=policy
+    out={}
+    for row in rows:
+        k=row["id"]; b=baseline.get(k,{}); a=raster.get(k,{})
+        primary=b.get("prediction","") if not b.get("error") else ""
+        candidate=a.get("prediction","")
+        key=prediction_words(candidate)
+        options=b.get("candidates") or []
+        known=any(prediction_words(x)==key for x in options[:5] if isinstance(x,str))
+        variants=b.get("variants",{})
+        agrees=any(not v.get("error") and prediction_words(v.get("prediction",""))==key
+                   for name,v in variants.items() if name in ("denseGeometry","localWritingArea"))
+        use=(mode!="baseline" and primary and key and key!=prediction_words(primary)
+             and known and a.get("confidence",0)>=threshold and (mode=="candidate" or agrees))
+        out[k]={"prediction":candidate if use else primary}
+    return out
+
+def select_fusion(rows, baseline, raster):
+    base=score(rows,fuse(rows,baseline,raster,("baseline",1)))
+    best=("baseline",1); best_rank=(base["exact_correct"],-base["cer"])
+    for mode in ("agreement","candidate"):
+        for threshold in (.8,.9,.95):
+            p=(mode,threshold); pred=fuse(rows,baseline,raster,p)
+            delta=paired(rows,baseline,pred); m=score(rows,pred)
+            rank=(m["exact_correct"],-m["cer"])
+            if delta["fixed"]>=2 and delta["harmed"]==0 and m["cer"]<=base["cer"] and rank>best_rank:
+                best,best_rank=p,rank
+    return best
 
 def fit(model, tokenizer, rows, baseline, field):
     train,val,test=split(rows,field)
@@ -72,13 +104,18 @@ def fit(model, tokenizer, rows, baseline, field):
             if (m["exact_correct"],-m["cer"])>(best["exact_correct"],-best["cer"]):
                 best=m;selected=epoch;best_state={k:v.detach().clone() for k,v in model.head.state_dict().items()}
     model.head.load_state_dict(best_state)
+    adapted_val=predict_rows(model,tokenizer,val)
+    policy=select_fusion(val,baseline,adapted_val)
     after=predict_rows(model,tokenizer,test)
+    fused=fuse(test,baseline,after,policy)
     report={"train_samples":len(train),"validation_samples":len(val),"test_samples":len(test),
             "groups":{k:sorted({group(r,field) for r in a}) for k,a in zip(("train","validation","test"),(train,val,test))},
             "trainable_parameters":sum(p.numel() for p in model.parameters() if p.requires_grad),
             "selected_epoch":selected,"validation_history":history,"validation_before":score(val,before_val),
             "validation_selected":best,"test_pretrained":score(test,before_test),"test_adapted":score(test,after),
             "test_mlkit":score(test,baseline),"paired_adaptation":paired(test,before_test,after),
+            "fusion_policy":list(policy),"fusion_validation":score(val,fuse(val,baseline,adapted_val,policy)),
+            "fusion_test":score(test,fused),"fusion_paired":paired(test,baseline,fused),
             "test_ids":[r["id"] for r in test]}
     model.head.load_state_dict(original)
     return report
@@ -96,7 +133,15 @@ def selftest():
     before=head.weight.detach().clone(); opt=torch.optim.AdamW(head.parameters(),lr=.01)
     loss=F.cross_entropy(head(x),y);loss.backward();opt.step()
     assert not torch.equal(before,head.weight) and torch.isfinite(loss)
-    print("PASS: disjoint group partitions and finite head gradient")
+    fixture=[{"id":str(i),"text":"мама"} for i in range(3)]
+    baseline={r["id"]:{"prediction":"рама","candidates":["рама","мама"],"variants":{"denseGeometry":{"prediction":"мама"}}} for r in fixture}
+    raster={r["id"]:{"prediction":"мама","confidence":.97} for r in fixture}
+    policy=select_fusion(fixture,baseline,raster)
+    assert policy[0]!="baseline" and score(fixture,fuse(fixture,baseline,raster,policy))["exact_correct"]==3
+    assert select_fusion([dict(r,text="рама") for r in fixture],baseline,raster)[0]=="baseline"
+    assert fuse(fixture,baseline,{r["id"]:{"prediction":"чужой","confidence":.99} for r in fixture},policy)["0"]["prediction"]=="рама"
+    assert fuse(fixture,{"0":{"error":"timeout"}},raster,policy)["0"]["prediction"]==""
+    print("PASS: disjoint groups, finite head gradient, conservative fusion selection")
 
 def main():
     p=argparse.ArgumentParser()
