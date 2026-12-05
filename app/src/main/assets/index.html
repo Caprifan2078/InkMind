@@ -1971,6 +1971,11 @@ function attachmentExportName(s){const raw=String(s),match=/(\.[A-Za-z0-9]{1,12}
 function download(blob,name){
  if(native()){
   if(download.reading){status('Подготовка другого файла уже выполняется.');return false}
+  // Match ExportPayload.MAX_ENCODED before allocating a Base64 data URL.
+  const size=blob?.size,encodedLimit=140000000;
+  if(!Number.isSafeInteger(size)||size<0){status('Некорректный размер файла.');return false}
+  const expectedLength=4*Math.ceil(size/3);
+  if(expectedLength>encodedLimit){status('Файл слишком большой для экспорта в Android (до 105 МБ). Экспортируйте лекции отдельно.');return false}
   download.reading=true;
   let reader,timer=null,settled=false;
   const finish=()=>{if(settled)return false;settled=true;download.reading=false;if(timer!==null)clearTimeout(timer);if(reader){reader.onload=null;reader.onerror=null;reader.onabort=null}return true};
@@ -1983,6 +1988,8 @@ function download(blob,name){
     if(settled)return;
     const value=reader.result,comma=typeof value==='string'?value.indexOf(','):-1;
     if(comma<0||!/^data:[^,]*;base64,/i.test(value)){fail('Не удалось подготовить данные файла.');return}
+    const padding=size%3===0?0:3-size%3;
+    if(value.length-comma-1!==expectedLength||(padding>0&&!value.endsWith('='.repeat(padding)))||(padding===0&&value.endsWith('='))){fail('Размер подготовленного файла не совпадает с исходным.');return}
     if(!finish())return;
     try{window.InkNative.saveFile(name,value.slice(comma+1),blob.type||'application/octet-stream')}catch(e){status('Не удалось передать файл Android: '+(e.message||'неизвестная ошибка'))}
    };
