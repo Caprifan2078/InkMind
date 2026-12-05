@@ -1467,9 +1467,10 @@ function reviewOriginalLine(line,number){
 function validTypesetBlocks(blocks){
  if(blocks===undefined)return true;
  if(!Array.isArray(blocks)||blocks.length>100)return false;
- let size=0;
+ let size=0;const ids=new Set();
  for(const b of blocks){
   if(!b||typeof b.text!=='string'||!b.text.trim()||b.text.includes('[не распознано]')||b.text.length>4000||b.text.split('\n').length>100||!Array.isArray(b.sources)||!b.sources.length||b.sources.length>5000)return false;
+  if(b.id!==undefined){if(typeof b.id!=='string'||!b.id||b.id.length>120||ids.has(b.id))return false;ids.add(b.id)}
   const seen=new Set();
   for(const a of b.sources){
    if(!a||!Number.isSafeInteger(a.i)||a.i<0||seen.has(a.i)||typeof a.signature!=='string'||!a.signature.length)return false;
@@ -1506,7 +1507,7 @@ function typesetPlan(page){
   if(!typesetMatches(page,block)||block.sources.some(a=>hidden.has(a.i))){stale++;continue}
   const rect=typesetBounds(page,block);if(!rect){stale++;continue}
   for(const a of block.sources)hidden.add(a.i);
-  ready.push({index,rect,text:block.text,color:page.strokes[block.sources[0].i].color});
+  ready.push({index,id:block.id,rect,text:block.text,color:page.strokes[block.sources[0].i].color});
  }
  return {strokes:page.strokes.filter((_,i)=>!hidden.has(i)),ready,stale,invalid:false};
 }
@@ -1517,7 +1518,7 @@ function typesetAdd(page,sources,text){
  for(const b of old){
   if(!typesetMatches(page,b)){kept.push(b);continue}
   if(b.sources.some(a=>ids.has(a.i))){
-   if(b.sources.length!==ids.size||!b.sources.every(a=>ids.has(a.i)))return null;
+   if(b.sources.length!==ids.size||!b.sources.every(a=>ids.has(a.i)))return null;if(b.id)block.id=b.id;
   }else kept.push(b);
  }
  const next=[...kept,block];return validTypesetBlocks(next)?next:null;
@@ -2188,14 +2189,14 @@ function validImportant(marks){
  if(!Array.isArray(marks)||marks.length>100)return false;
  const ids=new Set();let total=0;
  for(const m of marks){
-  if(!m||typeof m.id!=='string'||!m.id||m.id.length>120||ids.has(m.id)||!['text','printed'].includes(m.kind)||!['highlight','underline','star'].includes(m.style)||!Number.isSafeInteger(m.start)||m.start<0||typeof m.quote!=='string'||!m.quote.trim()||m.quote.length>2000||typeof m.before!=='string'||m.before.length>32||typeof m.after!=='string'||m.after.length>32||typeof m.note!=='string'||m.note.length>1000||typeof m.at!=='string'||m.at.length>40)return false;
+  if(!m||typeof m.id!=='string'||!m.id||m.id.length>120||ids.has(m.id)||!['text','printed'].includes(m.kind)||!['highlight','underline','star'].includes(m.style)||!Number.isSafeInteger(m.start)||m.start<0||typeof m.quote!=='string'||!m.quote.trim()||m.quote.length>2000||typeof m.before!=='string'||m.before.length>32||typeof m.after!=='string'||m.after.length>32||typeof m.note!=='string'||m.note.length>1000||typeof m.at!=='string'||m.at.length>40||(m.kind==='printed'&&(typeof m.blockId!=='string'||!m.blockId||m.blockId.length>120)))return false;
   ids.add(m.id);total+=m.quote.length+m.note.length;if(total>200000)return false;
  }
  return true;
 }
-function makeImportant(text,start,end,kind,style,id,at){
+function makeImportant(text,start,end,kind,style,id,at,blockId){
  if(typeof text!=='string'||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end>text.length||end<=start)return null;
- const mark={id,kind,style,start,quote:text.slice(start,end),before:text.slice(Math.max(0,start-32),start),after:text.slice(end,end+32),note:'',at};
+ const mark={id,kind,style,start,quote:text.slice(start,end),before:text.slice(Math.max(0,start-32),start),after:text.slice(end,end+32),note:'',at,...(kind==='printed'?{blockId}:{})};
  return validImportant([mark])?mark:null;
 }
 function findImportant(text,m){
@@ -2204,7 +2205,7 @@ function findImportant(text,m){
  while((at=text.indexOf(m.quote,at))!==-1){
   if(++count>1000)return null;
   const end=at+m.quote.length;
-  if(text.slice(Math.max(0,at-32),at)===m.before&&text.slice(end,end+32)===m.after){if(found)return null;found={start:at,end}}
+  if(text.slice(Math.max(0,at-m.before.length),at)===m.before&&text.slice(end,end+m.after.length)===m.after){if(found)return null;found={start:at,end}}
   at++;
  }
  return found;
@@ -2212,12 +2213,12 @@ function findImportant(text,m){
 function importantTarget(page,m,ready){
  if(m.kind==='text'){const range=findImportant(page.text,m);return range?{...range,kind:'text'}:null}
  let found=null;
- for(const b of ready||[]){const range=findImportant(b.text,m);if(range){if(found)return null;found={...range,kind:'printed',index:b.index}}}
+ for(const b of ready||[]){if(b.id!==m.blockId)continue;const range=findImportant(b.text,m);if(range){if(found)return null;found={...range,kind:'printed',index:b.index}}}
  return found;
 }
 function importantAdd(page,mark){
  if(!validImportant([mark])||!validImportant(page.important))return null;
- const old=page.important??[],same=old.find(m=>m.kind===mark.kind&&m.start===mark.start&&m.quote===mark.quote&&m.before===mark.before&&m.after===mark.after);
+ const old=page.important??[],same=old.find(m=>m.kind===mark.kind&&m.blockId===mark.blockId&&m.style===mark.style&&m.start===mark.start&&m.quote===mark.quote&&m.before===mark.before&&m.after===mark.after);
  const next=same?old.map(m=>m===same?{...m,style:mark.style}:m):[...old,mark];
  return validImportant(next)?next:null;
 }
@@ -2241,14 +2242,16 @@ function copyOrShareText(text,share=false){
  if(text.length>200000){status('Выберите текст до 200 000 символов.');return}
  if(native()&&typeof window.InkNative.textAction==='function'){window.InkNative.textAction(text,share);return}
  const copy=()=>navigator.clipboard?.writeText?navigator.clipboard.writeText(text).then(()=>status('Текст скопирован.'),()=>manual()):manual();
- function manual(){const div=el('div'),area=el('textarea');area.value=text;area.readOnly=true;div.append(el('p','Выделите и скопируйте текст системным меню.','muted'),area);if($('inkReader').open||$('modal').open){status('Используйте системное меню выделения для копирования.');return}ask('Копирование',div,()=>true,'Закрыть');area.focus();area.select()}
+ function manual(){const host=document.querySelector('dialog[open]')||document.body,area=el('textarea'),active=document.activeElement;area.value=text;area.readOnly=true;area.style.position='fixed';area.style.opacity='0';host.append(area);area.focus();area.select();let ok=false;try{ok=document.execCommand('copy')}catch{}area.remove();active?.focus?.({preventScroll:true});if(ok){status('Текст скопирован.');return}if($('inkReader').open||$('modal').open){status('Используйте системное меню выделения для копирования.');return}const div=el('div'),fallback=el('textarea');fallback.value=text;fallback.readOnly=true;div.append(el('p','Выделите и скопируйте текст системным меню.','muted'),fallback);ask('Копирование',div,()=>true,'Закрыть');fallback.focus();fallback.select()}
  if(share&&navigator.share){navigator.share({text}).catch(e=>{if(e?.name!=='AbortError')copy()})}else copy();
 }
 window.inkTextActionResult=(ok,msg)=>{status(String(msg||''));if($('inkReader').open)$('inkReaderStatus').textContent=String(msg||'')};
-function addImportant(n,p,text,start,end,kind,style){
+function addImportant(n,p,text,start,end,kind,style,index){
  if(!state?.notes.includes(n)||!n.pages.includes(p))return false;
- const mark=makeImportant(text,start,end,kind,style,uid(),now()),next=mark&&importantAdd(p,mark);
+ const block=kind==='printed'?(p.typesetBlocks??[])[index]:null;if(kind==='printed'&&(!block||block.text!==text||!typesetMatches(p,block)))return false;
+ const blockId=block?(block.id||uid()):undefined,mark=makeImportant(text,start,end,kind,style,uid(),now(),blockId),next=mark&&importantAdd(p,mark);
  if(!next){status('Выделите фрагмент до 2000 символов. На странице — до 100 отметок.');return false}
+ if(block&&!block.id){const blocks=p.typesetBlocks.map((b,i)=>i===index?{...b,id:blockId}:b);if(!validTypesetBlocks(blocks))return false;p.typesetBlocks=blocks}
  p.important=next;markNoteChanged(n);save();status('Фрагмент сохранён в «Важное».');return true;
 }
 function appendImportantText(host,text,page,kind,index,ready=[]){
@@ -2974,13 +2977,13 @@ function readerTextSelection(){
 function readerAction(action){
  const r=inkReaderState;if(!r?.typed)return;
  const p=r.note.pages[r.index],sel=readerSelectionCache||readerTextSelection();readerSelectionCache=null;
- const valid=sel?.p===p&&sel.n===r.note&&(p.typesetBlocks??[])[sel.index]?.text===sel.source;
+ const block=(p.typesetBlocks??[])[sel?.index],valid=sel?.p===p&&sel.n===r.note&&block?.text===sel.source&&typesetMatches(p,block);
  if(action==='copy'||action==='share'){
   const ready=typesetPlan(p).ready.slice().sort((a,b)=>a.rect.y-b.rect.y||a.rect.x-b.rect.x);
   copyOrShareText(valid?sel.text:ready.map(b=>b.text).join('\n'),action==='share');return
  }
  if(!valid){$('inkReaderStatus').textContent='Выделите слова внутри одного печатного фрагмента.';return}
- if(addImportant(r.note,p,sel.source,sel.start,sel.end,'printed',action)){const box=$('inkReaderScroll'),top=box.scrollTop,left=box.scrollLeft;const c=$('inkReaderCanvas').getContext('2d');drawPrintedLayer(p,typesetPlan(p),c);box.scrollTop=top;box.scrollLeft=left;$('inkReaderStatus').textContent='Фрагмент сохранён в «Важное».'}
+ if(addImportant(r.note,p,sel.source,sel.start,sel.end,'printed',action,sel.index)){const box=$('inkReaderScroll'),top=box.scrollTop,left=box.scrollLeft;const c=$('inkReaderCanvas').getContext('2d');drawPrintedLayer(p,typesetPlan(p),c);box.scrollTop=top;box.scrollLeft=left;$('inkReaderStatus').textContent='Фрагмент сохранён в «Важное».'}
 }
 for(const [id,action] of [['readerCopy','copy'],['readerShare','share'],['readerHighlight','highlight'],['readerUnderline','underline'],['readerStar','star']]){
  const b=$(id);b.onpointerdown=e=>{readerSelectionCache=readerTextSelection();e.preventDefault()};b.onclick=()=>readerAction(action)
