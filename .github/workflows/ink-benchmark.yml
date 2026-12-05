@@ -15,6 +15,24 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Determine whether CTC retraining is required
+        id: training_gate
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tests/ctc_training_gate.cjs --selftest
+          train=true
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" && -n "$BASE_SHA" ]]; then
+            if git cat-file -e "$BASE_SHA^{commit}" && git diff --name-only -z "$BASE_SHA" HEAD > /tmp/ink-changes; then
+              train=$(node tests/ctc_training_gate.cjs < /tmp/ink-changes)
+            fi
+          fi
+          echo "train=$train" >> "$GITHUB_OUTPUT"
+          echo "CTC retraining required: $train"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -255,15 +273,15 @@ jobs:
             echo "No actual predictions available; correction training not performed"
           fi
       - name: Prepare real handwriting and experimental neural training
-        if: ${{ !cancelled() && steps.tracked_words.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.tracked_words.outcome == 'success' && steps.training_gate.outputs.train != 'false' }}
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - name: Install CPU-only neural training runtime
-        if: ${{ !cancelled() && steps.tracked_words.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.tracked_words.outcome == 'success' && steps.training_gate.outputs.train != 'false' }}
         run: python3 -m pip install --disable-pip-version-check --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
       - name: Train CTC character recognizer on actual pen trajectories
-        if: ${{ !cancelled() && steps.tracked_words.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.tracked_words.outcome == 'success' && steps.training_gate.outputs.train != 'false' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -277,7 +295,7 @@ jobs:
           if [ -s benchmark-output/predictions.jsonl ] && [ -s benchmark-output/neural-ctc/report.json ]; then
             python3 tests/compare_ink_models.py --corpus tests/corpus/russian-ink.jsonl --baseline benchmark-output/predictions.jsonl --neural benchmark-output/neural-ctc --output benchmark-output/neural-comparison.json
           else
-            echo "Both sets of predictions are required for an actual comparison"
+            echo "No paired CTC result for this run (training skipped or unavailable); no comparison claimed"
           fi
       - uses: actions/upload-artifact@v4
         if: always()
