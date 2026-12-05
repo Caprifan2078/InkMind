@@ -29,3 +29,22 @@ function run(source){
  return {cases:15};
 }
 console.log('Gesture regression passed',run(html.slice(html.indexOf('function anchoredScroll('),html.indexOf('if(canvas.addEventListener)',html.indexOf('function anchoredScroll(')))));
+
+function interruptionCases(html){
+ const check=(v,m)=>{if(!v)throw Error(m)};
+ const start=html.indexOf('function anchoredScroll('),end=html.indexOf('\nfunction colName',start),src=html.slice(start,end);
+ let cases=0;
+ for(const initial of [null,{id:1,pointerType:'pen'},{id:2,pointerType:'touch'},{id:3,erasedStrokes:[]}]){
+  let cancels=0,draws=0,blur;
+  const canvas={parentElement:{addEventListener(){}},addEventListener(){}};
+  const window={addEventListener(k,f){if(k==='blur')blur=f}};
+  const run=Function('canvas','window','scheduleDetail','zoom','setZoom','panning','$','initial','cancel','redraw','replayMode',
+   'let drawing=initial;const cancelActiveInk=()=>{drawing=null;cancel()},draw=redraw;'+src+';return ()=>drawing');
+  const get=run(canvas,window,()=>{},1,()=>{},false,()=>({checked:false}),initial,()=>cancels++,()=>draws++,false);
+  check(typeof blur==='function','Missing focus handler');blur();blur();
+  check(get()===null,'Interrupted drawing remains active');
+  check(cancels===Number(!!initial)&&draws===Number(!!initial),'Repeated blur or idle redraw');cases++;
+ }
+ return {cases};
+}
+console.log('Focus interruption regression passed',interruptionCases(html));
