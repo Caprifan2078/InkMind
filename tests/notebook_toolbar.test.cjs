@@ -354,3 +354,25 @@ function cachedTranscriptRegression(source){
  console.log('PASS: cached transcript index, 2000 repeated large-page lookups, typed offsets and edit invalidation');
 }
 cachedTranscriptRegression(html);
+
+function selectionPasteRegression(source){
+ const a=source.indexOf('// BEGIN SELECTION PASTE'),b=source.indexOf('// END SELECTION PASTE');assert.ok(a>=0&&b>a);
+ const {selectionPasteOffset,selectionPastePlan,selectionPointBudget}=Function(source.slice(a,b)+';return {selectionPasteOffset,selectionPastePlan,selectionPointBudget}')();
+ for(let i=0;i<2000;i++){
+  const size={w:800+i%200,h:1000+i%300},bounds={x:650,y:800,w:20+i%100,h:20+i%100};
+  const sel={bounds,strokes:[{tool:i%2?'pen':'marker',points:[[650,800,0,.5],[650+bounds.w,800+bounds.h,1,.5]]}],objs:[]},page={strokes:[],objects:[]},view={x:20+i%150,y:50+i%100,w:220,h:250};
+  const before=JSON.stringify([sel,page]),plan=selectionPastePlan(sel,page,size,view),[dx,dy]=plan.offset;
+  assert.equal(bounds.x+dx,view.x+(view.w-bounds.w)/2);assert.equal(bounds.y+dy,view.y+(view.h-bounds.h)/2);
+  assert.ok(bounds.x+dx>=0&&bounds.y+dy>=0&&bounds.x+dx+bounds.w<=size.w&&bounds.y+dy+bounds.h<=size.h);
+  const duplicate=selectionPastePlan(sel,page,size,null,true);assert.ok(duplicate.offset);assert.ok(Math.abs(duplicate.offset[0])+Math.abs(duplicate.offset[1])>0);
+  assert.equal(JSON.stringify([sel,page]),before);
+  assert.equal(selectionPastePlan(sel,page,{w:1,h:1},view).error,'size');
+ }
+ assert.deepEqual(selectionPasteOffset({x:90,y:90,w:10,h:10},{w:100,h:100},null,true),[-24,-24]);
+ assert.equal(selectionPastePlan({bounds:{x:0,y:0,w:100,h:100},strokes:[{points:[[0,0]]}],objs:[]},{strokes:[]},{w:100,h:100},null,true).error,'overlap');
+ assert.equal(selectionPointBudget([{tool:'marker',points:Array(100001).fill([0,0])}]),false);
+ assert.equal(selectionPastePlan({bounds:{x:0,y:0,w:1,h:1},strokes:[],objs:[{}]},{strokes:[],objects:Array(500).fill({})},{w:100,h:100},null).error,'objects');
+ assert.ok(source.includes("pasteSelectedInk(inkSelection,true)"));assert.ok(source.includes("pushHistory(before);changed();refreshSelection();draw();status(duplicate?"));
+ console.log('PASS: 2000 visible-area paste and duplicate scenarios, original preservation and resource guards');
+}
+selectionPasteRegression(html);
