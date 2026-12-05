@@ -18,3 +18,27 @@ function run(source){
  return n;
 }
 console.log('PASS: '+run(fs.readFileSync('app/src/main/assets/index.html','utf8'))+' verified corpus interoperability and aggregate scoring checks');
+
+
+function historyDialogs(source,history){
+ const start=source.indexOf('function readableInkHistory('),end=source.indexOf('let batch=null',start);
+ const quality=source.indexOf("$('recognitionQuality').onclick"),qualityEnd=source.indexOf('// A real SDK-only benchmark.',quality);
+ if(start<0||end<=start||quality<0||qualityEnd<=quality)throw Error('Missing history handlers');
+ const nodes={},dialogs=[],page={recognitionHistory:history,id:'page'};
+ const el=(tag,t)=>({tag,t,append(){}});
+ const $=id=>nodes[id]??(nodes[id]={});
+ Function('$','curPage','el','ask','btn','QualityCore','Option',source.slice(start,end)+'\n'+source.slice(quality,qualityEnd))($,()=>page,el,title=>dialogs.push(title),()=>({}),{historyPrediction:h=>h.raw},function(){});
+ nodes.originalRecognition.onclick();nodes.recognitionQuality.onclick();
+ if(dialogs.length!==2)throw Error('History dialog did not open');
+ return dialogs[1];
+}
+const historySource=fs.readFileSync('app/src/main/assets/index.html','utf8');
+for(const history of [{},1,true,'bad',null,undefined,[null,{},1,{raw:3}],[]]){
+ if(historyDialogs(historySource,history)!=='Проверка точности')throw Error('Malformed history accepted as evidence');
+}
+if(historyDialogs(historySource,[{raw:'текст',accepted:'текст'}])!=='Проверка точности CER / WER')throw Error('Valid history lost');
+for(let i=0;i<1000;i++){
+ const h=i%5===0?{raw:'bad'}:i%5===1?String(i):i%5===2?[null,{raw:i}]:i%5===3?[{raw:'слово',accepted:'слово'}]:undefined;
+ historyDialogs(historySource,h);
+}
+console.log('PASS: 1000 recognition history dialog robustness scenarios');
