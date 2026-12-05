@@ -1,9 +1,9 @@
 """A repeated nine-word pilot must never qualify as broad vocabulary evaluation."""
 import argparse
 import collections
-import hashlib
 import json
 from ink_benchmark import load, words, prediction_words
+from ink_training_integrity import deduplicate
 
 def match_flags(ref,pred):
     if ref==pred:return [True]*len(ref)
@@ -30,22 +30,17 @@ def match_flags(ref,pred):
         else:j-=1
     return flags
 
-def trace_hash(row):
-    # Translation/time origin are not meaningful sample identity; stroke order is.
-    strokes=row["strokes"];p=strokes[0][0]
-    canonical=[[[round(x-p[0],3),round(y-p[1],3),t-p[2]] for x,y,t in stroke] for stroke in strokes]
-    return hashlib.sha256(json.dumps(canonical,separators=(",",":")).encode()).hexdigest()
-
 def audit(rows,predictions=None,minimum_words=100000,minimum_types=10000,minimum_writers=50):
     report={}
     for lang in ("ru","en"):
         counts=collections.Counter();correct=collections.Counter();styles=collections.Counter()
-        writers=set();seen=set();duplicates=0;samples=0
-        for key,row in rows.items():
-            if row.get("language","ru")!=lang or row["kind"]!="human" or row.get("sample_unit")=="isolated_character":continue
-            digest=trace_hash(row)
-            if digest in seen:duplicates+=1;continue
-            seen.add(digest);samples+=1
+        writers=set()
+        eligible=[dict(row,id=key) for key,row in rows.items()
+                  if row.get("language","ru")==lang and row["kind"]=="human"
+                  and row.get("sample_unit")!="isolated_character"]
+        clean,integrity=deduplicate(eligible)
+        for row in clean:
+            key=row["id"]
             ref=words(row["text"],lang);counts.update(ref)
             writers.add(row["writer_id"]);styles[row["style"]]+=len(ref)
             if predictions is not None:
@@ -54,7 +49,8 @@ def audit(rows,predictions=None,minimum_words=100000,minimum_types=10000,minimum
                 for word,hit in zip(ref,match_flags(ref,pred)):
                     if hit:correct[word]+=1
         total=sum(counts.values())
-        r=dict(real_samples=samples,duplicate_samples_excluded=duplicates,real_words=total,
+        r=dict(real_samples=len(clean),duplicate_samples_excluded=integrity['duplicate_copies'],
+            ambiguous_samples_excluded=integrity['ambiguous_records'],geometry_integrity=integrity,real_words=total,
             unique_word_types=len(counts),writers=len(writers),style_words=dict(styles),
             top10_word_share=sum(n for _,n in counts.most_common(10))/max(1,total),
             diversity_target_met=total>=minimum_words and len(counts)>=minimum_types and len(writers)>=minimum_writers)
@@ -81,6 +77,17 @@ def selftest():
     assert result["duplicate_samples_excluded"]==1 and result["word_accuracy"]==2/3
     assert result["macro_word_type_accuracy"]==.5 and result["word_types_never_recognized"]==1
     assert not result["diversity_target_met"]
+    changed_time=dict(rows["1"],strokes=[[[100,100,30],[101,102,90]]])
+    conflict=dict(rows["3"],text="мир")
+    extra=dict(rows,retimed=changed_time,conflict=conflict)
+    r=audit(extra)["ru"]
+    assert r["real_samples"]==2 and r["real_words"]==2
+    assert r["duplicate_samples_excluded"]==1 and r["ambiguous_samples_excluded"]==3
+    assert r["geometry_integrity"]["input"]==6
+    assert audit(dict(reversed(list(extra.items()))))==audit(extra)
+    cross_writer=dict(rows["1"],writer_id="another")
+    r=audit({"a":rows["1"],"b":cross_writer})["ru"]
+    assert r["writers"]==0 and r["real_samples"]==0 and r["ambiguous_samples_excluded"]==2
     print("PASS: vocabulary diversity and duplicate exclusion (metric fixtures, not handwriting accuracy)")
 
 if __name__=="__main__":
