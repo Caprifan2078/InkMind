@@ -48,7 +48,8 @@ def main():
             except ValueError:pass
             else:raise AssertionError("Non-Russian input accepted")
         class BadRapidOCR:
-            def __init__(self,params):pass
+            def __init__(self,params):
+                self.text_rec=types.SimpleNamespace(rec_image_shape=[3,48,640],resize_norm_img=lambda img,ratio:(img,ratio))
             def __call__(self,image):return types.SimpleNamespace(txts=(),scores=())
         fake.RapidOCR=BadRapidOCR
         with patch.dict(sys.modules,{"rapidocr":fake}):
