@@ -81,6 +81,8 @@ def probe(path):
             for value in values:
                 if isinstance(value,dict):roots["+".join(sorted(value.keys()))]+=1
                 _walk(value,stats)
+    if stats["annotation_files"]==0:
+        raise ValueError("No JSON or JSONL annotation records found")
     return {
         "source":"AntiplagiatCompany/HWR200",
         "license":"Apache-2.0",
