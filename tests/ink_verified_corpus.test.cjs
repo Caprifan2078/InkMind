@@ -21,13 +21,13 @@ console.log('PASS: '+run(fs.readFileSync('app/src/main/assets/index.html','utf8'
 
 
 function historyDialogs(source,history){
- const start=source.indexOf('function readableInkHistory('),end=source.indexOf('let batch=null',start);
+ const start=source.indexOf('function inkHistoryLabel('),end=source.indexOf('let batch=null',start);
  const quality=source.indexOf("$('recognitionQuality').onclick"),qualityEnd=source.indexOf('// A real SDK-only benchmark.',quality);
  if(start<0||end<=start||quality<0||qualityEnd<=quality)throw Error('Missing history handlers');
  const nodes={},dialogs=[],page={recognitionHistory:history,id:'page'};
  const el=(tag,t)=>({tag,t,append(){}});
  const $=id=>nodes[id]??(nodes[id]={});
- Function('$','curPage','el','ask','btn','QualityCore','Option',source.slice(start,end)+'\n'+source.slice(quality,qualityEnd))($,()=>page,el,title=>dialogs.push(title),()=>({}),{historyPrediction:h=>h.raw},function(){});
+ Function('$','curPage','el','ask','btn','QualityCore','Option',source.slice(start,end)+'\n'+source.slice(quality,qualityEnd))($,()=>page,el,title=>dialogs.push(title),()=>({}),Function(source.slice(source.indexOf('const QualityCore=(()=>{'),source.indexOf('// Evaluate only an actual stored recognizer result'))+';return QualityCore')(),function(){});
  nodes.originalRecognition.onclick();nodes.recognitionQuality.onclick();
  if(dialogs.length!==2)throw Error('History dialog did not open');
  return dialogs[1];
@@ -42,3 +42,15 @@ for(let i=0;i<1000;i++){
  historyDialogs(historySource,h);
 }
 console.log('PASS: 1000 recognition history dialog robustness scenarios');
+
+const qualityApi=Function(historySource.slice(historySource.indexOf('const QualityCore=(()=>{'),historySource.indexOf('// Evaluate only an actual stored recognizer result'))+';return QualityCore')();
+const invalidLabel=JSON.parse('{"toString":null,"valueOf":null}');
+for(const value of [invalidLabel,{},null,false,123,'', 'ru']){
+ const h={raw:'мама',at:value,lang:value,alternatives:[]};
+ if(historyDialogs(historySource,[h])!=='Проверка точности CER / WER')throw Error('Legacy metadata closed dialog');
+}
+for(const [alternatives,expected] of [[[], 'мама'],[[null],'мама'],[[['word',2]],'мама'],[[['мама'],[]],'мама\n'],[undefined,'мама'],[[[]],'']]){
+ const h={raw:'мама',alternatives};
+ if(qualityApi.historyPrediction(h)!==expected)throw Error('Incorrect source prediction');
+}
+console.log('PASS: malformed labels and raw evidence fallback; legitimate missing lines preserved');
