@@ -10,6 +10,7 @@ import re
 import unicodedata
 from pathlib import Path
 from ink_benchmark import load
+from ink_training_integrity import deduplicate
 
 def norm(s):
     return unicodedata.normalize("NFC",s).casefold().strip()
@@ -45,9 +46,10 @@ def evaluate(rows,group):
     before=after=fix=harm=changes=0
     rules=collections.Counter()
     folds=[]
-    for g in sorted(set(r[group] for r in rows)):
-        train=[r for r in rows if r[group]!=g]
-        test=[r for r in rows if r[group]==g]
+    key=lambda r: " ".join(tokens(r["text"])) if group=="text" else r[group]
+    for g in sorted(set(key(r) for r in rows)):
+        train=[r for r in rows if key(r)!=g]
+        test=[r for r in rows if key(r)==g]
         model=learn(train)
         b=a=0
         for r in test:
@@ -61,19 +63,54 @@ def evaluate(rows,group):
                 changed=changes,accuracy_before=before/len(rows),accuracy_after=after/len(rows),
                 rules=[[*k,v] for k,v in rules.items()],folds=folds)
 
+def prepare(source,preds):
+    if preds.keys()-source.keys():raise ValueError("Unknown prediction ID")
+    human=[dict(r,id=k) for k,r in source.items() if r["kind"]=="human" and r.get("language","ru")=="ru"]
+    unique,integrity=deduplicate(human)
+    rows=[]
+    for r in unique:
+        p=preds.get(r["id"],{})
+        if "error" not in p and isinstance(p.get("prediction"),str):
+            rows.append(dict(text=r["text"],writer_id=r["writer_id"],prediction=p["prediction"]))
+    integrity["missing_or_failed_predictions"]=len(unique)-len(rows)
+    return rows,integrity
+
+def selftest():
+    rows=[dict(text=t,writer_id=str(i),prediction="рама") for i,t in enumerate(("Мама","мама","МАМА","мама!"))]
+    report=evaluate(rows,"text")
+    assert len(report["folds"])==1 and report["fixed"]==0
+    assert len(evaluate(rows,"writer_id")["folds"])==4
+    def sample(i,writer,text,offset=0):
+        return dict(id=i,kind="human",writer_id=writer,text=text,language="ru",strokes=[[[offset,0,0],[offset+10,20,3]]])
+    a=sample("a","w","мама")
+    b=sample("b","w","мама",20)
+    p={"a":{"prediction":"рама"},"b":{"prediction":"рама"}}
+    kept,info=prepare({"a":a,"b":b},p)
+    assert len(kept)==1 and info["duplicate_copies"]==1
+    kept,info=prepare({"a":a,"b":dict(b,writer_id="other")},p)
+    assert not kept and info["ambiguous_records"]==2
+    kept,info=prepare({"a":a},{"a":{"error":"timeout"}})
+    assert not kept and info["missing_or_failed_predictions"]==1
+    kept,info=prepare({"a":dict(a,language="en")},{"a":{"prediction":"mama"}})
+    assert not kept
+    print("PASS: normalized holdout, duplicate/conflict isolation, missing results, language isolation")
+
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument("--corpus",required=True)
-    p.add_argument("--predictions",required=True)
-    p.add_argument("--output",required=True)
+    p.add_argument("--corpus")
+    p.add_argument("--predictions")
+    p.add_argument("--output")
+    p.add_argument("--selftest",action="store_true")
     a=p.parse_args()
+    if a.selftest:
+        selftest();return
+    if not all((a.corpus,a.predictions,a.output)):p.error("corpus, predictions and output are required")
     source=load(a.corpus);preds=load(a.predictions)
     assert not(preds.keys()-source.keys())
-    rows=[dict(text=r["text"],writer_id=r["writer_id"],prediction=preds[k]["prediction"])
-          for k,r in source.items() if r["kind"]=="human" and k in preds and "prediction" in preds[k] and "error" not in preds[k]]
+    rows,integrity=prepare(source,preds)
     if not rows: raise SystemExit("No successful real samples")
     report=dict(scope="research only; no universal correction or accuracy claim",
-                reference_samples=len(source),processed_human_samples=len(rows),
+                reference_samples=len(source),processed_human_samples=len(rows),geometry_integrity=integrity,
                 writer_holdout=evaluate(rows,"writer_id"),word_holdout=evaluate(rows,"text"),
                 trained_rules=learn(rows))
     Path(a.output).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
