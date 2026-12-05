@@ -745,7 +745,7 @@ function stopRecognition(keepPartial=false){clearTimeout(recognitionTimer);let s
 $('cancelRecognition').onclick=()=>stopRecognition(true);$('inkRecognitionStop').onclick=()=>stopRecognition(true);
 // BEGIN INK WORD REVIEW
 // Alternative disagreement is not a calibrated confidence or proof of a typo.
-function inkReviewTokens(text){return Array.from(String(text).matchAll(/[\p{L}\p{M}]+(?:['’\-][\p{L}\p{M}]+)*/gu),m=>({word:m[0],start:m.index,end:m.index+m[0].length,key:m[0].normalize('NFC').toLowerCase()}))}
+function inkReviewTokens(text){return Array.from(String(text).matchAll(/[\p{L}\p{M}\p{N}_]+(?:['’\-\u2010\u2011][\p{L}\p{M}\p{N}_]+)*/gu),m=>({word:m[0],start:m.index,end:m.index+m[0].length,key:m[0].normalize('NFC').toLowerCase(),protected:/[\p{N}_]/u.test(m[0])}))}
 // Compare complete token sequences; never shift all following words after an insertion.
 function inkReviewAlign(a,b){
  if(a.length>128||b.length>128)return null;
@@ -799,7 +799,7 @@ function inkDictionaryLookup(rules){
  const exact=new Map(),folded=new Map(),conflicts=new Set();
  for(const [a,b] of rules||[]){
   const tokens=inkReviewTokens(a);
-  if(tokens.length!==1||tokens[0].word!==a||a===b||typeof b!=='string')continue;
+  if(tokens.length!==1||tokens[0].protected||tokens[0].word!==a||a===b||typeof b!=='string')continue;
   exact.set(a,b);
   const key=a.normalize('NFC').toLowerCase(),value=b.normalize('NFC').toLowerCase();
   if(folded.has(key)&&folded.get(key)!==value)conflicts.add(key);else folded.set(key,value);
@@ -809,7 +809,7 @@ function inkDictionaryLookup(rules){
   const key=word.normalize('NFC').toLowerCase();
   if(conflicts.has(key)||!exact.has(key))return null;
   const target=exact.get(key);
-  if(target!==target.toLowerCase()||inkReviewTokens(target).length!==1||inkReviewTokens(target)[0].word!==target)return null;
+  if(target!==target.toLowerCase()||inkReviewTokens(target).length!==1||inkReviewTokens(target)[0].protected||inkReviewTokens(target)[0].word!==target)return null;
   const upper=word.toUpperCase(),lower=word.toLowerCase();
   if(word===upper&&word!==lower)return target.toUpperCase();
   const chars=Array.from(word),first=chars[0];
@@ -825,7 +825,7 @@ function inkReviewMarks(text,lines,rules){
  const alignedStructure=Array.isArray(lines)&&parts.length===lines.length;
  for(let i=0;i<parts.length;i++){
   const part=parts[i],words=inkReviewTokens(part),line=lines?.[i],chosen=line?.candidates?.[line.choice||0],flags=new Map();
-  for(let j=0;j<words.length;j++){let w=words[j],option=suggest(w.word);if(option&&option!==w.word)flags.set(j,{kind:'spelling',options:[option]})}
+  for(let j=0;j<words.length;j++){let w=words[j],option=w.protected?null:suggest(w.word);if(option&&option!==w.word)flags.set(j,{kind:'spelling',options:[option]})}
   // Do not attach stale alternative positions to manually changed text.
   if(alignedStructure&&typeof chosen==='string'&&part===chosen.replace(/\r\n?/g,'\n')&&words.length<=128){
    for(const candidate of (line.candidates||[]).slice(0,10)){
@@ -833,7 +833,7 @@ function inkReviewMarks(text,lines,rules){
     const aligned=inkReviewAlign(words,alt);
     if(!aligned||aligned.ambiguous||aligned.distance>Math.max(1,Math.ceil(words.length*.35)))continue;
     for(const pair of aligned.pairs){
-     if(pair.a===null||pair.b===null||words[pair.a].key===alt[pair.b].key)continue;
+     if(pair.a===null||pair.b===null||words[pair.a].key===alt[pair.b].key||words[pair.a].protected||alt[pair.b].protected)continue;
      const j=pair.a,mark=flags.get(j)||{kind:'uncertain',options:[]},word=alt[pair.b].word;
      if(!mark.options.includes(word)&&mark.options.length<4)mark.options.push(word);
      flags.set(j,mark);
