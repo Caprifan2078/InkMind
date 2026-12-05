@@ -10,7 +10,8 @@ from pathlib import Path
 import torch
 from torch.nn import functional as F
 from ink_benchmark import load, prediction_words
-from ink_training_integrity import deduplicate
+from ink_training_integrity import deduplicate, geometry_key
+from ink_synthetic_curriculum import curriculum
 from parseq_russian_ink_ab import load_parseq, render, preprocess, score, paired
 
 def group(r, field):
@@ -76,7 +77,16 @@ def select_fusion(rows, baseline, raster):
                 best,best_rank=p,rank
     return best
 
-def fit(model, tokenizer, rows, baseline, field):
+def synthetic_training_rows(characters, train, val, test, count):
+    writers={r['writer_id'] for r in train}
+    forbidden={word for r in val+test for word in prediction_words(r['text'])} if count else set()
+    reserved={geometry_key(r) for r in val+test}
+    glyphs,_=deduplicate([r for r in characters if r.get('writer_id') in writers and r.get('kind')=='human' and r.get('sample_unit')=='isolated_character' and geometry_key(r) not in reserved])
+    composed=curriculum(glyphs,writers,forbidden,count,seed=4103)
+    assert all(r['writer_id'] in writers and r['kind']=='synthetic' and not set(prediction_words(r['text']))&forbidden for r in composed)
+    return composed
+
+def fit(model, tokenizer, rows, baseline, field, characters=(), synthetic_count=0):
     train,val,test=split(rows,field)
     model.eval()
     for p in model.parameters(): p.requires_grad_(False)
@@ -86,18 +96,28 @@ def fit(model, tokenizer, rows, baseline, field):
     before_val=predict_rows(model,tokenizer,val)
     before_test=predict_rows(model,tokenizer,test)
     examples=[features(model,tokenizer,r,h,p) for r in train for h,p in [(96,4),(128,4),(96,2)]]
+    composed=synthetic_training_rows(characters,train,val,test,synthetic_count) if synthetic_count else []
+    synthetic=[features(model,tokenizer,r,96,4) for r in composed]
     x=torch.cat([v[0] for v in examples]); y=torch.cat([v[1] for v in examples])
+    sx=torch.cat([v[0] for v in synthetic]) if synthetic else None
+    sy=torch.cat([v[1] for v in synthetic]) if synthetic else None
     opt=torch.optim.AdamW(model.head.parameters(),lr=0.0003,weight_decay=0)
     rng=torch.Generator().manual_seed(4103)
+    aux_rng=torch.Generator().manual_seed(4104)
+    optimizer_steps=0
     best=score(val,before_val); selected=0; best_state=original
     history=[]
     for epoch in range(1,13):
         for ix in torch.randperm(len(y),generator=rng).split(128):
             opt.zero_grad()
+            # Both arms have identical real-token batches and optimizer steps.
             loss=F.cross_entropy(model.head(x[ix]),y[ix])
+            if sy is not None:
+                aux=torch.randint(len(sy),(len(ix),),generator=aux_rng)
+                loss=loss+.25*F.cross_entropy(model.head(sx[aux]),sy[aux])
             loss=loss+sum((p-reference[k]).square().mean() for k,p in model.head.named_parameters())*.1
             if not torch.isfinite(loss):raise RuntimeError("Nonfinite transfer loss")
-            loss.backward();torch.nn.utils.clip_grad_norm_(model.head.parameters(),1.0);opt.step()
+            loss.backward();torch.nn.utils.clip_grad_norm_(model.head.parameters(),1.0);opt.step();optimizer_steps+=1
         if epoch in (1,3,6,12):
             m=score(val,predict_rows(model,tokenizer,val))
             history.append({"epoch":epoch,**m})
@@ -111,6 +131,10 @@ def fit(model, tokenizer, rows, baseline, field):
     report={"train_samples":len(train),"validation_samples":len(val),"test_samples":len(test),
             "groups":{k:sorted({group(r,field) for r in a}) for k,a in zip(("train","validation","test"),(train,val,test))},
             "trainable_parameters":sum(p.numel() for p in model.parameters() if p.requires_grad),
+            "synthetic_training_samples":len(composed),"synthetic_unique_texts":len({r["text"] for r in composed}),
+            "real_training_tokens":len(y),"synthetic_training_tokens":len(sy) if sy is not None else 0,
+            "optimizer_steps":optimizer_steps,"synthetic_auxiliary_weight":.25 if sy is not None else 0.0,
+            "synthetic_note":"Composed isolated real glyphs, not genuine connected handwriting; training only.",
             "selected_epoch":selected,"validation_history":history,"validation_before":score(val,before_val),
             "validation_selected":best,"test_pretrained":score(test,before_test),"test_adapted":score(test,after),
             "test_mlkit":score(test,baseline),"paired_adaptation":paired(test,before_test,after),
@@ -141,20 +165,31 @@ def selftest():
     assert select_fusion([dict(r,text="рама") for r in fixture],baseline,raster)[0]=="baseline"
     assert fuse(fixture,baseline,{r["id"]:{"prediction":"чужой","confidence":.99} for r in fixture},policy)["0"]["prediction"]=="рама"
     assert fuse(fixture,{"0":{"error":"timeout"}},raster,policy)["0"]["prediction"]==""
-    print("PASS: disjoint groups, finite head gradient, conservative fusion selection")
+    # Each letter has different geometry so integrity deduplication retains it.
+    glyphs=[dict(id=w+c,writer_id=w,text=c,kind="human",sample_unit="isolated_character",
+                 strokes=[[[0,0,0],[j+1+(100 if w=="test" else 0),20,10]]])
+            for w in ("train","test") for j,c in enumerate("абвгдеёжзийклмнопрстуфхцчшщъыьэюя")]
+    example=lambda w,t: dict(id=w+t,writer_id=w,text=t,strokes=[[[0,0,0],[4,100,10]]])
+    mixed=synthetic_training_rows(glyphs,[example("train","новый")],[example("val","анализ")],[example("test","сумма")],64)
+    assert len(mixed)==64 and all(r["writer_id"]=="train" and r["kind"]=="synthetic" for r in mixed)
+    assert all(not {"анализ","сумма"}&set(prediction_words(r["text"])) for r in mixed)
+    assert all(all(x.startswith("train") for x in r["source_glyph_ids"]) for r in mixed)
+    print("PASS: disjoint groups, finite head gradient, conservative fusion selection and synthetic isolation")
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument("--selftest",action="store_true");p.add_argument("--corpus");p.add_argument("--baseline");p.add_argument("--weights");p.add_argument("--output")
+    p.add_argument("--selftest",action="store_true");p.add_argument("--corpus");p.add_argument("--baseline");p.add_argument("--weights");p.add_argument("--output");p.add_argument("--characters");p.add_argument("--synthetic-count",type=int,default=0)
     a=p.parse_args();torch.set_num_threads(2);torch.manual_seed(4103);random.seed(4103)
     if a.selftest:selftest();return
     rows,integrity=deduplicate([r for r in load(a.corpus).values() if r["kind"]=="human" and r.get("language","ru")=="ru"])
     baseline=load(a.baseline)
     if any(r["id"] not in baseline for r in rows):raise ValueError("Missing baseline rows")
+    if not 0<=a.synthetic_count<=512 or (a.synthetic_count and not a.characters):raise ValueError("Synthetic budget/characters missing")
+    characters=list(load(a.characters).values()) if a.characters else []
     model,tokenizer,provenance=load_parseq(a.weights)
     report={"scope":"Exploratory adaptation of pretrained PARSeq, separate writer and word splits; no deployment. Pretrained overlap unknown.","integrity":integrity,"model":provenance}
     for field in ("writer","word"):
-        report[field]=fit(model,tokenizer,rows,baseline,field)
+        report[field]=fit(model,tokenizer,rows,baseline,field,characters,a.synthetic_count)
         print("PARSEQ_ADAPT",field,json.dumps({k:v for k,v in report[field].items() if k!="test_ids"},ensure_ascii=False),flush=True)
     Path(a.output).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
 if __name__=="__main__":main()

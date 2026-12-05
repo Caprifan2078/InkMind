@@ -1,7 +1,7 @@
 name: InkMind PARSeq head adaptation research
 on:
   pull_request:
-    paths: ['tests/parseq_head_adaptation.py', 'tests/parseq_russian_ink_ab.py', '.github/workflows/parseq-head-adaptation.yml']
+    paths: ['tests/parseq_head_adaptation.py', 'tests/parseq_russian_ink_ab.py', 'tests/ink_synthetic_curriculum.py', 'tests/ink_training_integrity.py', 'tests/import_tracked_words.py', 'tests/compare_parseq_adaptation.py', '.github/workflows/parseq-head-adaptation.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -9,7 +9,7 @@ permissions:
 jobs:
   benchmark:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,14 +44,22 @@ jobs:
           curl --fail --location --retry 3 --output parseq-best.pt https://huggingface.co/Hukyl/parseq-s-cyrillic-handwritten/resolve/7ee349c4aa082a3ea6a694263b329ae613ce4dcd/best.pt
           echo "740c14f3eb61c97faa652a26a8c3f3521fcc9d8a8b202cd2be38aa838161799c  parseq-best.pt" | sha256sum --check
       - name: Build pinned real digital-ink corpus
-        run: python tests/import_tracked_words.py _tracked_words tests/corpus/russian-ink.jsonl
+        run: python tests/import_tracked_words.py _tracked_words tests/corpus/russian-ink.jsonl --characters-output tests/corpus/russian-characters.jsonl
       - name: Self-test preprocessing and metrics
-        run: python tests/parseq_head_adaptation.py --selftest
-      - name: Train and compare frozen-head transfer learning on independent groups
-        run: python tests/parseq_head_adaptation.py --corpus tests/corpus/russian-ink.jsonl --baseline previous/predictions.jsonl --weights parseq-best.pt --output parseq-head-adaptation-report.json
+        run: |
+          python tests/parseq_head_adaptation.py --selftest
+          python tests/compare_parseq_adaptation.py --selftest
+      - name: Train and compare real-only and mixed-data adaptations
+        run: |
+          python tests/parseq_head_adaptation.py --corpus tests/corpus/russian-ink.jsonl --baseline previous/predictions.jsonl --weights parseq-best.pt --output parseq-head-adaptation-report.json
+          python tests/parseq_head_adaptation.py --corpus tests/corpus/russian-ink.jsonl --baseline previous/predictions.jsonl --weights parseq-best.pt --characters tests/corpus/russian-characters.jsonl --synthetic-count 256 --output parseq-mixed-adaptation-report.json
+          python tests/compare_parseq_adaptation.py parseq-head-adaptation-report.json parseq-mixed-adaptation-report.json parseq-adaptation-comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: InkMind-PARSeq-head-adaptation
-          path: parseq-head-adaptation-report.json
+          path: |
+            parseq-head-adaptation-report.json
+            parseq-mixed-adaptation-report.json
+            parseq-adaptation-comparison.json
           if-no-files-found: warn
