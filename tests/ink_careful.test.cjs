@@ -71,7 +71,7 @@ assert.deepEqual(marks('мама',[{candidates:['мама','Мама']}]),[]);
 assert.deepEqual(marks('мама',[{candidates:['рама','мама'],choice:1}]),[{kind:'uncertain',options:['рама'],word:'мама',start:0,end:4}]);
 console.log('PASS: 10 word review assertions (Russian and English, no actual accuracy claim)');
 
-const reader=vm.runInNewContext(range('// BEGIN READ ONLY INK','// END READ ONLY INK')+'\n({inkReaderIndex,inkReaderScale,inkReaderFitScale,inkReaderSize})');
+const reader=vm.runInNewContext(range('// BEGIN READ ONLY INK','// END READ ONLY INK')+'\n({inkReaderIndex,inkReaderScale,inkReaderStep,inkReaderFitScale,inkReaderSize})');
 assert.equal(reader.inkReaderIndex(-1,5),0);
 assert.equal(reader.inkReaderIndex(8,5),4);
 assert.equal(reader.inkReaderIndex(2,5),2);
@@ -81,6 +81,14 @@ assert.equal(reader.inkReaderScale(0),.15);
 assert.equal(reader.inkReaderScale(9),5);
 assert.equal(reader.inkReaderScale(NaN),1);
 assert.equal(reader.inkReaderScale(1.25),1.25);
+for(const z of [.001,.04,.15,.25,1,4.9,5]){
+ assert.ok(reader.inkReaderStep(z,-.25)<=z,'Zoom-out must not enlarge');
+ assert.ok(reader.inkReaderStep(z,.25)>=z,'Zoom-in must not shrink');
+}
+assert.equal(reader.inkReaderStep(.04,-.25),.04);
+assert.equal(reader.inkReaderStep(.15,-.25),.15);
+assert.equal(reader.inkReaderStep(1,-.25),.75);
+assert.equal(reader.inkReaderStep(5,.25),5);
 assert.equal(reader.inkReaderFitScale(.04),.04);
 assert.equal(reader.inkReaderFitScale(2),1);
 assert.equal(reader.inkReaderFitScale(NaN),1);
@@ -105,6 +113,8 @@ assert.ok(viewer.includes('paintInk(x,p.strokes||[])'));
 assert.ok(viewer.includes('gen!==inkReaderGeneration'));
 assert.ok(viewer.includes("r.mode==='page'?inkReaderFitScale(height/(h*base))"));
 assert.ok(viewer.includes('c.width=1;c.height=1'));
+assert.ok(viewer.includes("$('inkReaderMinus').disabled=z<=.15"));
+assert.ok(viewer.includes('if(next===inkReaderState.zoom)return'));
 assert.ok(source.includes('id="inkReader"'));
 console.log('PASS: reader geometry, full-page fit and structural safety assertions (not UI device test)');
 
