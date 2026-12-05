@@ -98,24 +98,26 @@ def fit(model, tokenizer, rows, baseline, field, characters=(), synthetic_count=
     examples=[features(model,tokenizer,r,h,p) for r in train for h,p in [(96,4),(128,4),(96,2)]]
     composed=synthetic_training_rows(characters,train,val,test,synthetic_count) if synthetic_count else []
     synthetic=[features(model,tokenizer,r,96,4) for r in composed]
-    all_examples=examples+synthetic
-    x=torch.cat([v[0] for v in all_examples]); y=torch.cat([v[1] for v in all_examples])
-    weight=torch.ones(len(y))
-    if synthetic:
-        start=sum(len(v[1]) for v in examples)
-        weight[start:]=min(.25,.25*start/max(1,len(y)-start))
+    x=torch.cat([v[0] for v in examples]); y=torch.cat([v[1] for v in examples])
+    sx=torch.cat([v[0] for v in synthetic]) if synthetic else None
+    sy=torch.cat([v[1] for v in synthetic]) if synthetic else None
     opt=torch.optim.AdamW(model.head.parameters(),lr=0.0003,weight_decay=0)
     rng=torch.Generator().manual_seed(4103)
+    aux_rng=torch.Generator().manual_seed(4104)
+    optimizer_steps=0
     best=score(val,before_val); selected=0; best_state=original
     history=[]
     for epoch in range(1,13):
         for ix in torch.randperm(len(y),generator=rng).split(128):
             opt.zero_grad()
-            token_loss=F.cross_entropy(model.head(x[ix]),y[ix],reduction='none')
-            loss=(token_loss*weight[ix]).mean()
+            # Both arms have identical real-token batches and optimizer steps.
+            loss=F.cross_entropy(model.head(x[ix]),y[ix])
+            if sy is not None:
+                aux=torch.randint(len(sy),(len(ix),),generator=aux_rng)
+                loss=loss+.25*F.cross_entropy(model.head(sx[aux]),sy[aux])
             loss=loss+sum((p-reference[k]).square().mean() for k,p in model.head.named_parameters())*.1
             if not torch.isfinite(loss):raise RuntimeError("Nonfinite transfer loss")
-            loss.backward();torch.nn.utils.clip_grad_norm_(model.head.parameters(),1.0);opt.step()
+            loss.backward();torch.nn.utils.clip_grad_norm_(model.head.parameters(),1.0);opt.step();optimizer_steps+=1
         if epoch in (1,3,6,12):
             m=score(val,predict_rows(model,tokenizer,val))
             history.append({"epoch":epoch,**m})
@@ -130,6 +132,8 @@ def fit(model, tokenizer, rows, baseline, field, characters=(), synthetic_count=
             "groups":{k:sorted({group(r,field) for r in a}) for k,a in zip(("train","validation","test"),(train,val,test))},
             "trainable_parameters":sum(p.numel() for p in model.parameters() if p.requires_grad),
             "synthetic_training_samples":len(composed),"synthetic_unique_texts":len({r["text"] for r in composed}),
+            "real_training_tokens":len(y),"synthetic_training_tokens":len(sy) if sy is not None else 0,
+            "optimizer_steps":optimizer_steps,"synthetic_auxiliary_weight":.25 if sy is not None else 0.0,
             "synthetic_note":"Composed isolated real glyphs, not genuine connected handwriting; training only.",
             "selected_epoch":selected,"validation_history":history,"validation_before":score(val,before_val),
             "validation_selected":best,"test_pretrained":score(test,before_test),"test_adapted":score(test,after),
