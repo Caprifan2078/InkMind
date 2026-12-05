@@ -2394,7 +2394,7 @@ if(canvas.addEventListener){
  box.addEventListener('scroll',scheduleDetail,{passive:true});window.addEventListener('resize',scheduleDetail);
  const gesture=createInkGesture({canvas,box,getZoom:()=>zoom,setZoom,hand:()=>panning,penOnly:()=>$('penOnly').checked,activeInk:()=>drawing,cancelInk:cancelActiveInk,redraw:draw,replay:()=>replayMode});
  for(const [event,fn] of [['pointerdown',gesture.down],['pointermove',gesture.move],['pointerup',gesture.up],['pointercancel',gesture.up],['lostpointercapture',gesture.up]])canvas.addEventListener(event,fn,true);
- window.addEventListener('blur',gesture.clear);
+ window.addEventListener('blur',()=>{gesture.clear();if(drawing){cancelActiveInk();draw()}});
  canvas.addEventListener('wheel',e=>{if((e.ctrlKey||e.metaKey)&&!drawing){e.preventDefault();const r=box.getBoundingClientRect(),old=zoom,l=box.scrollLeft,t=box.scrollTop;setZoom(zoom*Math.exp(-e.deltaY*.002));box.scrollLeft=anchoredScroll(l,e.clientX-r.left,old,zoom);box.scrollTop=anchoredScroll(t,e.clientY-r.top,old,zoom)}},{passive:false});
 }
 
