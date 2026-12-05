@@ -67,3 +67,59 @@ function feedbackRegression(source){
  return 'PASS: 2000 horizontal-follow cases, 1001 zoom round trips, 36 visual table selections, sketch isolation and reference lifecycle';
 }
 console.log(feedbackRegression(html));
+
+function printedNotebookRegression(source){
+ function range(a,b){const x=source.indexOf(a),y=source.indexOf(b,x+a.length);assert.ok(x>=0&&y>x);return source.slice(x,y)}
+ const api=Function(range('// BEGIN TYPESET CORE','// END TYPESET CORE')+';return {typesetCapture,typesetAdd,typesetPlan,validTypesetBlocks,paintTypeset}')();
+ const pen=(x,y)=>({tool:'pen',color:'#223344',width:3,points:[[x,y,1,.5],[x+36,y+12,2,.5]]});
+ const marker={...pen(5,20),tool:'marker'};
+ for(let i=0;i<1000;i++){
+  const p={width:800,height:1000,strokes:[pen(40,40),pen(85,40),marker,pen(300,400)],objects:[{id:'diagram'}],worksheet:'photo'};
+  const original=JSON.stringify(p.strokes),block=api.typesetCapture(p,p.strokes.slice(0,3));assert.equal(block.length,2);
+  p.typesetBlocks=api.typesetAdd(p,block,'Текст '+i);
+  assert.ok(p.typesetBlocks);assert.equal(JSON.stringify(p.strokes),original);
+  let plan=api.typesetPlan(p);assert.equal(plan.ready.length,1);assert.deepEqual(plan.strokes,[marker,p.strokes[3]]);
+  assert.equal(p.worksheet,'photo');assert.equal(p.objects[0].id,'diagram');
+  const roundtrip=JSON.parse(JSON.stringify(p));assert.equal(api.typesetPlan(roundtrip).ready.length,1);
+  assert.equal(api.typesetAdd(p,block.slice(0,1),'partial'),null);
+  const old=JSON.stringify(p.typesetBlocks);
+  if(i%3===0)p.strokes[0].points[0][0]+=1;else if(i%3===1)p.strokes.shift();else p.strokes.reverse();
+  plan=api.typesetPlan(p);assert.equal(plan.ready.length,0);assert.equal(plan.strokes.length,p.strokes.length);assert.equal(plan.stale,1);
+  assert.equal(JSON.stringify(p.typesetBlocks),old);
+ }
+ const p={strokes:[pen(40,40),pen(200,100)],objects:[]};let a=api.typesetCapture(p,[p.strokes[0]]);
+ assert.equal(api.typesetAdd(p,a,'[не распознано]'),null);
+ assert.equal(api.typesetAdd(p,a,'\n'),null);
+ p.typesetBlocks=api.typesetAdd(p,a,'текст');p.strokes.push(pen(400,200));assert.equal(api.typesetPlan(p).ready.length,1);
+ p.typesetBlocks=api.typesetAdd(p,api.typesetCapture(p,[p.strokes[1]]),'another');assert.equal(api.typesetPlan(p).ready.length,2);
+ const calls=[],ctx={save(){},restore(){},beginPath(){},rect(...a){calls.push(a)},clip(){},fillText(...a){calls.push(a)}};
+ api.paintTypeset(ctx,api.typesetPlan(p));assert.equal(calls.length,4);assert.ok(calls.every(x=>x.length===4));
+ p.typesetBlocks=[{text:'bad',sources:[{i:0,signature:'invalid'},{i:0,signature:'invalid'}]}];assert.equal(api.typesetPlan(p).invalid,true);assert.equal(api.typesetPlan(p).strokes.length,3);
+ const defs=range('function tableTemplateData(','function makeTemplate('),layout=range('function validLayout(','function columnEdges('),preview=range('function tableTemplatePreview(','function templateMenu(');
+ const element=(tag,text='',cls='')=>({tag,textContent:text,cls,children:[],append(...v){this.children.push(...v)},setAttribute(){}});
+ const table=Function('clone','el',defs+layout+preview+';return {tableTemplateData,validLayout,tableTemplatePreview}')(x=>JSON.parse(JSON.stringify(x)),element);
+ const keys=['basic','terms','compare','pros','cause','matrix','chronology','parameters','formula','arguments','group','debit','schedule','lab'];
+ for(const key of keys){const data=table.tableTemplateData(key);assert.ok(table.validLayout(data));const rendered=table.tableTemplatePreview(key);assert.equal(rendered.children.length,data.cells.length);let covered=0;for(const row of rendered.children)for(const cell of row.children)covered+=(cell.rowSpan??1)*(cell.colSpan??1);assert.equal(covered,data.cells.length*data.cells[0].length)}
+ return 'PASS: 1000 printed-page preservation/stale cases, exact source round trips, 14 actual table preview layouts';
+}
+console.log(printedNotebookRegression(html));
+
+function automaticPrintedNotebookRegression(source){
+ const range=(a,b)=>{const x=source.indexOf(a),y=source.indexOf(b,x+a.length);assert.ok(x>=0&&y>x);return source.slice(x,y)};
+ const api=Function(range('// BEGIN TYPESET CORE','// END TYPESET CORE')+range('// BEGIN TYPESET SUGGESTIONS','// END TYPESET SUGGESTIONS')+range('function inkBounds(s)','// Deliberately conservative:')+range('const INK_BATCH_LIMITS=','function recognitionRange(')+';return {typesetSuggestedLines,typesetBatchAdd,segmentInk,inkBudget,typesetPlan}')();
+ const pen=(x,y)=>({tool:'pen',color:'#223344',width:2,points:[[x,y,1,.5],[x+10,y+16,2,.5],[x+20,y+4,3,.5]]});
+ for(let i=0;i<1000;i++){
+  const dy=i%20,p={strokes:[...Array.from({length:6},(_,j)=>pen(20+j*25,30+dy)),...Array.from({length:6},(_,j)=>pen(20+j*25,150+dy)),...Array.from({length:6},(_,j)=>pen(20+j*25,300+dy))],objects:[{x:0,y:140,w:220,h:70}],width:800,height:1000};
+  const q=api.typesetSuggestedLines(p,api.segmentInk,api.inkBudget);assert.equal(q.lines.length,2);assert.equal(q.skipped,1);
+  const original=JSON.stringify(p),entries=q.lines.map(x=>({sources:x.sources,text:'Текст'})),next=api.typesetBatchAdd(p,entries);assert.ok(next);assert.equal(JSON.stringify(p),original);
+  assert.equal(api.typesetBatchAdd(p,[entries[0],{...entries[1],text:''}]),null);assert.equal(JSON.stringify(p),original);
+  const changed=JSON.parse(original);changed.strokes[12].points[0][0]+=1;assert.equal(api.typesetBatchAdd(changed,entries),null);
+  p.typesetBlocks=next;assert.equal(api.typesetPlan(p).strokes.length,6);assert.equal(api.typesetSuggestedLines(p,api.segmentInk,api.inkBudget).lines.length,0);
+  const photo=JSON.parse(original);photo.worksheet='photo';photo.worksheetW=800;photo.worksheetH=100;assert.equal(api.typesetSuggestedLines(photo,api.segmentInk,api.inkBudget).lines.length,1);
+ }
+ const p={strokes:Array.from({length:6},(_,j)=>pen(20+j*25,30))};p.strokes.push({tool:'pen',color:'#223344',width:2,points:[[0,36,1,.5],[300,36,2,.5]]});assert.equal(api.typesetSuggestedLines(p,api.segmentInk,api.inkBudget).lines.length,0);
+ assert.equal(api.typesetSuggestedLines({strokes:Array.from({length:5001},()=>pen(1,1))},api.segmentInk,api.inkBudget).reason,'budget');
+ assert.ok(source.includes('check.checked=false;label.append(check'));assert.ok(source.includes('const next=typesetBatchAdd(p,chosen)'));
+ console.log('PASS: 1000 automatic suggestion layouts, protected objects/photos, atomic rejection and no implicit approval');
+}
+automaticPrintedNotebookRegression(html);
