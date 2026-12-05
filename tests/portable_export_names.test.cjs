@@ -23,3 +23,35 @@ assert.equal(cardExport([{cards:[{front:'A',back:'B'}]},{cards:[{front:'C',back:
 console.log('PASS Anki UTF-8 card export and multiline fields');
 
 const grouped=index([{title:'Первая',folder:'Учёба / Тема',folderKey:'one',pages:1,files:0,cards:2,base:'InkMind/A/'},{title:'Вторая',folder:'Учёба / Тема',folderKey:'one',pages:2,files:0,cards:0,base:'InkMind/B/'},{title:'Третья',folder:'Учёба / Тема',folderKey:'two',pages:1,files:0,cards:0,base:'InkMind/C/'}]);assert.equal((grouped.match(/<details open/g)||[]).length,2);assert.ok(grouped.includes('Папок: 2'));assert.ok(grouped.includes('InkMind/A/study-cards.txt'));assert.ok(!grouped.includes('InkMind/B/study-cards.txt'));assert.ok(grouped.includes('href="study-cards-anki.txt"'));assert.ok(!index([]).includes('study-cards-anki.txt'));console.log('PASS grouped offline index and conditional review links');
+
+
+function exportFixture(mode='normal',android=true){
+ const readers=[],timers=new Map(),messages=[],saved=[],revoked=[];let seq=0;
+ class Reader{constructor(){if(mode==='constructor')throw Error('constructor');readers.push(this)}readAsDataURL(){if(mode==='read')throw Error('read')}abort(){this.aborted=true;this.onabort?.()}}
+ const start=s.indexOf('function download(blob,name)'),end=s.indexOf('function textOf(',start);
+ assert.ok(start>=0&&end>start);
+ const window={InkNative:{saveFile(...args){if(mode==='bridge')throw Error('bridge');saved.push(args)}}};
+ const api=Function('native','FileReader','window','status','setTimeout','clearTimeout','el','URL',s.slice(start,end)+';return download')(()=>android,Reader,window,m=>messages.push(m),(f,ms)=>{assert.equal(ms,30000);timers.set(++seq,f);return seq},id=>timers.delete(id),()=>({click(){if(mode==='click')throw Error('click')}}),{createObjectURL:()=>'blob:fixture',revokeObjectURL:u=>revoked.push(u)});
+ return {api,readers,timers,messages,saved,revoked,expire(){for(const [id,f] of [...timers]){timers.delete(id);f()}}};
+}
+const exportBlob={type:'text/plain'};
+for(let i=0;i<600;i++){
+ const mode=['normal','bridge','read','constructor','normal','normal'][i%6],f=exportFixture(mode);
+ const accepted=f.api(exportBlob,'x');
+ if(i%6===2||i%6===3){assert.equal(accepted,false);assert.equal(f.messages.length,1)}
+ else{
+  assert.equal(accepted,true);
+  const reader=f.readers[0],late=reader.onload;
+  assert.equal(f.api(exportBlob,'other'),false);assert.equal(f.readers.length,1);
+  if(i%6===4){reader.onerror()}
+  else if(i%6===5){f.expire();assert.ok(reader.aborted);reader.result='data:text/plain;base64,QQ==';late();assert.equal(f.saved.length,0)}
+  else{reader.result='data:text/plain;base64,QQ==';reader.onload();assert.equal(f.saved.length,mode==='bridge'?0:1)}
+ }
+ assert.equal(f.api.reading,false);assert.equal(f.timers.size,0);
+}
+const malformedExport=exportFixture();malformedExport.api(exportBlob,'bad');malformedExport.readers[0].result='invalid';malformedExport.readers[0].onload();
+assert.equal(malformedExport.saved.length,0);assert.equal(malformedExport.messages.length,1);assert.equal(malformedExport.api.reading,false);
+const abortedExport=exportFixture();abortedExport.api(exportBlob,'abort');abortedExport.readers[0].onabort();assert.equal(abortedExport.saved.length,0);assert.equal(abortedExport.timers.size,0);assert.equal(abortedExport.api.reading,false);
+const failedBrowserExport=exportFixture('click',false);assert.equal(failedBrowserExport.api(exportBlob,'x'),false);assert.equal(failedBrowserExport.revoked.length,1);
+const browserExport=exportFixture('normal',false);assert.equal(browserExport.api(exportBlob,'x'),true);browserExport.expire();assert.equal(browserExport.revoked.length,1);
+console.log('PASS: 600 export preparation scenarios, malformed payload, abort and browser URL cleanup');
