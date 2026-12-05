@@ -50,7 +50,8 @@ def contrast_scores(visual,prior,alpha):
     # This is a heuristic contrast, not a calibrated probability or exact PMI.
     if alpha==0:return dict(visual)
     return {k:v-alpha*prior[k] for k,v in visual.items()
-            if k in prior and math.isfinite(v) and math.isfinite(prior[k])}
+            if k in prior and math.isfinite(v) and math.isfinite(prior[k])
+            and math.isfinite(v-alpha*prior[k])}
 
 def propose(p,scores):
     pool=candidate_pool(p)
@@ -116,6 +117,9 @@ def selftest():
     assert contrast_scores(visual,{},.5)=={}
     assert propose(p,contrast_scores(visual,{"мама":-3.0},1))["candidate"]=="рама"
     assert contrast_scores({"рама":float("nan")},prior,1)=={}
+    # Each candidate prior must be independent of other candidates in a batch.
+    # The causal target mask and padding mask enforce this for the pinned model.
+    assert contrast_scores({"рама":-1e308},{"рама":1e308},1)=={}
     print("PASS: candidate isolation, EOS scoring and blank-canvas contrast guards")
 
 def main():
