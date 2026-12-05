@@ -1989,7 +1989,7 @@ function download(blob,name){
     const value=reader.result,comma=typeof value==='string'?value.indexOf(','):-1;
     if(comma<0||!/^data:[^,]*;base64,/i.test(value)){fail('Не удалось подготовить данные файла.');return}
     const padding=size%3===0?0:3-size%3;
-    if(value.length-comma-1!==expectedLength||(padding>0&&!value.endsWith('='.repeat(padding)))||(padding===0&&value.endsWith('='))){fail('Размер подготовленного файла не совпадает с исходным.');return}
+    if(value.length-comma-1!==expectedLength||(padding>0&&!value.endsWith('='.repeat(padding)))||value[value.length-padding-1]==='='){fail('Размер подготовленного файла не совпадает с исходным.');return}
     if(!finish())return;
     try{window.InkNative.saveFile(name,value.slice(comma+1),blob.type||'application/octet-stream')}catch(e){status('Не удалось передать файл Android: '+(e.message||'неизвестная ошибка'))}
    };
