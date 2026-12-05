@@ -1,10 +1,12 @@
 // Conservative gate for expensive CPU CTC retraining. Unknown paths under
 // tests trigger training by default; only explicitly UI-only files are exempt.
-const research=new Set(['tests/train_ink_ctc.py','tests/ink_ctc_decode.py','tests/ink_benchmark.py','tests/ink_training_integrity.py','tests/ink_synthetic_curriculum.py','tests/ink_geometry_features.py','tests/ink_ctc_training_metrics.py','tests/import_tracked_words.py','tests/compare_ink_models.py','tests/run_ink_benchmark.sh','tests/ctc_training_gate.cjs','tests/run_hwr200_page_benchmark.py','tests/probe_hwr200_annotations.py','tests/test_rapidocr_adapter.py','.github/workflows/ink-benchmark.yml']);
+const research=new Set(['tests/train_ink_ctc.py','tests/ink_ctc_decode.py','tests/ink_benchmark.py','tests/ink_training_integrity.py','tests/ink_synthetic_curriculum.py','tests/ink_geometry_features.py','tests/ink_ctc_training_metrics.py','tests/import_tracked_words.py','tests/compare_ink_models.py','tests/run_ink_benchmark.sh','tests/ctc_training_gate.cjs','.github/workflows/ink-benchmark.yml']);
+const nonCtcResearch=new Set(['tests/run_hwr200_page_benchmark.py','tests/probe_hwr200_annotations.py','tests/test_rapidocr_adapter.py']);
 function needsTraining(paths,manual=false,versionOnly=false){
  if(manual||!Array.isArray(paths)||!paths.length)return true;
  return paths.some(p=>{
   if(typeof p!=='string'||!p)return true;
+  if(nonCtcResearch.has(p))return false;
   if(research.has(p)||p.startsWith('tests/corpus/'))return true;
   if(p==='app/build.gradle'&&versionOnly)return false;
   if(p==='app/src/main/assets/index.html'||p.endsWith('.test.cjs')&&p.startsWith('tests/'))return false;

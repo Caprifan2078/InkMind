@@ -297,8 +297,11 @@ jobs:
           set -euo pipefail
           mkdir -p benchmark-output
           echo "Paddle experiment: $PADDLE_OUTCOME" | tee benchmark-output/paddle-status.txt >> "$GITHUB_STEP_SUMMARY"
-          test "$PADDLE_OUTCOME" = success
-          python3 tests/verify_visual_pilot.py benchmark-output/visual-paddle-pilot.json
+          if [[ "$PADDLE_OUTCOME" == success ]]; then
+            python3 tests/verify_visual_pilot.py benchmark-output/visual-paddle-pilot.json
+          else
+            echo "No verified Paddle result; no accuracy claim" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Probe licensed HWR200 annotations without exporting text or images
         id: hwr200_probe
         continue-on-error: true
