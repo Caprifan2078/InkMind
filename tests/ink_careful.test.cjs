@@ -182,6 +182,17 @@ assert.equal(c([['булок','булак'],['булак','булок'],['бул
 assert.equal(c([['a','b','b'],['b'],[]]).suggested,null);
 assert.equal(c([['hello world',' hello  world '],['hello world']]).candidates[0],'hello world');
 assert.equal(c([[],['read'],[]]).primary,'read');
+for(const passes of [[['read'],[]],[[],['read'],['read']],[['read'],['read'],[]]]){
+ const consensus=c(passes);
+ assert.equal(consensus.primary,'read');
+ assert.equal(consensus.agreement,false);
+ assert.equal(consensus.emptyPasses,1);
+ assert.equal(api.recognitionContext([{candidates:consensus.candidates,consensus}],1),'');
+}
+assert.equal(c([['read'],['read']]).emptyPasses,0);
+assert.equal(api.recognitionContext([{candidates:['read'],consensus:c([['read'],['read']])}],1),'read');
+assert.ok(source.includes('один или несколько проходов не вернули текст'));
+
 assert.equal(adaptive.shouldThirdInkPass([['one'],['two']],'careful'),true);
 assert.equal(adaptive.shouldThirdInkPass([['one'],['one']],'careful'),false);
 assert.equal(adaptive.shouldThirdInkPass([['one'],['two'],['three']],'careful'),false);
