@@ -2256,8 +2256,8 @@ function addImportant(n,p,text,start,end,kind,style,index){
  p.important=next;markNoteChanged(n);save();status('Фрагмент сохранён в «Важное».');return true;
 }
 function appendImportantText(host,text,page,kind,index,ready=[]){
- const ranges=[];
- if(validImportant(page.important))for(const m of page.important??[]){if(m.kind!==kind)continue;const r=importantTarget(page,m,ready);if(r&&(kind==='text'||r.index===index))ranges.push({...r,style:m.style})}
+ const ranges=[],block=kind==='printed'?ready.find(b=>b.index===index):null;
+ if(validImportant(page.important))for(const m of page.important??[]){if(m.kind!==kind||kind==='printed'&&(!block||m.blockId!==block.id))continue;const r=importantTarget(page,m,block?[block]:[]);if(r&&(kind==='text'||r.index===index))ranges.push({...r,style:m.style})}
  for(const part of importantParts(text,ranges)){if(!part.styles.length){host.append(document.createTextNode(part.text));continue}const span=el('span',part.text,'important-'+part.styles.join(' important-'));host.append(span)}
 }
 function editorTextSelection(whole=false){const area=$('transcript');return chosenText(area.value,area.selectionStart,area.selectionEnd,whole)}
@@ -3020,7 +3020,7 @@ async function renderInkReader(){
  inkReaderLayout();if(r.target){const target=r.target;r.target=null;const block=$('inkReaderTextLayer').querySelector('[data-print-index="'+target.index+'"]');if(block)block.scrollIntoView({block:'center',inline:'nearest'})}
 }
 function openInkReader(typed=false,target=null){
- const n=current();if(!n||!n.pages.length||drawing||$('inkReader').open)return;
+ const n=current();if(!n||!n.pages.length||drawing||$('inkReader').open||$('modal').open)return;
  inkReaderState={note:n,index:pi,zoom:1,mode:'width',typed:typed===true,target};
  $('inkReaderTitle').textContent=n.title;
  const pages=$('inkReaderPage');pages.replaceChildren();n.pages.forEach((p,i)=>pages.append(new Option((i+1)+(p.label?' · '+p.label:''),String(i))));
