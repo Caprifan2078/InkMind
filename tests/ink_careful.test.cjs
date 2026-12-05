@@ -71,7 +71,7 @@ assert.deepEqual(marks('мама',[{candidates:['мама','Мама']}]),[]);
 assert.deepEqual(marks('мама',[{candidates:['рама','мама'],choice:1}]),[{kind:'uncertain',options:['рама'],word:'мама',start:0,end:4}]);
 console.log('PASS: 10 word review assertions (Russian and English, no actual accuracy claim)');
 
-const reader=vm.runInNewContext(range('// BEGIN READ ONLY INK','// END READ ONLY INK')+'\n({inkReaderIndex,inkReaderScale,inkReaderSize})');
+const reader=vm.runInNewContext(range('// BEGIN READ ONLY INK','// END READ ONLY INK')+'\n({inkReaderIndex,inkReaderScale,inkReaderFitScale,inkReaderSize})');
 assert.equal(reader.inkReaderIndex(-1,5),0);
 assert.equal(reader.inkReaderIndex(8,5),4);
 assert.equal(reader.inkReaderIndex(2,5),2);
@@ -81,6 +81,15 @@ assert.equal(reader.inkReaderScale(0),.15);
 assert.equal(reader.inkReaderScale(9),5);
 assert.equal(reader.inkReaderScale(NaN),1);
 assert.equal(reader.inkReaderScale(1.25),1.25);
+assert.equal(reader.inkReaderFitScale(.04),.04);
+assert.equal(reader.inkReaderFitScale(2),1);
+assert.equal(reader.inkReaderFitScale(NaN),1);
+assert.equal(reader.inkReaderFitScale(0),1);
+for(const [available,height,w,h] of [[1000,400,400,4000],[600,500,800,1000],[600,1000,800,1000],[1000,400,800,1000]]){
+ const base=available/w,z=reader.inkReaderFitScale(height/(h*base));
+ assert.ok(Math.round(h*base*z)<=height&&Math.round(available*z)<=available,'Fit entire page must fit both dimensions');
+}
+assert.ok(reader.inkReaderScale(.04)>.04,'Manual zoom retains its minimum');
 const big=reader.inkReaderSize(3200,2500,3);
 assert.ok(big.w*big.h<=4000000);
 assert.ok(Math.abs(big.w/big.h-3200/2500)<.002);
@@ -94,9 +103,10 @@ const viewer=range('let inkReaderState=null','function renderBook(){');
 assert.ok(!/\b(?:changed|save|goto|pushHistory|appendPen|erase)\s*\(/.test(viewer),'Reader must not mutate editor or save history');
 assert.ok(viewer.includes('paintInk(x,p.strokes||[])'));
 assert.ok(viewer.includes('gen!==inkReaderGeneration'));
+assert.ok(viewer.includes("r.mode==='page'?inkReaderFitScale(height/(h*base))"));
 assert.ok(viewer.includes('c.width=1;c.height=1'));
 assert.ok(source.includes('id="inkReader"'));
-console.log('PASS: 17 reader geometry and structural safety assertions (not UI device test)');
+console.log('PASS: reader geometry, full-page fit and structural safety assertions (not UI device test)');
 
 const sample=vm.runInNewContext(range('// BEGIN VERIFIED INK EXPORT','// END VERIFIED INK EXPORT')+'\nverifiedInkSample');
 const sourceLine={strokes:[{tool:'pen',points:[[20,30,1000,.4],[30,40,1010,.6]]},{tool:'pen',points:[[40,25,1005],[45,20,1030]]},{tool:'marker',points:[[0,0,0]]}]};
