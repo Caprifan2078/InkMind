@@ -1,0 +1,29 @@
+name: InkMind HWR200 annotation audit
+on:
+  pull_request:
+    paths: ['tests/audit_hwr200_annotations.py', '.github/workflows/hwr200-annotation-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python tests/audit_hwr200_annotations.py --selftest
+      - name: Fetch only the public annotation archive
+        run: |
+          curl --fail --location --retry 2 --max-time 180 --max-filesize 16777216 --output annotations.zip https://huggingface.co/datasets/AntiplagiatCompany/HWR200/resolve/2b12364/annotations.zip
+          echo "f0de0bdbaf6fc2676a61fbbf4203743bf28c17941e814b8f3ef663a191ce29e7  annotations.zip" | sha256sum --check
+      - run: python tests/audit_hwr200_annotations.py --archive annotations.zip --output hwr200-annotation-audit.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: InkMind-HWR200-annotation-audit
+          path: hwr200-annotation-audit.json
+          if-no-files-found: error
