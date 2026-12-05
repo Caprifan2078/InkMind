@@ -155,3 +155,36 @@ function positionedPhotoRegression(source){
  console.log('PASS: 2000 photo placements, exact canvas coordinates, legacy worksheet and undo/redo safety');
 }
 positionedPhotoRegression(html);
+
+function importantTextRegression(source){
+ const range=(a,b)=>{const x=source.indexOf(a),y=source.indexOf(b,x+a.length);assert.ok(x>=0&&y>x);return source.slice(x,y)};
+ const api=Function(range('// BEGIN IMPORTANT CORE','// END IMPORTANT CORE')+range('// BEGIN TYPESET CORE','// END TYPESET CORE')+';return {makeImportant,findImportant,importantTarget,importantAdd,importantParts,chosenText,validImportant,typesetCapture,typesetAdd,typesetPlan,validTypesetBlocks}')();
+ const quote='Трудное определение 🧠';const before='Введение: '.repeat(5),after=' — пример и пояснение. '.repeat(4);
+ for(let i=0;i<2000;i++){
+  const text=before+quote+after+i,page={text},start=before.length,mark=api.makeImportant(text,start,start+quote.length,'text','highlight','m','2026-12-05');
+  assert.ok(mark);assert.equal(api.chosenText(text,start,start+quote.length).text,quote);assert.equal(api.chosenText(text,start,start),null);
+  page.important=api.importantAdd(page,mark);assert.equal(page.important.length,1);assert.equal(api.importantAdd(page,mark).length,1);
+  const star=api.makeImportant(text,start,start+quote.length,'text','star','s','2026-12-05');page.important=api.importantAdd(page,star);assert.equal(page.important.length,2);
+  assert.equal(api.importantTarget(page,mark).start,start);
+  const shifted={...page,text:'Новый абзац. '+text};assert.equal(api.importantTarget(shifted,mark).start,start+'Новый абзац. '.length);
+  assert.equal(api.importantTarget({...page,text:text.replace(quote,'Изменено')},mark),null);
+  assert.equal(api.importantTarget({...page,text:text+'\n'+text},mark),null);
+  const parts=api.importantParts(text,[{start,end:start+quote.length,style:'star'},{start:start+2,end:start+quote.length,style:'underline'}]);
+  assert.equal(parts.map(p=>p.text).join(''),text);assert.ok(parts.some(p=>p.styles.length===2));
+  assert.equal(JSON.stringify(JSON.parse(JSON.stringify(page)).important),JSON.stringify(page.important));
+ }
+ const pen=(x,y)=>({tool:'pen',color:'#223344',width:2,points:[[x,y,1,.5],[x+40,y+16,2,.5]]});
+ const p={strokes:[pen(20,30),pen(50,90)],text:''};
+ p.typesetBlocks=api.typesetAdd(p,api.typesetCapture(p,[p.strokes[0]]),quote);p.typesetBlocks[0].id='block1';
+ p.typesetBlocks=api.typesetAdd(p,api.typesetCapture(p,[p.strokes[1]]),quote);p.typesetBlocks[1].id='block2';
+ const m=api.makeImportant(quote,0,quote.length,'printed','star','p','2026-12-05','block2');
+ assert.equal(api.importantTarget(p,m,api.typesetPlan(p).ready).index,1);
+ const replaced=api.typesetAdd(p,api.typesetCapture(p,[p.strokes[1]]),quote);assert.equal(replaced[1].id,'block2');
+ p.typesetBlocks.reverse();assert.equal(api.importantTarget(p,m,api.typesetPlan(p).ready).index,0);
+ p.strokes[1].points[0][0]+=1;assert.equal(api.importantTarget(p,m,api.typesetPlan(p).ready),null);
+ assert.equal(api.validImportant([{...m,blockId:''}]),false);assert.equal(api.validImportant([{...m,note:'x'.repeat(1001)}]),false);assert.equal(api.validImportant([m,m]),false);
+ assert.equal(api.validTypesetBlocks([{...p.typesetBlocks[0],id:'duplicate'},{...p.typesetBlocks[1],id:'duplicate'}]),false);
+ assert.ok(source.includes('window.InkNative.textAction(text,share)'));assert.ok(source.includes('const sel=editorTextSelection()||editorTextSelection(true)'));assert.ok(source.includes('n.kind=\'sketch\''));assert.ok(source.includes('inkmind-help-v1'));
+ console.log('PASS: 2000 exact selection, mark styles, shifted/ambiguous quote, serialization cases; stable printed block identity and sketch/help contracts');
+}
+importantTextRegression(html);
