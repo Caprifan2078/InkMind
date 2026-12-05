@@ -35,4 +35,4 @@ Source: https://huggingface.co/metrika-labs/PP-OCRv6_tiny_rec_cyrillic_onnx
 - No automatic model download inside InkMind; the CI fetch is explicit, checksum-pinned and research-only.
 - No automatic replacement of ML Kit or promotion to the app. Results must be compared on the same IDs and references.
 
-The model card says clear Russian handwriting is supported but cursive may remain difficult. Do not infer general handwriting quality from the nine-word digital-ink pilot.
+The model card reports 7.5 million varied printed/handwritten training examples (80% Russian); it supports clear Russian handwriting but may struggle with cursive. The adapter follows the model author's recommended RapidOCR resize profile. Do not infer general handwriting quality from the nine-word digital-ink pilot.
