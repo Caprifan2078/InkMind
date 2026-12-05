@@ -380,8 +380,8 @@ function detailViewport(page,display,view,dpr,cap=2000000){
  if(![page.w,page.h,display.w,display.h,view.w,view.h,view.x,view.y,dpr,cap].every(Number.isFinite)||Math.min(page.w,page.h,display.w,display.h,view.w,view.h,dpr,cap)<=0)return null;
  const x=Math.max(0,view.x),y=Math.max(0,view.y),right=Math.min(display.w,view.x+view.w),bottom=Math.min(display.h,view.y+view.h);
  if(right<=x||bottom<=y)return null;
- const w=right-x,h=bottom-y,k=Math.min(dpr,Math.sqrt(cap/(w*h)));
- return {x,y,w,h,px:Math.max(1,Math.floor(w*k)),py:Math.max(1,Math.floor(h*k)),sx:display.w/page.w,sy:display.h/page.h};
+ const w=right-x,h=bottom-y,k=Math.min(dpr,Math.sqrt(cap)/Math.sqrt(w)/Math.sqrt(h),8192/Math.max(w,h));
+ return {x,y,w,h,px:Math.max(1,Math.min(8192,Math.floor(w*k))),py:Math.max(1,Math.min(8192,Math.floor(h*k))),sx:display.w/page.w,sy:display.h/page.h};
 }
 function detailIntersects(b,v,pad=24){return b.x1+pad>=v.x&&b.x0-pad<=v.x+v.w&&b.y1+pad>=v.y&&b.y0-pad<=v.y+v.h}
 let detailCanvas=null,detailPending=false,detailPage=null;

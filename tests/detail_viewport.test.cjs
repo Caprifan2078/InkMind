@@ -14,6 +14,11 @@ function run(html){
  check(v.x===500&&v.y===1000&&v.sx===10,'Zoom mapping');
  check(!api.detailViewport({w:800,h:1000},{w:80,h:100},{x:100,y:100,w:400,h:800},2),'Off-page allocation');
  const region={x:100,y:100,w:20,h:20};check(api.detailIntersects({x0:90,x1:91,y0:110,y1:111},region),'Stroke padding clipped');check(!api.detailIntersects({x0:0,x1:1,y0:0,y1:1},region),'Distant stroke not culled');
- return {cases:count,visiblePixels:v.px*v.py};
+ let extremeCases=0;
+ for(const [w,h] of [[1,40000],[40000,1],[360,800],[16000,1],[1,16000],[1000,1000],[1e100,1e100]])for(const dpr of [1,2,3]){
+  const extreme=api.detailViewport({w:800,h:1000},{w,h},{x:0,y:0,w,h},dpr);
+  check(extreme&&Number.isInteger(extreme.px)&&Number.isInteger(extreme.py)&&extreme.px>=1&&extreme.py>=1&&extreme.px<=8192&&extreme.py<=8192&&extreme.px*extreme.py<=2000000,'Extreme detail canvas allocation');extremeCases++;
+ }
+ return {cases:count,extremeCases,visiblePixels:v.px*v.py};
 }
 console.log('Detail viewport regression passed',run(html));
