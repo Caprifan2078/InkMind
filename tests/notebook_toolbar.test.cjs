@@ -338,3 +338,19 @@ function transcriptFindRegression(source){
  console.log('PASS: 2000 transcript search cases, Unicode offsets, repeat navigation, bounded matches and unchanged original text');
 }
 transcriptFindRegression(html);
+
+function cachedTranscriptRegression(source){
+ const a=source.indexOf('// BEGIN TRANSCRIPT FIND'),b=source.indexOf('// END TRANSCRIPT FIND');
+ const {createTranscriptFinder,buildTranscriptIndex}=Function(source.slice(a,b)+';return {createTranscriptFinder,buildTranscriptIndex}')();
+ const normalize=x=>String(x??'').normalize('NFKC').replace(/\s+/gu,' ').trim().toLowerCase();
+ let builds=0;const norm=x=>{if(typeof x==='string'&&x.length>10000)builds++;return normalize(x)};
+ const search=createTranscriptFinder(norm),raw=('Русский конспект ABC\n'.repeat(8000))+'Уникальная строка';
+ const first=search(raw,'уникальная строка');assert.equal(first.matches.length,1);assert.equal(normalize(raw.slice(first.matches[0].start,first.matches[0].end)),'уникальная строка');
+ for(let i=0;i<2000;i++){const result=search(raw,i%2?'abc':'конспект');assert.equal(result.matches.length,500);assert.equal(result.limited,true);}
+ assert.equal(builds,1);assert.equal(search(raw+'!', 'строка!').matches.length,1);assert.equal(builds,2);
+ const index=buildTranscriptIndex(raw,normalize);assert.ok(index.starts instanceof Uint32Array);assert.ok(index.ends instanceof Uint32Array);assert.equal(index.starts.length,index.normalized.length);
+ assert.equal(search('ﬃ Ёлка 😀','ffi').matches.length,1);assert.equal(search('','a').matches.length,0);
+ assert.ok(source.includes('const findMatches=createTranscriptFinder(LibraryCore.norm)'));
+ console.log('PASS: cached transcript index, 2000 repeated large-page lookups, typed offsets and edit invalidation');
+}
+cachedTranscriptRegression(html);
