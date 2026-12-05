@@ -1,0 +1,43 @@
+name: InkMind HWR200 character prior research
+on:
+  pull_request:
+    paths: ['tests/hwr200_character_prior.py', 'tests/audit_hwr200_annotations.py', 'tests/ink_benchmark.py', 'tests/ink_training_integrity.py', 'tests/import_tracked_words.py', '.github/workflows/hwr200-character-prior.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Skvayzer/russian_handwritings_tracked
+          ref: c6629026b1fdef51fd08e3d2fddffd82f97e60a5
+          path: _tracked_words
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ink-benchmark-results
+          path: previous
+          run-id: 47346231284
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python tests/hwr200_character_prior.py --selftest
+      - name: Fetch only the public annotation archive
+        run: |
+          curl --fail --location --retry 2 --max-time 180 --max-filesize 16777216 --output annotations.zip https://huggingface.co/datasets/AntiplagiatCompany/HWR200/resolve/2b12364/annotations.zip
+          echo "f0de0bdbaf6fc2676a61fbbf4203743bf28c17941e814b8f3ef663a191ce29e7  annotations.zip" | sha256sum --check
+      - run: python tests/import_tracked_words.py _tracked_words tests/corpus/russian-ink.jsonl
+      - run: python tests/hwr200_character_prior.py --archive annotations.zip --corpus tests/corpus/russian-ink.jsonl --baseline previous/predictions.jsonl --output hwr200-character-prior.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: InkMind-HWR200-character-prior
+          path: hwr200-character-prior.json
+          if-no-files-found: error
