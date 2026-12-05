@@ -265,6 +265,19 @@ jobs:
           set -euo pipefail
           tesseract --version | head -n 1
           /usr/bin/python3 tests/run_visual_ink_pilot.py --corpus tests/corpus/russian-ink.jsonl --baseline benchmark-output/predictions.jsonl --output benchmark-output/visual-pilot.json
+      - name: Experimental pinned PaddleOCR visual recognition
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/ink-paddle
+          /tmp/ink-paddle/bin/pip install --disable-pip-version-check 'paddlepaddle==3.2.0' 'paddleocr==3.2.0' 'Pillow==11.3.0'
+          mkdir -p /tmp/ink-eslav
+          for name in inference.json inference.pdiparams inference.yml; do
+            curl --fail --location --retry 2 --max-time 120 --max-filesize 20000000 "https://huggingface.co/PaddlePaddle/eslav_PP-OCRv5_mobile_rec/resolve/7553801264d3379d8d2e854971989e5e26c22e03/$name" -o "/tmp/ink-eslav/$name"
+          done
+          sha256sum /tmp/ink-eslav/* > benchmark-output/paddle-model-sha256.txt
+          /tmp/ink-paddle/bin/python tests/run_visual_ink_pilot.py --corpus tests/corpus/russian-ink.jsonl --baseline benchmark-output/predictions.jsonl --paddle-model /tmp/ink-eslav --output benchmark-output/visual-paddle-pilot.json
       - name: Audit empirical multi-pass agreement
         if: always()
         run: |
