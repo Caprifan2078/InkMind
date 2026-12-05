@@ -15,6 +15,12 @@ function run(html){
   eq(new Set(flat).size,flat.length);
   for(const sheet of corpus){eq(sheet.length>0&&sheet.length<=6,true);for(const word of sheet)eq((lang==='ru'?/^[а-яё]+$/u:/^[a-z]+$/u).test(word),true)}
   corpus[0][0]='modified';eq(practice.sheets(lang,'corpus')[0].includes('modified'),false);
+  const connected=practice.sheets(lang,'connected'),reserved=practice.sheets(lang,'reserved'),train=connected.flat(),held=reserved.flat();
+  eq(train.length,60);eq(held.length,12);eq(new Set(train).size,60);eq(new Set(held).size,12);
+  eq(held.some(x=>train.includes(x)||phrases.includes(x)),false);
+  const letters=new Set(train.join(' ').toLowerCase());for(const c of (lang==='ru'?'абвгдеёжзийклмнопрстуфхцчшщъыьэюя':'abcdefghijklmnopqrstuvwxyz'))eq(letters.has(c),true);
+  for(const sheet of [...connected,...reserved]){eq(sheet.length,6);for(const line of sheet){eq(line.length<=100&&line.length>=15,true);eq(line.endsWith('.'),true)}}
+  for(let i=0;i<1000;i++){const kind=i%2?'connected':'reserved',sheets=practice.sheets(lang,kind),snapshot=JSON.stringify(sheets);sheets[i%sheets.length][i%6]='modified';eq(JSON.stringify(practice.sheets(lang,kind)),snapshot)}
 
  }
  for(const [lang,kind] of [['__proto__','words'],['ru','bad']]){let rejected=false;try{practice.sheets(lang,kind)}catch{rejected=true}eq(rejected,true)}
