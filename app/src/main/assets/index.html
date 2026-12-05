@@ -3411,7 +3411,15 @@ const LibraryCore = (() => {
     };
   }
   const searchNorm=createSearchNormalizer();
-  function pageMatches(page,q){return searchNorm(page.label).includes(q)||searchNorm(page.text).includes(q)||!!(page.typesetBlocks?.length&&searchNorm(printedStudyText(page)).includes(q));}
+  // Resolve the match and its preview together; confirmed ink is evaluated at most once per page.
+  function pageHit(page,q){
+    const text=String(page.text??''),label=String(page.label??'');
+    if(!q||searchNorm(text).includes(q))return {source:'text',text:text||label};
+    if(searchNorm(label).includes(q))return {source:'label',text:label};
+    if(page.typesetBlocks?.length){const printed=printedStudyText(page);if(searchNorm(printed).includes(q))return {source:'printed',text:printed};}
+    return null;
+  }
+  function pageMatches(page,q){return !!pageHit(page,q);}
   function index(folders, notes) {
     const byId = new Map(folders.map(f=>[f.id,f])), children=new Map(), counts=new Map(), paths=new Map();
     for (const f of folders) {if(!children.has(f.parent)) children.set(f.parent,[]);children.get(f.parent).push(f);}
@@ -3453,7 +3461,7 @@ const LibraryCore = (() => {
   function search(data, query='', filter='recent', limit=40) {
     const q=norm(query), ix=index(data.folders,data.notes), rows=[];let total=0;
     const notes=data.notes.slice().sort((a,b)=>String(b.updated||'').localeCompare(String(a.updated||'')));
-    const add=(n,p,i,kind,preview)=>{total++;if(rows.length<limit)rows.push({noteId:n.id,pageId:p?.id||null,pageIndex:i, title:n.title,path:ix.pathFor(n.folderId),label:p?.label||'',kind,preview:typeof preview==='function'?preview():preview,date:n.date||String(n.created||'').slice(0,10)});};
+    const add=(n,p,i,kind,preview,source='')=>{total++;if(rows.length<limit)rows.push({noteId:n.id,pageId:p?.id||null,pageIndex:i, title:n.title,path:ix.pathFor(n.folderId),label:p?.label||'',kind,source,preview:typeof preview==='function'?preview():preview,date:n.date||String(n.created||'').slice(0,10)});};
     for(const n of notes){
       if(filter==='favorites'&&!n.favorite)continue;
       const meta=norm(n.title+' '+ix.pathFor(n.folderId));
@@ -3461,8 +3469,8 @@ const LibraryCore = (() => {
       if(q&&filter!=='bookmarks'&&meta.includes(q)) add(n,null,0,'note','');
       for(let i=0;i<n.pages.length;i++){
         const p=n.pages[i];if(filter==='bookmarks'&&!p.bookmark)continue;
-        if(q&&!pageMatches(p,q))continue;
-        add(n,p,i,'page',()=>snippet(q&&!searchNorm(p.text).includes(q)&&p.typesetBlocks?.length?printedStudyText(p)||p.label:p.text||p.label,q));
+        const hit=pageHit(p,q);if(!hit)continue;
+        add(n,p,i,'page',()=>snippet(hit.text,q),hit.source);
       }
     }
     return {rows,total};
@@ -3477,9 +3485,9 @@ const LibraryUI=(()=>{
     const q=$('shelfQuery').value, found=LibraryCore.search(state,q,filter,limit), list=$('shelfResults');
     list.replaceChildren();$('shelfCount').textContent=found.total+' · '+(found.total%100>=11&&found.total%100<=14?'результатов':found.total%10===1?'результат':found.total%10>=2&&found.total%10<=4?'результата':'результатов');
     for(const r of found.rows){
-      const b=btn('',()=>{const n=state.notes.find(n=>n.id===r.noteId);if(!n)return;dialog.close();selectNote(n.id);if(r.pageId){const i=n.pages.findIndex(p=>p.id===r.pageId);if(i>=0)goto(i);}if(n.kind!=='sketch')setView('book');},'shelf-result');
+      const b=btn('',()=>{const n=state.notes.find(n=>n.id===r.noteId);if(!n)return;dialog.close();selectNote(n.id);if(r.pageId){const i=n.pages.findIndex(p=>p.id===r.pageId);if(i<0){status('Страница больше недоступна.');return;}goto(i);}if(n.kind!=='sketch')setView('book');if(r.source==='printed'&&r.pageId&&curPage()?.id===r.pageId)openInkReader(true);},'shelf-result');
       const icon=el('span',r.kind==='page'?'▤':'▧','shelf-icon');icon.setAttribute('aria-hidden','true');
-      const info=el('span',undefined,'shelf-info');info.append(el('strong',r.title),el('small',r.path+(r.kind==='page'?' · Стр. '+(r.pageIndex+1)+(r.label?' — '+r.label:''):'')+' · '+r.date));if(r.preview)info.append(el('span',r.preview,'shelf-snippet'));b.append(icon,info);list.append(b);
+      const info=el('span',undefined,'shelf-info');info.append(el('strong',r.title),el('small',r.path+(r.kind==='page'?' · Стр. '+(r.pageIndex+1)+(r.label?' — '+r.label:''):'')+' · '+r.date));if(r.preview)info.append(el('span',(r.source==='printed'?'Печатный текст · ':r.source==='label'?'Название страницы · ':'')+r.preview,'shelf-snippet'));b.append(icon,info);list.append(b);
     }
     if(!found.total)list.append(el('p','Ничего не найдено. Попробуйте другое слово.','muted'));
     $('shelfMore').hidden=found.total<=limit;
