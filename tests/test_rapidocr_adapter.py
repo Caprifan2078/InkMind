@@ -25,9 +25,13 @@ def main():
         class FakeRapidOCR:
             def __init__(self,params):
                 calls.append(("config",params))
-                self.text_rec=types.SimpleNamespace(rec_image_shape=[3,48,640],resize_norm_img=lambda img,ratio:(img,ratio))
+                self.text_rec=None
                 models.append(self)
+            def _load_rec_model(self):
+                calls.append(("load_rec",))
+                self.text_rec=types.SimpleNamespace(rec_image_shape=[3,48,640],resize_norm_img=lambda img,ratio:(img,ratio))
             def __call__(self,image):
+                assert self.text_rec is not None, "lazy recognition model was not initialized"
                 calls.append(("image",image.shape,image.dtype,image[0,0].tolist()))
                 return types.SimpleNamespace(txts=("ёж",),scores=(0.99,))
         fake=types.ModuleType("rapidocr")
@@ -48,9 +52,12 @@ def main():
             except ValueError:pass
             else:raise AssertionError("Non-Russian input accepted")
         class BadRapidOCR:
-            def __init__(self,params):
+            def __init__(self,params):self.text_rec=None
+            def _load_rec_model(self):
                 self.text_rec=types.SimpleNamespace(rec_image_shape=[3,48,640],resize_norm_img=lambda img,ratio:(img,ratio))
-            def __call__(self,image):return types.SimpleNamespace(txts=(),scores=())
+            def __call__(self,image):
+                assert self.text_rec is not None
+                return types.SimpleNamespace(txts=(),scores=())
         fake.RapidOCR=BadRapidOCR
         with patch.dict(sys.modules,{"rapidocr":fake}):
             try:rapidocr_engine(model)(png(),"ru")
