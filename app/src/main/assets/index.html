@@ -1737,28 +1737,29 @@ function omitUnrecognizedLines(text){
 // Prioritize evidence of failure or disagreement, never claim that unflagged
 // text is correct. The original source order and candidates are unchanged.
 function inkReviewPriority(lines){
- const result=[],counts={missing:0,critical:0,disputed:0};
+ const result=[],counts={missing:0,critical:0,layout:0,disputed:0};
  for(let index=0;index<lines.length;index++){
   const line=lines[index],primary=line.candidates?.[0];
   let reason=null;
   if(typeof primary!=='string'||!primary.trim())reason='missing';
   else if(inkReviewIssues(primary.replace(/\r\n?/g,'\n'),[{...line,choice:0}]).length)reason='critical';
-  else if(line.consensus?.emptyPasses>0||(line.consensus?.passes>=2&&!line.consensus.agreement))reason='disputed';
+  else if(line.layoutWarning)reason='layout';
+  else if(line.error||line.consensus?.emptyPasses>0||(line.consensus?.passes>=2&&!line.consensus.agreement))reason='disputed';
   if(reason){counts[reason]++;result.push({index,reason})}
  }
- const order={missing:0,critical:1,disputed:2};
+ const order={missing:0,critical:1,layout:2,disputed:3};
  result.sort((a,b)=>order[a.reason]-order[b.reason]||a.index-b.index);
  return {items:result,counts};
 }
 function inkReviewNavigation(lines,onOpen){
  const priority=inkReviewPriority(lines),box=el('div',undefined,'review-priority');
- const {missing,critical,disputed}=priority.counts;
- if(!priority.items.length){box.append(el('p','Явные расхождения проходов и пропуски не отмечены. Проверьте текст по оригиналу: совпадение не гарантирует точность.','muted'));return box}
- box.append(el('p','Приоритет сверки: пропуски — '+missing+', смысловые расхождения — '+critical+', несогласие проходов — '+disputed+'. Остальной текст тоже требует проверки.','muted'));
+ const {missing,critical,layout,disputed}=priority.counts;
+ if(!priority.items.length){box.append(el('p','Явные расхождения, проблемы разметки и пропуски не отмечены. Проверьте текст по оригиналу: совпадение не гарантирует точность.','muted'));return box}
+ box.append(el('p','Приоритет сверки: пропуски — '+missing+', смысловые расхождения — '+critical+', порядок чтения — '+layout+', несогласие проходов — '+disputed+'. Остальной текст тоже требует проверки.','muted'));
  const label=el('span',undefined,'muted');label.setAttribute('aria-live','polite');let cursor=0;
  const next=btn('Следующий фрагмент для сверки',()=>{
   const entry=priority.items[cursor];if(!entry)return;
-  onOpen(entry.index);label.textContent='Фрагмент '+(entry.index+1)+' · '+(cursor+1)+' из '+priority.items.length;
+  onOpen(entry.index);label.textContent='Фрагмент '+(entry.index+1)+' · '+(cursor+1)+' из '+priority.items.length+' · '+({missing:'пропуск',critical:'смысловое расхождение',layout:'порядок чтения',disputed:'несогласие проходов'})[entry.reason];
   cursor=(cursor+1)%priority.items.length;
  });
  box.append(next,label);return box;
