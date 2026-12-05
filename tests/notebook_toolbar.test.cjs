@@ -123,3 +123,35 @@ function automaticPrintedNotebookRegression(source){
  console.log('PASS: 1000 automatic suggestion layouts, protected objects/photos, atomic rejection and no implicit approval');
 }
 automaticPrintedNotebookRegression(html);
+
+function positionedPhotoRegression(source){
+ const range=(a,b)=>{const x=source.indexOf(a),y=source.indexOf(b,x+a.length);assert.ok(x>=0&&y>x);return source.slice(x,y)};
+ const code=range('// BEGIN POSITIONED PHOTO','// END POSITIONED PHOTO')+range('function validWorksheet(','function isImage(');
+ const pageSize=p=>({w:p.width??800,h:p.height??1000});
+ const api=Function('attachments','isImage','pageSize',code+';return {photoPlacement,validWorksheet,positionedPhoto}')(n=>n.attachments,a=>a.type==='image/png',pageSize);
+ const n={attachments:[{id:'a',type:'image/png'}]};
+ const paint=Function('pageSize','worksheetImage','paperTone','paperRules',range('function background(','function paintInk(')+';return background')(pageSize,()=>null,()=> '#fffef9',()=>[]);
+ for(let i=0;i<2000;i++){
+  const p={width:400+i%29*100,height:400+i%30*100,paper:'blank'},nw=1+(i*137)%6000,nh=1+(i*297)%6000;
+  const plan=api.photoPlacement(p,nw,nh,15+i%86,i%101,(i*3)%101);
+  assert.ok(plan);assert.ok(plan.worksheetX>=0&&plan.worksheetY>=0&&plan.worksheetX+plan.worksheetW<=p.width&&plan.worksheetY+plan.worksheetH<=p.height);
+  Object.assign(p,{worksheet:'a',...plan});assert.equal(api.validWorksheet(p,n),true);
+  assert.equal(api.validWorksheet({...p,worksheetX:-1},n),false);assert.equal(api.validWorksheet({...p,worksheetX:p.width},n),false);
+  assert.equal(api.validWorksheet({...p,worksheet:'missing'},n),false);
+  const calls=[],image={i};paint({fillRect(){},drawImage(...a){calls.push(a)}},p,image);
+  assert.equal(calls.length,1);assert.deepEqual(calls[0],[image,plan.worksheetX,plan.worksheetY,plan.worksheetW,plan.worksheetH]);
+ }
+ const old={worksheet:'a',worksheetW:500,worksheetH:600,strokes:[],objects:[],paper:'blank'};
+ assert.equal(api.validWorksheet(old,n),true);assert.equal(api.validWorksheet({...old,worksheetX:1},n),false);assert.equal(api.validWorksheet({worksheetX:0,worksheetY:0},n),false);
+ const image={},calls=[];paint({fillRect(){},drawImage(...a){calls.push(a)}},old,image);assert.deepEqual(calls[0],[image,0,0,500,600]);
+ const p={strokes:[{original:true}],objects:[]};let zooms=0;
+ const history=Function('p','pageSize','updateZoom','invalidate','objects', 'let inkSelection=null;const refreshSelection=()=>{},curPage=()=>p;'+range('function snapshot(','let displayInk=')+';return {snapshot,restoreSnapshot}')(p,pageSize,()=>zooms++,()=>{},p=>p.objects);
+ const before=history.snapshot(p),placed={worksheet:'a',...api.photoPlacement(p,800,400,55,50,80)};Object.assign(p,placed);const after=history.snapshot(p);
+ history.restoreSnapshot(before);assert.equal(p.worksheet,undefined);assert.equal(p.worksheetX,undefined);
+ history.restoreSnapshot(after);for(const [k,v] of Object.entries(placed))assert.equal(p[k],v);
+ assert.equal(p.strokes[0].original,true);
+ assert.ok(source.includes('if(image&&p.worksheetX===undefined&&p.worksheetY===undefined)'));assert.ok(source.includes('else if(image)background(x,p,image);'));
+ assert.ok(source.includes('v.image?.worksheet===a.id'));
+ console.log('PASS: 2000 photo placements, exact canvas coordinates, legacy worksheet and undo/redo safety');
+}
+positionedPhotoRegression(html);
