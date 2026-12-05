@@ -10,6 +10,12 @@ function run(html){
   eq(counts.size,12);for(const n of counts.values())eq(n,3);
   const phrases=practice.sheets(lang,'phrases').flat();eq(phrases.length,18);eq(new Set(phrases).size,18);eq(phrases.some(t=>t.includes('150')&&t.includes('15')),true);eq(phrases.some(t=>t.includes('≤')),true);
   sheets[0][0]='modified';eq(practice.sheets(lang,'words')[0].includes('modified'),false);
+  const corpus=practice.sheets(lang,'corpus'),flat=corpus.flat();
+  eq(flat.length,lang==='ru'?131:143);
+  eq(new Set(flat).size,flat.length);
+  for(const sheet of corpus){eq(sheet.length>0&&sheet.length<=6,true);for(const word of sheet)eq((lang==='ru'?/^[а-яё]+$/u:/^[a-z]+$/u).test(word),true)}
+  corpus[0][0]='modified';eq(practice.sheets(lang,'corpus')[0].includes('modified'),false);
+
  }
  for(const [lang,kind] of [['__proto__','words'],['ru','bad']]){let rejected=false;try{practice.sheets(lang,kind)}catch{rejected=true}eq(rejected,true)}
  const key=Function(get('function inkCandidateKey(','// Only resample')+';return inkCandidateKey')();

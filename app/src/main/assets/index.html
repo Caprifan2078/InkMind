@@ -1246,6 +1246,10 @@ const InkPractice=(()=>{
   ru:['мама','шишка','лилия','тишина','ещё','подъём','съезд','объём','вьюга','письмо','учёт','щука'],
   en:['minimum','writing','letter','little','hello','world','science','school','quiet','quick','zero','value']
  };
+ const corpusWords={
+  ru:["абзац","автор","адрес","алфавит","анализ","архив","баланс","берег","беседа","библиотека","блокнот","буква","величина","верность","весна","вещество","внимание","воздух","вопрос","время","выбор","вывод","вычисление","геометрия","гипотеза","глава","голос","город","график","граница","группа","давление","данные","движение","деление","деталь","дневник","договор","документ","доказательство","доля","дорога","дыхание","задача","закон","запись","звук","значение","знание","земля","измерение","индекс","инструкция","интеграл","интерес","исследование","источник","качество","книга","колебание","количество","колонка","команда","корень","кривая","курс","лаборатория","лекция","линия","литература","логика","масштаб","математика","матрица","метод","механизм","модель","молекула","наблюдение","направление","напряжение","наука","номер","область","образец","объяснение","оглавление","определение","оплата","опыт","организация","ось","отчёт","память","параграф","переменная","площадь","плотность","порядок","правило","предел","пример","причина","проверка","проект","процесс","расчёт","решение","рисунок","скорость","сравнение","структура","сумма","таблица","термин","теория","точка","уравнение","условие","устройство","функция","характер","химия","цифра","частица","частота","чертёж","чтение","эксперимент","энергия","явление"],
+  en:["alphabet","anchor","analysis","angle","archive","argument","author","balance","baseline","biology","boundary","chapter","chemical","circuit","climate","column","concept","condition","context","contrast","coordinate","culture","current","data","decimal","decision","definition","density","diagram","difference","direction","distance","division","document","drawing","education","effect","element","energy","equation","evidence","example","exercise","experiment","explanation","factor","figure","filter","formula","fraction","frequency","function","geometry","gradient","graph","gravity","history","hypothesis","identity","image","index","information","input","instruction","integral","interval","journal","knowledge","language","lecture","length","library","limit","logic","machine","margin","material","matrix","measurement","method","minimum","mixture","model","molecule","motion","network","notation","number","object","observation","operation","origin","output","paragraph","parameter","particle","pattern","physics","point","position","pressure","probability","process","project","proportion","quantity","question","ratio","reaction","reference","relation","report","research","resource","result","rotation","sample","scale","science","section","sequence","signal","solution","source","space","speed","structure","subject","summary","symbol","system","table","temperature","text","theory","time","topic","triangle","unit","value","variable","vector","volume"]
+ };
  const phrases={
   ru:[
    ['Тихий вечер и тёплый чай.','Маша пишет письмо.','Ещё одна строка в тетради.','Широкая улица ведёт к школе.','На столе лежат учебники.','Объём тела зависит от формы.'],
@@ -1259,8 +1263,11 @@ const InkPractice=(()=>{
   ]
  };
  function sheets(language,kind){
-  if(!Object.hasOwn(words,language)||!['words','phrases'].includes(kind))throw Error('Unsupported practice selection');
+  if(!Object.hasOwn(words,language)||!['words','phrases','corpus'].includes(kind))throw Error('Unsupported practice selection');
   if(kind==='phrases')return phrases[language].map(p=>p.slice());
+  if(kind==='corpus'){
+   const list=corpusWords[language];return Array.from({length:Math.ceil(list.length/6)},(_,i)=>list.slice(i*6,i*6+6));
+  }
   // Six distinct words per sheet, three separate writing rounds. Never create
   // duplicate trajectories by copying a previous stroke or label.
   const list=words[language];
@@ -1273,13 +1280,13 @@ function openInkPractice(){
  if(batch||drawing){status('Завершите текущее действие.');return}
  const div=el('div',undefined,'ink-settings'),lang=el('select'),kind=el('select'),page=el('select'),preview=el('textarea'),help=el('p','','muted');
  lang.append(new Option('Русский','ru'),new Option('English','en'));lang.value=$('lang').value.startsWith('en')?'en':'ru';
- kind.append(new Option('Слова · личная модель','words'),new Option('Фразы · тест и корпус','phrases'));
+ kind.append(new Option('Слова · личная модель','words'),new Option('Фразы · тест и корпус','phrases'),new Option('Разнообразные слова · расширение корпуса','corpus'));
  lang.setAttribute('aria-label','Язык тренировки');kind.setAttribute('aria-label','Тип упражнений');page.setAttribute('aria-label','Лист тренировки');
  preview.readOnly=true;preview.rows=7;preview.spellcheck=false;preview.setAttribute('aria-label','Текст для переписывания');
  function show(){
   const pages=InkPractice.sheets(lang.value,kind.value),i=Math.max(0,Math.min(pages.length-1,Number(page.value)||0));
   preview.value=pages[i].join('\n');preview.lang=lang.value;
-  help.textContent=kind.value==='words'?'12 разных слов, по три независимых написания. Проходите листы последовательно, меняя темп письма.':'18 учебных фраз, включая отрицания, числа, знаки и регистр. Не исправляйте исходные штрихи ради результата теста.';
+  help.textContent=kind.value==='corpus'?pages.flat().length+' разных учебных слов, без повторов внутри набора. Переписывайте их естественным почерком; для проверки используйте новых авторов. Это задания, не готовые рукописи.':kind.value==='words'?'12 разных слов, по три независимых написания. Проходите листы последовательно, меняя темп письма.':'18 учебных фраз, включая отрицания, числа, знаки и регистр. Не исправляйте исходные штрихи ради результата теста.';
  }
  function reset(){
   const pages=InkPractice.sheets(lang.value,kind.value);page.replaceChildren();
