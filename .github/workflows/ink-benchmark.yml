@@ -256,6 +256,15 @@ jobs:
           arch: x86_64
           disable-animations: true
           script: bash tests/run_ink_benchmark.sh
+      - name: Install local visual OCR baseline
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-rus python3-pil
+      - name: Real paired visual OCR and digital ink pilot
+        run: |
+          set -euo pipefail
+          tesseract --version | head -n 1
+          /usr/bin/python3 tests/run_visual_ink_pilot.py --corpus tests/corpus/russian-ink.jsonl --baseline benchmark-output/predictions.jsonl --output benchmark-output/visual-pilot.json
       - name: Audit empirical multi-pass agreement
         if: always()
         run: |
