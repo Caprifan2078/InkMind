@@ -42,6 +42,7 @@ jobs:
           python3 tests/ink_lexical_prior.py --selftest
           python3 tests/ink_agreement_audit.py --selftest
           python3 tests/train_ink_corrections.py --selftest
+          python3 tests/merge_verified_ink.py --selftest
           node tests/ink_exemplar.cjs
       - name: Offline library search regression
         run: |
