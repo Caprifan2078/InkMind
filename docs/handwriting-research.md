@@ -23,7 +23,7 @@ Source: https://huggingface.co/datasets/AntiplagiatCompany/HWR200
 
 The CI probe downloads only the small annotation archive, verifies its checksum and emits schema/count aggregates. It never writes text, filenames, writer IDs, or images into artifacts. The 44 GB image shards are not downloaded automatically. Before using images, construct a writer- and source-text-disjoint split; the card documents reused sentences across different documents, so random image-level splitting would leak text.
 
-Dataset card describes original and reused passages with sentences, full_text, words_count, and reuse_* groups. The importer must preserve the reuse/source relation for leakage control.
+Dataset card describes original and reused passages with sentences, full_text, words_count, and reuse_* groups. The importer must preserve the reuse/source relation for leakage control. The pinned metadata probe found 2,723 annotation documents, 82,433 sentence entries and 3,889 reuse groups; it records counts and schema only.
 
 ## PP-OCRv6 Cyrillic Tiny research baseline
 
@@ -36,3 +36,15 @@ Source: https://huggingface.co/metrika-labs/PP-OCRv6_tiny_rec_cyrillic_onnx
 - No automatic replacement of ML Kit or promotion to the app. Results must be compared on the same IDs and references.
 
 The model card reports 7.5 million varied printed/handwritten training examples (80% Russian); it supports clear Russian handwriting but may struggle with cursive. The adapter follows the model author's recommended RapidOCR resize profile. Do not infer general handwriting quality from the nine-word digital-ink pilot.
+
+
+## Full-page Russian handwriting stress benchmark
+
+Source: https://huggingface.co/datasets/Omar-2002/ru_benchmark_data
+
+- Handwritten-only subset pinned at revision 6cc8ed1c3345db0874e27944c8d3d034fd342bd0.
+- 199 pages from 30 writers: 75 scans, 68 poor-light photographs and 56 good-light photographs (about 237 MB).
+- Benchmark annotations are CC BY 4.0; the handwritten images originate from HWR200 (Apache-2.0). The non-handwritten web-image subset is deliberately excluded.
+- CI uses the PP-OCRv6 Tiny Cyrillic recognizer plus the pinned PP-OCRv6 Tiny detector. It stores only aggregate CER/WER, per-condition and writer-range metrics, latency and error counts. It does not store transcripts, filenames, page images or writer IDs.
+- This is a stress test, not a clean independent validation: the PP-OCRv6 model's possible overlap with HWR200 training data is unknown. Do not treat its score as an unbiased generalization estimate.
+- Scoring uses NFC, casefold and collapsed whitespace while retaining punctuation. It reports corpus CER/WER and page-mean rates capped at 100%, with runaway pages counted separately.

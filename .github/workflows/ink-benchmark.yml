@@ -354,6 +354,31 @@ jobs:
           else
             echo "No verified PP-OCRv6 result; no accuracy claim" >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Experimental PP-OCRv6 on pinned HWR200 handwritten pages
+        id: hwr200_pages
+        if: ${{ !cancelled() && steps.rapidocr_visual.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          /tmp/ink-rapidocr/bin/python -m pip install --disable-pip-version-check --index-url https://pypi.org/simple 'huggingface_hub==0.36.0'
+          /tmp/ink-rapidocr/bin/python tests/run_hwr200_page_benchmark.py --selftest
+          mkdir -p /tmp/ink-ppocrv6
+          curl --fail --location --retry 2 --max-time 180 --max-filesize 50000000 "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/det/PP-OCRv6_det_tiny.onnx" -o /tmp/ink-ppocrv6/det.onnx
+          echo 'f42c0fbd294d95eac1a550e131b277dac97462c8025fa4b6c3cec1b7894bd3d5  /tmp/ink-ppocrv6/det.onnx' | sha256sum -c -
+          /tmp/ink-rapidocr/bin/python - <<'PY'
+          from huggingface_hub import snapshot_download
+          snapshot_download(repo_id="Omar-2002/ru_benchmark_data", repo_type="dataset", revision="6cc8ed1c3345db0874e27944c8d3d034fd342bd0", allow_patterns=["handwritten_real_data/data.csv","handwritten_real_data/images/*"], local_dir="/tmp/ink-hwr200-pages")
+          print("Pinned handwritten-only subset downloaded; printed-document subset excluded.")
+          PY
+          /tmp/ink-rapidocr/bin/python tests/run_hwr200_page_benchmark.py --dataset-root /tmp/ink-hwr200-pages/handwritten_real_data --det-model /tmp/ink-ppocrv6/det.onnx --rec-model /tmp/ink-ppocrv6/inference.onnx --output benchmark-output/hwr200-page-ppocrv6.json
+      - name: Record HWR200 page OCR outcome
+        if: always()
+        env:
+          HWR200_PAGE_OUTCOME: ${{ steps.hwr200_pages.outcome }}
+        run: |
+          mkdir -p benchmark-output
+          echo "HWR200 page OCR: $HWR200_PAGE_OUTCOME (199 handwritten pages; aggregate metrics only)" | tee benchmark-output/hwr200-pages-status.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Audit fixed candidate fusion on actual paired records
         if: always()
         run: |

@@ -5,6 +5,7 @@ import argparse
 import collections
 import hashlib
 import json
+import re
 import stat
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -19,7 +20,7 @@ def _safe_info(info):
     name=info.filename.replace("\\","/")
     path=PurePosixPath(name)
     mode=(info.external_attr>>16)&0o170000
-    if path.is_absolute() or ".." in path.parts or not path.parts or mode==stat.S_IFLNK:
+    if path.is_absolute() or ".." in path.parts or not path.parts or re.match(r"^[A-Za-z]:",name) or mode==stat.S_IFLNK:
         raise ValueError("Unsafe archive member")
     if info.file_size>MAX_MEMBER:
         raise ValueError("Annotation member too large")
@@ -119,11 +120,12 @@ def selftest():
         assert secret not in encoded and "private-id" not in encoded and "writer_01" not in encoded
         assert result["annotation_records"]==1 and result["sentences"]==2
         assert result["reuse_groups"]==1 and result["full_text_documents"]==1
-        bad=Path(tmp)/"bad.zip"
-        with zipfile.ZipFile(bad,"w") as z:z.writestr("../escape.json","{}")
-        try:probe(bad)
-        except ValueError:pass
-        else:raise AssertionError("Path traversal accepted")
+        for unsafe in ("../escape.json","C:/escape.json"):
+            bad=Path(tmp)/"bad.zip"
+            with zipfile.ZipFile(bad,"w") as z:z.writestr(unsafe,"{}")
+            try:probe(bad)
+            except ValueError:pass
+            else:raise AssertionError("Unsafe archive path accepted: "+unsafe)
     print("PASS: HWR200 schema probe, privacy redaction, sentence/reuse counters and archive path guard")
 
 
