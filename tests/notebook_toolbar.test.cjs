@@ -376,3 +376,27 @@ function selectionPasteRegression(source){
  console.log('PASS: 2000 visible-area paste and duplicate scenarios, original preservation and resource guards');
 }
 selectionPasteRegression(html);
+
+function verifiedInkRebaseRegression(source){
+ const a=source.indexOf('// BEGIN TYPESET CORE'),b=source.indexOf('// END TYPESET CORE');
+ const api=Function(source.slice(a,b)+';return {typesetCapture,typesetAdd,typesetPlan,rebaseTypesetBlocks,replacePageInk,printedStudyText}')();
+ const pen=(x,y)=>({tool:'pen',color:'#223344',width:2,points:[[x,y,1,.5],[x+40,y+16,2,.5]]});
+ for(let i=0;i<2000;i++){
+  const p={strokes:[pen(10,10),pen(40,100),pen(90,100),pen(40,200)],width:800,height:1000};
+  p.typesetBlocks=api.typesetAdd(p,api.typesetCapture(p,p.strokes.slice(1,3)),'Абзац '+i);
+  p.typesetBlocks=api.typesetAdd(p,api.typesetCapture(p,p.strokes.slice(3)),'Другой абзац');
+  const before=JSON.stringify(p),snapshot={...p},next=p.strokes.slice(1);
+  const rebased=api.rebaseTypesetBlocks(p,next);assert.equal(JSON.stringify(p),before);assert.equal(rebased[0].sources[0].i,0);
+  api.replacePageInk(p,next);assert.equal(api.typesetPlan(p).ready.length,2);
+  const moved=p.strokes.map((s,j)=>j<2?{...s,points:s.points.map(pt=>[pt[0]+30,pt[1]+20,...pt.slice(2)])}:s);
+  api.replacePageInk(p,moved,new Map(p.strokes.slice(0,2).map((s,j)=>[s,moved[j]])));
+  assert.equal(api.typesetPlan(p).ready.length,2);assert.equal(api.printedStudyText(p),'Абзац '+i+'\nДругой абзац');
+  const partial={...p.strokes[0],color:'#abcdef'};api.replacePageInk(p,[partial,...p.strokes.slice(1)],new Map([[p.strokes[0],partial]]));
+  assert.equal(api.typesetPlan(p).ready.length,1);assert.equal(p.typesetBlocks[0].text,'Абзац '+i);assert.equal(api.printedStudyText(p),'Другой абзац');
+  api.replacePageInk(p,[...snapshot.strokes]);assert.equal(api.typesetPlan(p).ready.length,1);assert.equal(api.printedStudyText(p),'Другой абзац');
+  assert.equal(api.typesetPlan(snapshot).ready.length,2);assert.equal(JSON.stringify(snapshot),before);
+ }
+ assert.ok(source.includes('typesetBlocks:p.typesetBlocks,image:'));assert.ok(source.includes('replacePageInk(p,d.erasedStrokes)'));assert.ok(source.includes('replacePageInk(p,next.strokes,replacements)'));
+ console.log('PASS: 2000 verified fragment rebase, unrelated deletion, whole/partial transform, stale quarantine and history snapshot scenarios');
+}
+verifiedInkRebaseRegression(html);
