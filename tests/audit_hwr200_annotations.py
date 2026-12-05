@@ -25,10 +25,49 @@ def normalized(text):
 def digest(text):
     return hashlib.sha256(normalized(text).encode()).hexdigest()
 
+def reuse_graph(records):
+    """Conservative connected components across shared text and source links."""
+    parent=list(range(len(records)))
+    size=[1]*len(records)
+    def root(i):
+        while parent[i]!=i:
+            parent[i]=parent[parent[i]];i=parent[i]
+        return i
+    def union(a,b):
+        a,b=root(a),root(b)
+        if a==b:return
+        if size[a]<size[b]:a,b=b,a
+        parent[b]=a;size[a]+=size[b]
+    by_name=collections.defaultdict(list)
+    by_text={};by_sentence={};counts=collections.Counter()
+    def alias(name):
+        return Path(name.replace(chr(92),"/")).stem.casefold()
+    for i,r in enumerate(records):
+        by_name[alias(r["path"])].append(i)
+        for key,table in [(r["text"],by_text)]+[(s,by_sentence) for s in r["sentences"]]:
+            if key in table:union(i,table[key])
+            else:table[key]=i
+    for i,r in enumerate(records):
+        for link in r["links"]:
+            matches=by_name.get(alias(link),[])
+            if not matches:counts["unresolved"]+=1;continue
+            counts["resolved_unique" if len(matches)==1 else "resolved_ambiguous"]+=1
+            # Join every plausible match rather than declaring a false split.
+            for j in matches:union(i,j)
+    groups=collections.Counter(root(i) for i in range(len(records)))
+    sizes=sorted(groups.values(),reverse=True)
+    return {"components":len(sizes),"largest_component":sizes[0] if sizes else 0,
+            "largest_component_share":(sizes[0]/len(records)) if sizes else 0,
+            "singleton_components":sum(n==1 for n in sizes),
+            "source_link_resolution":dict(counts),
+            "duplicate_basename_groups":sum(len(v)>1 for v in by_name.values()),
+            "scope":"Text/reuse components only; writer and image identity not established."}
+
 def audit(path):
     texts=collections.Counter();sentences=collections.Counter();words=collections.Counter()
     reuse=collections.Counter();schemas=collections.Counter();directories=collections.Counter()
     total=valid=skipped=bad=declared=0
+    records=[]
     with zipfile.ZipFile(path) as archive:
         members=archive.infolist()
         if len(members)>MAX_MEMBERS or sum(m.file_size for m in members)>MAX_TOTAL:
@@ -56,17 +95,20 @@ def audit(path):
             if isinstance(r.get("words_count"),int) and r["words_count"]>=0:declared+=r["words_count"]
             schemas["+".join(sorted(k for k in r if k in ("sentences","full_text","words_count","reuse_0","reuse_1","start clear sentences","end clear sentences")))]+=1
             directories[str(len(Path(m.filename).parts)-1)]+=1
-            seen=set()
-            for group in [r.get("sentences")]+[v.get("sentences") for k,v in r.items() if k.startswith("reuse_") and isinstance(v,dict)]:
+            seen=set();links=[]
+            for group in [r.get("sentences"),r.get("start clear sentences"),r.get("end clear sentences")]+[v.get("sentences") for k,v in r.items() if k.startswith("reuse_") and isinstance(v,dict)]:
                 if isinstance(group,list):
                     for sentence in group:
-                        if isinstance(sentence,dict) and isinstance(sentence.get("text"),str) and normalized(sentence["text"]):seen.add(digest(sentence["text"]))
+                        value=sentence.get("text") if isinstance(sentence,dict) else sentence
+                        if isinstance(value,str) and normalized(value):seen.add(digest(value))
             for key in seen:sentences[key]+=1
             for key,value in r.items():
                 if key.startswith("reuse_") and isinstance(value,dict):
                     reuse["links"]+=1
-                    if isinstance(value.get("id"),str) and value["id"]:reuse["with_source_id"]+=1
+                    if isinstance(value.get("id"),str) and value["id"]:
+                        reuse["with_source_id"]+=1;links.append(value["id"])
                     else:reuse["missing_source_id"]+=1
+            records.append(dict(path=m.filename,text=digest(full),sentences=seen,links=links))
     return {"scope":"Annotation-only. Counts are not image counts, authors, independent samples or recognition scores.",
             "json_members":total,"valid_text_records":valid,"unrecognized_json_records":bad,"other_members":skipped,
             "unique_normalized_texts":len(texts),"exact_text_copies":sum(n-1 for n in texts.values()),
@@ -74,7 +116,7 @@ def audit(path):
             "declared_words":declared,"unique_sentence_hashes":len(sentences),
             "sentence_hashes_in_multiple_records":sum(n>1 for n in sentences.values()),
             "reuse_links":dict(reuse),"known_schema_counts":dict(schemas),"path_depth_counts":dict(directories),
-            "writer_mapping_verified":False,"eligible_for_independent_split":False}
+            "reuse_graph":reuse_graph(records),"writer_mapping_verified":False,"eligible_for_independent_split":False}
 
 def selftest():
     with tempfile.TemporaryDirectory() as d:
@@ -89,6 +131,13 @@ def selftest():
         assert r["unique_word_types"]==5 and r["word_occurrences_in_annotations"]==8
         assert r["sentence_hashes_in_multiple_records"]==1 and r["reuse_links"]["with_source_id"]==1
         assert r["unrecognized_json_records"]==1 and r["other_members"]==1
+        assert r["reuse_graph"]["components"]==1 and r["reuse_graph"]["largest_component"]==3
+        assert r["reuse_graph"]["source_link_resolution"]["resolved_unique"]==1
+        fixture=[dict(path="one/a.json",text="t1",sentences={"s1"},links=[]),dict(path="two/a.json",text="t2",sentences=set(),links=[]),dict(path="c.json",text="t3",sentences={"s2"},links=["a","unknown"]),dict(path="d.json",text="t4",sentences={"s2"},links=[]),dict(path="e.json",text="t5",sentences=set(),links=[])]
+        g=reuse_graph(fixture)
+        assert g["components"]==2 and g["largest_component"]==4 and g["singleton_components"]==1
+        assert g["source_link_resolution"]=={"resolved_ambiguous":1,"unresolved":1}
+        assert reuse_graph(list(reversed(fixture)))==g
         assert not r["eligible_for_independent_split"] and "Мама" not in json.dumps(r,ensure_ascii=False)
         with zipfile.ZipFile(path,"w") as z:z.writestr("huge.json"," "* (MAX_MEMBER+1))
         try:audit(path)
