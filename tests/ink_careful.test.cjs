@@ -13,7 +13,7 @@ const helpers=range('function recognitionContext(', 'function nextRecognition(')
 const learning=range('function learnedInkPairs(', 'const commonRules=');
 const review=range('// BEGIN INK WORD REVIEW','// END INK WORD REVIEW');
 for(const script of source.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) new vm.Script(script[1]);
-const api=vm.runInNewContext(bounds+'\n'+median+'\n'+segment+'\n'+helpers+'\n'+learning+'\n'+review+'\n({segmentInk,recognitionContext,mergeInkCandidates,retryInkWithoutContext,deskewInk,learnedInkPairs,inkReviewMarks})');
+const api=vm.runInNewContext(bounds+'\n'+median+'\n'+segment+'\n'+helpers+'\n'+learning+'\n'+review+'\n({segmentInk,recognitionContext,mergeInkCandidates,retryInkWithoutContext,deskewInk,learnedInkPairs,learnedInkBatchPairs,inkReviewMarks})');
 const p=(x,y)=>({tool:'pen',points:[[x,y,0],[x+10,y+20,10]]});
 const sloping=[p(0,0),p(12,21),p(24,22)];
 assert.equal(api.segmentInk(sloping,'lines').length,2);
@@ -57,6 +57,15 @@ for(const [raw,accepted] of [['мама мама','мама рама'],['Мам�
  assert.deepEqual(pairs(raw,accepted),[],'unsafe learned correction: '+raw);
 }
 assert.deepEqual(pairs('мама мама','рама рама'),[['мама','рама']]);
+const batchPairs=records=>JSON.parse(JSON.stringify(api.learnedInkBatchPairs(records)));
+const edited={raw:'мама',accepted:'рама',edited:true};
+assert.deepEqual(batchPairs([edited,{raw:'мама',accepted:'мама',edited:false}]),[]);
+assert.deepEqual(batchPairs([edited,{raw:'Мама',accepted:'Дама',edited:true}]),[]);
+assert.deepEqual(batchPairs([edited,edited]),[['мама','рама']]);
+assert.deepEqual(batchPairs([edited,{raw:'мама',accepted:'мама\nдома',edited:true}]),[]);
+assert.deepEqual(batchPairs([{...edited,edited:false}]),[]);
+assert.ok(source.includes('learnedInkBatchPairs(fields.filter(f=>f.enabled.checked)'));
+
 
 assert.deepEqual(pairs('mama','мама'),[]);
 assert.deepEqual(pairs('мама','университет'),[]);
