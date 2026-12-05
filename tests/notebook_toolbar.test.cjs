@@ -285,3 +285,22 @@ function printedStudyRegression(source){
  console.log('PASS: 2000 verified printed search/export/render scenarios, stale exclusion, reading order, original ink retention');
 }
 printedStudyRegression(html);
+
+function studySearchTargetRegression(source){
+ const range=(a,b)=>{const x=source.indexOf(a),y=source.indexOf(b,x+a.length);assert.ok(x>=0&&y>x);return source.slice(x,y)};
+ const api=Function(range('// BEGIN TYPESET CORE','// END TYPESET CORE')+range('const LibraryCore =','// Independent bookshelf dialog')+';return {typesetCapture,typesetAdd,LibraryCore}')();
+ const pen={tool:'pen',color:'#223344',width:2,points:[[30,40,1,.5],[70,56,2,.5]]};
+ for(let i=0;i<2000;i++){
+  const p={id:'p',text:'Исходный текст '+i,label:'Тема занятия '+i,bookmark:true,strokes:[JSON.parse(JSON.stringify(pen))],objects:[],width:800,height:1000};
+  p.typesetBlocks=api.typesetAdd(p,api.typesetCapture(p,p.strokes),'Printed fragment '+i);
+  const data={folders:[],notes:[{id:'n',title:'Лекция',pages:[p]}]};
+  for(const [query,kind] of [['тема занятия '+i,'label'],['исходный текст '+i,'text'],['printed fragment '+i,'printed']]){
+   const result=api.LibraryCore.search(data,query,'bookmarks');assert.equal(result.total,1);assert.equal(result.rows[0].source,kind);assert.ok(result.rows[0].preview.toLowerCase().includes(query));assert.equal(result.rows[0].pageId,'p');
+  }
+  p.strokes[0].points[0][0]++;assert.equal(api.LibraryCore.search(data,'printed fragment '+i).total,0);
+  assert.equal(api.LibraryCore.search(data,'тема занятия '+i).rows[0].source,'label');
+ }
+ assert.ok(source.includes("r.source==='printed'&&r.pageId&&curPage()?.id===r.pageId)openInkReader(true)"));
+ console.log('PASS: 2000 search source/preview/navigation cases and stale ink exclusion');
+}
+studySearchTargetRegression(html);
