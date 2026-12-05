@@ -69,8 +69,18 @@ def merge(paths):
     for lang in ("ru","en"):
         subset=[r for r in retained if r["language"]==lang]
         tokens=[w for r in subset for w in words(r["text"],lang)]
+        writers=collections.Counter(r["writer_id"] for r in subset)
+        styles=collections.Counter(r["style"] for r in subset)
+        lengths=[len(words(r["text"],lang)) for r in subset]
+        texts=collections.Counter(" ".join(words(r["text"],lang)) for r in subset)
         report["languages"][lang]={"samples":len(subset),"words":len(tokens),"unique_words":len(set(tokens)),
-                                   "writers":len({r["writer_id"] for r in subset})}
+                                   "writers":len(writers),"samples_per_writer":dict(sorted(writers.items())),
+                                   "styles":dict(sorted(styles.items())),
+                                   "connected_lines":sum(n>=2 for n in lengths),
+                                   "unique_normalized_lines":len(texts),
+                                   "most_common_line_count":max(texts.values(),default=0),
+                                   "largest_writer_share":max(writers.values(),default=0)/len(subset) if subset else None}
+        # These are descriptive corpus statistics, not a held-out test or accuracy claim.
     return retained,report
 
 def write_new(path,rows):
@@ -99,6 +109,15 @@ def selftest():
         assert [r["id"] for r in rows]==["a","g"]
         assert report["input_records"]==8 and report["identical_id_copies"]==1 and report["duplicate_geometry"]==1 and report["ambiguous_geometry"]==4
         assert report["languages"]["ru"]["words"]==1 and report["languages"]["en"]["writers"]==1
+        assert report["languages"]["ru"]["connected_lines"]==0 and report["languages"]["ru"]["largest_writer_share"]==1
+        assert report["languages"]["ru"]["samples_per_writer"]=={"w1":1}
+        assert report["languages"]["ru"]["styles"]=={"unknown":1}
+        save(b,[row("h",11,text="новая строка"),row("i",12,text="новая строка",writer="w2"),row("j",13,text="другая строка",writer="w2")])
+        _,diversity=merge([b]);d=diversity["languages"]["ru"]
+        assert d["connected_lines"]==3 and d["unique_normalized_lines"]==2 and d["most_common_line_count"]==2
+        assert d["largest_writer_share"]==2/3 and d["samples_per_writer"]=={"w1":1,"w2":2}
+        assert diversity["languages"]["en"]["largest_writer_share"] is None
+        save(b,[x,row("d",10,t=80),row("e",20,writer="w2"),row("f",30,text="Мама"),row("g",40,lang="en",text="hello")])
         assert merge([b,a])==(rows,report)
         write_new(out,rows)
         assert list(read_export(out))==rows
