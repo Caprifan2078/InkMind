@@ -13,7 +13,7 @@ import unicodedata
 def geometry_key(row):
     strokes=row["strokes"]
     origin=strokes[0][0]
-    points=[[[round(float(p[0])-origin[0],3),round(float(p[1])-origin[1],3)]
+    points=[[[round(float(p[0])-origin[0],3) or 0.0,round(float(p[1])-origin[1],3) or 0.0]
              for p in stroke] for stroke in strokes]
     return hashlib.sha256(json.dumps(points,separators=(",",":")).encode()).hexdigest()
 
@@ -57,6 +57,14 @@ def selftest():
     c=dict(a,id="c",strokes=[[[0,0,0]],[[10,20,3]]])
     assert geometry_key(a)!=geometry_key(c)
     assert deduplicate([a,c])[1]["retained"]==2
+    # Negative zero must not create a different hash at the same precision.
+    for i in range(1,1001):
+        d=i/10000000
+        left=dict(a,id="left",strokes=[[[0,0,0],[-d,20,3]]])
+        right=dict(a,id="right",strokes=[[[100,100,0],[100+d,120,3]]])
+        assert geometry_key(left)==geometry_key(right)
+        assert deduplicate([left,right])[1]["duplicate_copies"]==1
+        assert deduplicate([left,dict(right,writer_id="w2")])[1]["ambiguous_records"]==2
     print("PASS: training geometry duplicate and conflict isolation")
 
 
