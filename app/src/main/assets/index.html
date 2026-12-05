@@ -663,11 +663,21 @@ function segmentInk(strokes,mode='lines',writingWidth=800){
 }
 // Deliberately conservative: exact user-defined word/phrase replacements, no hallucinated rewrites.
 function parseDictionary(input){let map=new Map();for(let line of input.split(/\r?\n/)){let idx=line.indexOf('=>');if(idx<0)continue;let from=line.slice(0,idx).trim(),to=line.slice(idx+2).trim();if(from&&to&&from.length<=120&&to.length<=300&&map.size<1000)map.set(from,to)}return [...map]}
-function correctText(raw,rules){let text=raw;const ordered=rules.slice().sort((a,b)=>b[0].length-a[0].length);if(!ordered.length)return {text,changes:[]};let changes=[],lookup=new Map(ordered),escapeRegex=x=>x.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');let re=new RegExp('(^|[^\\p{L}\\p{N}\\p{M}_])('+ordered.map(x=>escapeRegex(x[0])).join('|')+')(?=$|[^\\p{L}\\p{N}\\p{M}_])','gu');text=text.replace(re,(m,b,w)=>{let replacement=lookup.get(w);if(w!==replacement)changes.push({from:w,to:replacement});return b+replacement});return {text,changes}}
+function correctText(raw,rules){
+ const ordered=rules.slice().sort((a,b)=>b[0].length-a[0].length);
+ if(!ordered.length)return {text:raw,changes:[]};
+ const changes=[],lookup=new Map(ordered),escapeRegex=x=>x.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+ const word='[\\p{L}\\p{N}\\p{M}_]',join="['’\\-\\u2010\\u2011]";
+ // Match a whole token or an explicitly entered phrase/compound, never a
+ // fragment joined to another word by an apostrophe or a word hyphen.
+ const re=new RegExp('(?<!'+word+')(?<!'+word+join+')('+ordered.map(x=>escapeRegex(x[0])).join('|')+')(?!'+word+'|'+join+word+')','gu');
+ const text=raw.replace(re,(w)=>{const replacement=lookup.get(w);if(w!==replacement)changes.push({from:w,to:replacement});return replacement});
+ return {text,changes};
+}
 // Learn only explicitly confirmed, near-identical whole-word corrections.
 function learnedInkPairs(raw,accepted){return learnedInkBatchPairs([{raw,accepted,edited:true}])}
 function learnedInkBatchPairs(records){
- const words=t=>t.match(/[\p{L}\p{M}\p{N}_]+(?:['’\-][\p{L}\p{M}\p{N}_]+)*/gu)||[];
+ const words=t=>t.match(/[\p{L}\p{M}\p{N}_]+(?:['’\-\u2010\u2011][\p{L}\p{M}\p{N}_]+)*/gu)||[];
  const valid=t=>/^[а-яё]{4,40}$/iu.test(t)||/^[a-z]{4,40}$/i.test(t);
  const close=(x,y)=>{if(Math.abs(x.length-y.length)>2)return false;let prev=Array.from({length:y.length+1},(_,i)=>i);for(let i=1;i<=x.length;i++){let cur=[i];for(let j=1;j<=y.length;j++)cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(x[i-1]===y[j-1]?0:1));prev=cur}return prev[y.length]<=2};
  const candidates=new Map(),observed=new Map(),conflicts=new Set();
