@@ -451,3 +451,20 @@ function studyVerifiedIntegrationRegression(source){
  console.log('PASS: 2000 verified study integration cases, outline, titles, definition cards and stale exclusion');
 }
 studyVerifiedIntegrationRegression(html);
+
+function candidateEvidenceRegression(source){
+ const a=source.indexOf('// BEGIN ADAPTIVE INK'),b=source.indexOf('// END ADAPTIVE INK');assert.ok(a>=0&&b>a);
+ const {inkPassConsensus,inkCandidateEvidenceLabel}=Function(source.slice(a,b)+';return {inkPassConsensus,inkCandidateEvidenceLabel}')();
+ for(let i=0;i<2000;i++){
+  const first='слово '+i,other='вариант '+i,passes=[[first,other,first],[other,first],i%2?[other]:[]],before=JSON.stringify(passes);
+  const c=inkPassConsensus(passes),label=inkCandidateEvidenceLabel(first,c,0),alt=inkCandidateEvidenceLabel(other,c,1);
+  assert.equal(c.candidates[0],first);assert.equal(c.primary,first);assert.equal(c.emptyPasses,i%2?0:1);
+  assert.ok(label.includes('исходный вариант'));assert.ok(label.includes('первый: 1/3'));assert.ok(label.includes('среди вариантов: 2/3'));
+  assert.ok(alt.includes('первый: '+(i%2?2:1)+'/3'));assert.ok(alt.includes('среди вариантов: '+(i%2?3:2)+'/3'));
+  assert.equal(JSON.stringify(passes),before);
+  assert.equal(inkCandidateEvidenceLabel(first,{passes:2,emptyPasses:0,evidence:[{key:first,top:4,support:3}]},0),first+' · исходный вариант');
+ }
+ assert.ok(source.includes('new Option(inkCandidateEvidenceLabel(c,line.consensus,j)'));
+ console.log('PASS: 2000 candidate evidence cases, duplicates, failed passes, primary preservation and no false confidence');
+}
+candidateEvidenceRegression(html);
