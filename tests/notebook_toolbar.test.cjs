@@ -322,3 +322,19 @@ function precisePrintedSearchRegression(source){
  console.log('PASS: 2000 precise printed search target cases, reading order, duplicate matches, stale fallback and source preservation');
 }
 precisePrintedSearchRegression(html);
+
+function transcriptFindRegression(source){
+ const a=source.indexOf('// BEGIN TRANSCRIPT FIND'),b=source.indexOf('// END TRANSCRIPT FIND');assert.ok(a>=0&&b>a);
+ const find=Function(source.slice(a,b)+';return transcriptMatches')();const norm=x=>String(x??'').normalize('NFKC').replace(/\s+/gu,' ').trim().toLowerCase();
+ for(let i=0;i<2000;i++){
+  const prefix='😀 '+i+' ',raw=prefix+'Е\u0308лка\n\tи  ＡＢＣ, потом ЁЛКА.',q='ёлка и abc',before=raw;
+  const r=find(raw,q,norm);assert.equal(r.matches.length,1);assert.equal(norm(raw.slice(r.matches[0].start,r.matches[0].end)),q);
+  const repeat=find(raw,'ёлка',norm);assert.equal(repeat.matches.length,2);assert.equal(repeat.matches[0].start,prefix.length);assert.equal(norm(raw.slice(repeat.matches[1].start,repeat.matches[1].end)),'ёлка');assert.equal(raw,before);
+  assert.equal(find(raw,'нет совпадения',norm).matches.length,0);assert.equal(find(raw,' ',norm).matches.length,0);
+ }
+ assert.equal(find('a '.repeat(510),'a',norm).matches.length,500);assert.equal(find('a '.repeat(510),'a',norm).limited,true);
+ assert.equal(find('a'.repeat(200001),'a',norm).limited,true);assert.equal(find('ﬃ','f',norm).matches.length,1);assert.equal(find('ΟΣ','ος',norm).unsupported,true);
+ assert.ok(source.includes("openTextReading({query:q})"));assert.ok(source.includes("e.shiftKey?-1:1"));assert.ok(source.includes("style:'search-hit'"));
+ console.log('PASS: 2000 transcript search cases, Unicode offsets, repeat navigation, bounded matches and unchanged original text');
+}
+transcriptFindRegression(html);
