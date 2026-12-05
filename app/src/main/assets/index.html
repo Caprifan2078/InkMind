@@ -2447,6 +2447,8 @@ async function showInline(a,host){if(isImage(a)){let img=el('img',undefined,'boo
 // BEGIN READ ONLY INK
 function inkReaderIndex(index,count){return Number.isInteger(index)&&Number.isInteger(count)&&count>0?Math.max(0,Math.min(count-1,index)):0}
 function inkReaderScale(scale){return Number.isFinite(scale)?Math.max(.15,Math.min(5,scale)):1}
+// A fit below the manual minimum must never turn zoom-out into zoom-in.
+function inkReaderStep(scale,delta){if(!Number.isFinite(scale)||scale<=0)return 1;if(delta<0&&scale<=.15)return scale;return inkReaderScale(scale+delta)}
 // Fit must be allowed below the manual zoom floor on tall pages.
 function inkReaderFitScale(scale){return Number.isFinite(scale)&&scale>0?Math.min(1,scale):1}
 function inkReaderSize(w,h,dpr=1){
@@ -2463,7 +2465,7 @@ function inkReaderLayout(reset=false){
  const {w,h}=pageSize(p),available=Math.max(1,box.clientWidth-20),height=Math.max(1,box.clientHeight-20);
  const base=available/w;let z=r.mode==='page'?inkReaderFitScale(height/(h*base)):r.mode==='width'?1:inkReaderScale(r.zoom);
  c.style.width=Math.max(1,Math.round(available*z))+'px';c.style.height=Math.max(1,Math.round(h*base*z))+'px';
- $('inkReaderZoom').textContent=Math.round(z*100)+'%';r.zoom=z;
+ $('inkReaderZoom').textContent=Math.round(z*100)+'%';r.zoom=z;$('inkReaderMinus').disabled=z<=.15;$('inkReaderPlus').disabled=z>=5;
  if(reset){box.scrollTop=0;box.scrollLeft=0;}
 }
 async function renderInkReader(){
@@ -2498,7 +2500,7 @@ $('inkReaderClose').onclick=()=>$('inkReader').close();
 $('inkReaderPrev').onclick=()=>moveInkReader(inkReaderState.index-1);
 $('inkReaderNext').onclick=()=>moveInkReader(inkReaderState.index+1);
 $('inkReaderPage').onchange=e=>moveInkReader(Number(e.target.value));
-for(const [id,d] of [['inkReaderMinus',-.25],['inkReaderPlus',.25]])$(id).onclick=()=>{if(!inkReaderState)return;inkReaderState.mode='custom';inkReaderState.zoom=inkReaderScale(inkReaderState.zoom+d);inkReaderLayout()};
+for(const [id,d] of [['inkReaderMinus',-.25],['inkReaderPlus',.25]])$(id).onclick=()=>{if(!inkReaderState)return;const next=inkReaderStep(inkReaderState.zoom,d);if(next===inkReaderState.zoom)return;inkReaderState.mode='custom';inkReaderState.zoom=next;inkReaderLayout()};
 for(const [id,mode] of [['inkReaderWidth','width'],['inkReaderFit','page']])$(id).onclick=()=>{if(!inkReaderState)return;inkReaderState.mode=mode;inkReaderLayout(true)};
 $('inkReader').addEventListener('keydown',e=>{if(!inkReaderState||e.target?.closest?.('button,select,input'))return;if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();moveInkReader(inkReaderState.index+(e.key==='ArrowRight'?1:-1))}});
 $('inkReader').addEventListener('close',()=>{inkReaderGeneration++;inkReaderState=null;const c=$('inkReaderCanvas');c.width=1;c.height=1;$('inkReaderPage').replaceChildren();$('readInkTab').focus()});
