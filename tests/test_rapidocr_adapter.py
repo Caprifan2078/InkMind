@@ -21,8 +21,12 @@ def main():
         model=Path(tmp)/"inference.onnx"
         model.write_bytes(b"x"*1_000_001)
         calls=[]
+        models=[]
         class FakeRapidOCR:
-            def __init__(self,params):calls.append(("config",params))
+            def __init__(self,params):
+                calls.append(("config",params))
+                self.text_rec=types.SimpleNamespace(rec_image_shape=[3,48,640],resize_norm_img=lambda img,ratio:(img,ratio))
+                models.append(self)
             def __call__(self,image):
                 calls.append(("image",image.shape,image.dtype,image[0,0].tolist()))
                 return types.SimpleNamespace(txts=("ёж",),scores=(0.99,))
@@ -37,6 +41,8 @@ def main():
             assert calls[0][1]["Rec.rec_img_shape"]==[3,48,640]
             assert calls[0][1]["EngineConfig.onnxruntime.intra_op_num_threads"]==2
             assert calls[0][1]["EngineConfig.onnxruntime.inter_op_num_threads"]==1
+            assert models[0].text_rec.rec_image_shape==[3,48,48]
+            assert models[0].text_rec.resize_norm_img(None,2.0)==(None,max(640/48,3.0))
             assert calls[1][1:]==((4,5,3),__import__("numpy").uint8,[0,0,255])
             try:recognize(png(),"en")
             except ValueError:pass
