@@ -128,7 +128,7 @@ def main():
     visual["latency"]=summarize_latency(visual["records"])
     digital["records"]=[{k:v for k,v in x.items() if k!="ms"} for x in digital["records"]]
     if (a.paddle_model or a.rapidocr_model) and not visual["groups"]["all"]["processed"]:
-        raise RuntimeError("Paddle returned no usable inference records")
+        raise RuntimeError("Visual recognizer returned no usable inference records")
     report=dict(scope="Exploratory paired real pen traces; inferred pen-up boundaries; nine-word corpus; not photo OCR or release validation.",
                 geometry_integrity=integrity,writers=len({r["writer_id"] for r in rows}),
                 distinct_texts=len({r["text"] for r in rows}),digital_mlkit=digital,
