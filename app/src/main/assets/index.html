@@ -2438,40 +2438,61 @@ $('copyAllText').onclick=()=>{const sel=editorTextSelection(true);if(sel)copyOrS
 $('shareText').onclick=()=>{const sel=editorTextSelection()||editorTextSelection(true);if(sel)copyOrShareText(sel.text,true)};
 for(const [id,style] of [['highlightText','highlight'],['underlineText','underline'],['starText','star']])$(id).onclick=()=>{const sel=editorTextSelection(),p=curPage();if(!sel||!p||p.text!==$('transcript').value){status('Сначала выделите слова.');return}addImportant(current(),p,p.text,sel.start,sel.end,'text',style)};
 // BEGIN TRANSCRIPT FIND
-function transcriptMatches(text,query,normalize,limit=500){
- const needle=normalize(query);if(!needle||typeof text!=='string'||!text||text.length>200000)return {matches:[],limited:text?.length>200000};
- // Map the normalized string back to UTF-16 offsets of the original text.
- // Use graphemes to keep combining marks and compatibility expansions intact.
- const segments=typeof Intl.Segmenter==='function'?new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(text):Array.from(text.matchAll(/\P{M}\p{M}*|\p{M}+/gu),m=>({segment:m[0],index:m.index}));
- let normalized='',starts=[],ends=[],space=null;
- for(const {segment,index} of segments){
-  const value=segment.normalize('NFKC').toLowerCase();
+function buildTranscriptIndex(text,normalize){
+ if(typeof text!=='string'||!text||text.length>200000)return {limited:text?.length>200000};
+ const expected=normalize(text);if(expected.length>400000)return {limited:true};
+ const starts=new Uint32Array(expected.length),ends=new Uint32Array(expected.length);
+ let normalized='',offset=0,space=null,overflow=false;
+ function add(ch,start,end){
+  if(offset>=starts.length){overflow=true;return}
+  normalized+=ch;starts[offset]=start;ends[offset++]=end
+ }
+ function consume(value,index,end){
   for(let i=0;i<value.length;i++){
    const ch=value[i];
-   if(/\s/u.test(ch)){if(normalized){if(!space)space=[index,index+segment.length];else space[1]=index+segment.length}continue}
-   if(space){normalized+=' ';starts.push(space[0]);ends.push(space[1]);space=null}
-   normalized+=ch;starts.push(index);ends.push(index+segment.length)
+   if(/\s/u.test(ch)){if(offset){if(!space)space=[index,end];else space[1]=end}continue}
+   if(space){add(' ',space[0],space[1]);space=null}
+   add(ch,index,end)
   }
  }
- // Some scripts have context-sensitive case conversions. Never select an
- // incorrect offset; keep reading available even if mapping is unsupported.
- if(normalized!==normalize(text))return {matches:[],limited:false,unsupported:true};
- const matches=[];let from=0,last=null;
+ // The overwhelmingly common Latin/Cyrillic notebook path needs no
+ // grapheme objects, repeated normalization or costly Intl segmentation.
+ if(/^[\u0000-\u007f\u0400-\u04ff]*$/u.test(text)&&!/\p{M}/u.test(text)){
+  for(let i=0;i<text.length;i++)consume(text[i].normalize('NFKC').toLowerCase(),i,i+1)
+ }else{
+  const segments=typeof Intl.Segmenter==='function'?new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(text):text.matchAll(/\P{M}\p{M}*|\p{M}+/gu);
+  for(const entry of segments){const segment=entry.segment??entry[0];consume(segment.normalize('NFKC').toLowerCase(),entry.index,entry.index+segment.length)}
+ }
+ if(overflow||normalized!==expected)return {unsupported:true};
+ return {normalized,starts,ends};
+}
+function searchTranscriptIndex(index,query,normalize,limit=500){
+ const needle=normalize(query);if(!needle||!index.normalized)return {matches:[],limited:!!index.limited,unsupported:!!index.unsupported};
+ const {normalized,starts,ends}=index,matches=[];let from=0,last=null;
  for(;;){const i=normalized.indexOf(needle,from);if(i<0)break;from=i+Math.max(1,needle.length);const range={start:starts[i],end:ends[i+needle.length-1]};if(last&&last.start===range.start&&last.end===range.end)continue;
   if(matches.length>=limit)return {matches,limited:true};matches.push(range);last=range
  }
  return {matches,limited:false};
 }
+function createTranscriptFinder(normalize){
+ let raw=null,index=null;
+ return (text,query,limit=500)=>{
+  if(!normalize(query))return {matches:[],limited:false};
+  if(raw!==text||!index){raw=text;index=buildTranscriptIndex(text,normalize)}
+  return searchTranscriptIndex(index,query,normalize,limit)
+ }
+}
+function transcriptMatches(text,query,normalize,limit=500){return createTranscriptFinder(normalize)(text,query,limit)}
 // END TRANSCRIPT FIND
 function openTextReading(target){
  const n=current(),p=curPage();if(!p||$('modal').open)return;
  const div=el('div'),prose=el('div',undefined,'important-reading'),findBar=el('div',undefined,'bar'),find=el('input'),findInfo=el('span','','muted');find.type='search';find.placeholder='Найти в тексте';find.maxLength=500;find.setAttribute('aria-label','Найти в тексте страницы');findInfo.setAttribute('aria-live','polite');
- let hits=[],hitIndex=0,limited=false,unsupported=false;
+ let hits=[],hitIndex=0,limited=false,unsupported=false;const findMatches=createTranscriptFinder(LibraryCore.norm);
  const prev=btn('↑',()=>move(-1)),next=btn('↓',()=>move(1));prev.setAttribute('aria-label','Предыдущее совпадение');next.setAttribute('aria-label','Следующее совпадение');
  function paint(scroll=false){const match=hits[hitIndex];prose.replaceChildren();appendImportantText(prose,p.text,p,'text',undefined,[],match?[{...match,style:'search-hit'}]:[]);if(scroll)prose.querySelector('.important-search-hit')?.scrollIntoView({block:'center',inline:'nearest'});
   prev.disabled=next.disabled=hits.length<2;findInfo.textContent=unsupported?'Не удалось сопоставить символы':hits.length?(hitIndex+1)+' / '+hits.length+(limited?'+':''):find.value.trim()?(limited?'Текст слишком большой для выделения':'Нет совпадений'):'';
  }
- function refresh(scroll=true){const result=transcriptMatches(p.text,find.value,LibraryCore.norm);hits=result.matches;limited=result.limited;unsupported=result.unsupported;hitIndex=0;paint(scroll)}
+ function refresh(scroll=true){const result=findMatches(p.text,find.value);hits=result.matches;limited=result.limited;unsupported=result.unsupported;hitIndex=0;paint(scroll)}
  function move(delta){if(!hits.length)return;hitIndex=(hitIndex+delta+hits.length)%hits.length;paint(true)}
  find.oninput=()=>refresh();find.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();move(e.shiftKey?-1:1)}};
  findBar.append(find,prev,next,findInfo);div.append(findBar,prose);paint();

@@ -28,7 +28,11 @@ jobs:
           train=true
           if [[ "$GITHUB_EVENT_NAME" == "pull_request" && -n "$BASE_SHA" ]]; then
             if git cat-file -e "$BASE_SHA^{commit}" && git diff --name-only -z "$BASE_SHA" HEAD > /tmp/ink-changes; then
-              train=$(node tests/ctc_training_gate.cjs < /tmp/ink-changes)
+              flags=()
+              if git show "$BASE_SHA:app/build.gradle" > /tmp/ink-base-gradle && [[ "$(node tests/ctc_training_gate.cjs --version-only /tmp/ink-base-gradle app/build.gradle)" == true ]]; then
+                flags+=(--version-only-confirmed)
+              fi
+              train=$(node tests/ctc_training_gate.cjs "${flags[@]}" < /tmp/ink-changes)
             fi
           fi
           echo "train=$train" >> "$GITHUB_OUTPUT"
