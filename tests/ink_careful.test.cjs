@@ -65,6 +65,30 @@ assert.deepEqual(batchPairs([edited,edited]),[['мама','рама']]);
 assert.deepEqual(batchPairs([edited,{raw:'мама',accepted:'мама\nдома',edited:true}]),[]);
 assert.deepEqual(batchPairs([{...edited,edited:false}]),[]);
 assert.ok(source.includes('learnedInkBatchPairs(fields.filter(f=>f.enabled.checked)'));
+// Known rules must not consume the limited batch of new suggestions.
+const learningRecords=n=>Array.from({length:n},(_,i)=>{
+ const prefix='word'+String.fromCharCode(97+Math.floor(i/26)%26,97+i%26);
+ return {raw:prefix+'x',accepted:prefix+'y',edited:true};
+});
+const verifyLearningCapacity=(knownCount,total,capacity)=>{
+ const records=learningRecords(total),known=new Map(records.slice(0,knownCount).map(r=>[r.raw,r.accepted]));
+ const expected=records.slice(knownCount,knownCount+Math.max(0,Math.min(30,capacity))).map(r=>[r.raw,r.accepted]);
+ assert.deepEqual(JSON.parse(JSON.stringify(api.learnedInkBatchPairs(records,known,capacity))),expected);
+};
+for(const [known,total,capacity] of [[30,60,40],[29,60,40],[60,70,4],[0,40,0],[0,40,40]])verifyLearningCapacity(known,total,capacity);
+for(let i=0;i<1000;i++){
+ const total=35+i%80;
+ verifyLearningCapacity(i%(total+1),total,i%51-5);
+}
+const learningConflict=learningRecords(40);
+const existingLearning=new Map(learningConflict.slice(0,30).map(r=>[r.raw,r.accepted]));
+learningConflict.push({raw:learningConflict[30].raw,accepted:learningConflict[30].raw,edited:false});
+const remainingLearning=api.learnedInkBatchPairs(learningConflict,existingLearning,30);
+assert.equal(remainingLearning.length,9);
+assert.ok(!remainingLearning.some(([x])=>x===learningConflict[30].raw));
+assert.ok(source.includes('edited:!!f.area.dataset.edited})),known,1000-existing.length)'));
+console.log('PASS: 1000 correction capacity scenarios and conflict preservation');
+
 
 
 assert.deepEqual(pairs('mama','мама'),[]);
