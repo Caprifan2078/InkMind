@@ -64,9 +64,11 @@ def score(rows, predictions):
         lang=r.get("language","ru")
         ref=words(r["text"],lang)
         p=predictions.get(k)
-        c=collections.Counter(reference_words=len(ref))
+        chars=" ".join(ref)
+        c=collections.Counter(reference_words=len(ref),full_reference_characters=len(chars))
         if p is None or "error" in p:
             c["unprocessed_words"]=len(ref)
+            c["unprocessed_characters"]=len(chars)
             c["missing_records" if p is None else "engine_error_records"]=1
         else:
             assert isinstance(p["prediction"],str)
@@ -74,7 +76,6 @@ def score(rows, predictions):
             s,d,i=align(ref,pred)
             c.update(processed_words=len(ref),substitutions=s,deletions=d,insertions=i,correct=len(ref)-s-d)
             c["ms"]=p.get("ms",0)
-            chars=" ".join(ref)
             cs,cd,ci=align(chars," ".join(pred))
             c["character_errors"]=cs+cd+ci
             c["reference_characters"]=len(chars)
@@ -83,7 +84,7 @@ def score(rows, predictions):
             keys.extend(["word/"+ref[0],"writer/"+r["writer_id"]])
         for group in keys:
             groups[group].update(c)
-    return {k:dict(c,coverage=c["processed_words"]/c["reference_words"],full_corpus_wer=(c["substitutions"]+c["deletions"]+c["insertions"]+c["unprocessed_words"])/c["reference_words"],not_recognized_words=c["substitutions"]+c["deletions"]+c["unprocessed_words"],incorrect_words=c["substitutions"]+c["deletions"],wer=(c["substitutions"]+c["deletions"]+c["insertions"])/c["processed_words"] if c["processed_words"] else None,cer=c["character_errors"]/c["reference_characters"] if c["reference_characters"] else None) for k,c in groups.items()}
+    return {k:dict(c,coverage=c["processed_words"]/c["reference_words"],full_corpus_wer=(c["substitutions"]+c["deletions"]+c["insertions"]+c["unprocessed_words"])/c["reference_words"],not_recognized_words=c["substitutions"]+c["deletions"]+c["unprocessed_words"],incorrect_words=c["substitutions"]+c["deletions"],wer=(c["substitutions"]+c["deletions"]+c["insertions"])/c["processed_words"] if c["processed_words"] else None,cer=c["character_errors"]/c["reference_characters"] if c["reference_characters"] else None,full_corpus_cer=(c["character_errors"]+c["unprocessed_characters"])/c["full_reference_characters"] if c["full_reference_characters"] else None) for k,c in groups.items()}
 
 def diagnostics(rows,predictions):
     """Exact sample and oracle candidate coverage, not automatic accuracy.
@@ -99,6 +100,8 @@ def diagnostics(rows,predictions):
             ref=words(r["text"],r.get("language","ru"))
             if not ref: continue
             c["samples"]+=1
+            russian=r.get("language","ru")=="ru"
+            c["ru_samples"]+=russian
             base=predictions.get(k,{})
             p=base if mode=="baseline" else base.get("variants",{}).get(mode,{})
             if "prediction" not in p or "error" in p:
@@ -107,21 +110,26 @@ def diagnostics(rows,predictions):
             c["processed_samples"]+=1
             actual=prediction_words(p["prediction"])
             c["exact_top1"]+=actual==ref
-            if r.get("language","ru")=="ru":
-                c["ru_samples"]+=1
+            if russian:
                 c["exact_yo_optional"]+=[w.replace("ё","е") for w in actual]==[w.replace("ё","е") for w in ref]
             candidates=p.get("candidates")
-            if isinstance(candidates,list):
+            valid_candidates=[x for x in candidates if isinstance(x,str) and x.strip()] if isinstance(candidates,list) else []
+            if valid_candidates:
                 c["candidate_lists_available"]+=1
-                c["exact_top5_oracle"]+=any(prediction_words(x)==ref for x in candidates[:5])
-            else:
-                c["exact_top5_oracle"]+=actual==ref
+            ranked=[actual]
+            for x in valid_candidates:
+                candidate=prediction_words(x)
+                if candidate and candidate not in ranked:
+                    ranked.append(candidate)
+                if len(ranked)==5: break
+            c["exact_top5_oracle"]+=ref in ranked
             c["ms"]+=p.get("ms",0)
         if c["samples"]:
             report[mode]=dict(c,exact_top1_rate=c["exact_top1"]/c["samples"],
               exact_top5_oracle_rate=c["exact_top5_oracle"]/c["samples"],
               candidate_list_coverage=c["candidate_lists_available"]/c["samples"],
-              scope="Top5 is a lower bound when candidate lists are missing, not automatic accuracy; ё-optional is supplementary")
+              exact_yo_optional_rate=c["exact_yo_optional"]/c["ru_samples"] if c["ru_samples"] else None,
+              scope="Top5 includes the primary prediction and up to four additional distinct candidates; missing lists give a lower bound, not automatic accuracy. Ё-optional includes all Russian samples, including failures.")
     return report
 
 def paired_recognition(rows,predictions):
@@ -205,6 +213,18 @@ def selftest():
     paired=paired_recognition(tiny,{"x":{"prediction":"рама","candidates":["рама","мама"],"variants":{"denseGeometry":{"prediction":"мама","candidates":["мама","рама"]}}}})["denseGeometry"]
     assert paired["paired_samples"]==1 and paired["alternate_fixed"]==1 and paired["candidate_union_oracle"]==1
     assert paired["fusion_correct"]==0 and paired["baseline_correct"]==0  # ties preserve baseline
+    missing={"a":dict(tiny["x"],text="ёж"),"b":dict(tiny["x"],text="ёж"),"c":dict(tiny["x"],text="hello",language="en")}
+    predictions={"a":{"prediction":"ёж","candidates":[]},"c":{"prediction":"hello","candidates":["hello"]}}
+    complete=score(missing,predictions)["all"]
+    assert complete["cer"]==0 and complete["full_corpus_cer"]==2/9
+    audit=diagnostics(missing,predictions)["baseline"]
+    assert audit["exact_top5_oracle_rate"]==audit["exact_top1_rate"]==2/3
+    assert audit["exact_yo_optional_rate"]==.5 and audit["candidate_list_coverage"]==1/3
+    assert score(tiny,{})["all"]["full_corpus_cer"]==1
+    assert diagnostics(tiny,{"x":{"prediction":"мама","candidates":["рама"]}})["baseline"]["exact_top5_oracle_rate"]==1
+    assert diagnostics(tiny,{"x":{"prediction":"рама","candidates":["рама","рама","рама","рама","мама"]}})["baseline"]["exact_top5_oracle_rate"]==1
+    assert diagnostics(tiny,{"x":{"prediction":"рама","candidates":["рама",None,123,"мама"]}})["baseline"]["exact_top5_oracle_rate"]==1
+    assert diagnostics(tiny,{"x":{"prediction":"рама","candidates":["раз","два","три","четыре","мама"]}})["baseline"]["exact_top5_oracle_rate"]==0
     assert paired_recognition(tiny,{})=={}
     assert paired_recognition({"x":dict(tiny["x"],kind="synthetic")},{"x":{"prediction":"мама","variants":{"denseGeometry":{"prediction":"мама"}}}})=={}
     print(json.dumps(result,ensure_ascii=False))
