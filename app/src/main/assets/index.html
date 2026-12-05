@@ -2660,7 +2660,7 @@ async function placePhotoOnPage(a,n){
   const image=await loadImage(a);
   if(!liveAsset(state.notes,n,a)||current()!==n||curPage()!==p||drawing||batch||$('modal').open)return;
   const div=el('div'),preview=el('div',undefined,'photo-placement-preview'),img=el('img'),hint=el('p','','muted');
-  img.src=a.data;img.alt=a.name;preview.append(img);const size=pageSize(p);preview.style.aspectRatio=size.w+' / '+size.h;
+  img.src=a.data;img.alt=a.name;preview.append(img);const size=pageSize(p);preview.style.aspectRatio=size.w+' / '+size.h;preview.style.width=Math.min(220,300*size.w/size.h)+'px';preview.style.maxWidth='100%';
   const sliders={};
   function slider(id,label,min,max,value){const row=el('label',label),input=el('input');input.type='range';input.min=min;input.max=max;input.value=value;input.setAttribute('aria-label',label);row.append(input);sliders[id]=input;div.append(row);input.oninput=refresh}
   const old=positionedPhoto(p),maxScale=Math.min(size.w/image.naturalWidth,size.h/image.naturalHeight);
@@ -2672,7 +2672,7 @@ async function placePhotoOnPage(a,n){
   function calculate(){return photoPlacement(p,image.naturalWidth,image.naturalHeight,Number(sliders.size.value),Number(sliders.x.value),Number(sliders.y.value))}
   function refresh(){const plan=calculate();if(!plan)return;img.style.left=100*plan.worksheetX/size.w+'%';img.style.top=100*plan.worksheetY/size.h+'%';img.style.width=100*plan.worksheetW/size.w+'%';img.style.height=100*plan.worksheetH/size.h+'%';hint.textContent='Фото будет размещено внутри листа.'}
   refresh();
-  if(old)div.append(btn('Убрать фото с листа',()=>{if(curPage()!==p||!liveAsset(state.notes,n,a)||!confirm('Убрать фото с листа? Вложение останется в лекции.'))return;pushHistory(snapshot(p));for(const key of ['worksheet','worksheetX','worksheetY','worksheetW','worksheetH'])delete p[key];invalidate();changed();$('modal').close();setView('write');draw()}));
+  if(old)div.append(btn('Убрать фото с листа',()=>{if(curPage()!==p||p.worksheet!==a.id||!positionedPhoto(p)||!liveAsset(state.notes,n,a)||!confirm('Убрать фото с листа? Вложение останется в лекции.'))return;pushHistory(snapshot(p));for(const key of ['worksheet','worksheetX','worksheetY','worksheetW','worksheetH'])delete p[key];invalidate();changed();$('modal').close();setView('write');draw()}));
   ask('Фото на странице',div,()=>{
    if(curPage()!==p||current()!==n||!liveAsset(state.notes,n,a)||drawing||batch||p.worksheet&&(!positionedPhoto(p)||p.worksheet!==a.id)){hint.textContent='Страница изменилась. Откройте окно заново.';return false}
    const plan=calculate();if(!plan){hint.textContent='Некорректный размер.';return false}
@@ -2828,7 +2828,7 @@ async function renderInkReader(){
  const gen=++inkReaderGeneration,c=$('inkReaderCanvas'),statusEl=$('inkReaderStatus'),size=pageSize(p);
  $('inkReaderPosition').textContent=(r.index+1)+' / '+r.note.pages.length;
  $('inkReaderPage').value=String(r.index);$('inkReaderPrev').disabled=r.index===0;$('inkReaderNext').disabled=r.index===r.note.pages.length-1;
- c.width=1;c.height=1;inkReaderLayout(true);$('inkReaderMode').textContent=r.typed?'ТОЛЬКО ПРОСМОТР · ПЕЧАТНЫЙ ВИД':'ТОЛЬКО ПРОСМОТР · ОРИГИНАЛ';$('inkReaderTyped').setAttribute('aria-pressed',String(r.typed));$('inkReaderTyped').textContent=r.typed?'Оригинал':'Печатный вид';const materials=$('inkReaderMaterials');materials.replaceChildren();materials.hidden=!r.typed;if(r.typed){for(const id of materialIds(p)){const a=attachments(r.note).find(a=>a.id===id);if(!a||!isImage(a))continue;const img=el('img');img.loading='lazy';img.src=a.data;img.alt=a.name;materials.append(img)}materials.hidden=!materials.children.length}statusEl.textContent='Оригинальные штрихи · без редактирования';
+ c.width=1;c.height=1;inkReaderLayout(true);$('inkReaderMode').textContent=r.typed?'ТОЛЬКО ПРОСМОТР · ПЕЧАТНЫЙ ВИД':'ТОЛЬКО ПРОСМОТР · ОРИГИНАЛ';$('inkReaderTyped').setAttribute('aria-pressed',String(r.typed));$('inkReaderTyped').textContent=r.typed?'Оригинал':'Печатный вид';const materials=$('inkReaderMaterials');materials.replaceChildren();materials.hidden=!r.typed;if(r.typed){for(const id of materialIds(p)){if(p.worksheet===id&&positionedPhoto(p))continue;const a=attachments(r.note).find(a=>a.id===id);if(!a||!isImage(a))continue;const img=el('img');img.loading='lazy';img.src=a.data;img.alt=a.name;materials.append(img)}materials.hidden=!materials.children.length}statusEl.textContent='Оригинальные штрихи · без редактирования';
  let image=null;
  if(p.worksheet){try{image=await loadImage(findAsset(p))}catch(e){if(gen===inkReaderGeneration)statusEl.textContent='Фон недоступен: '+e.message}}
  if(gen!==inkReaderGeneration||!$('inkReader').open)return;
