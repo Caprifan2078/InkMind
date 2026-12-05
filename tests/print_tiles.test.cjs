@@ -43,3 +43,30 @@ async function renderCases(html){
  return {cases:cases+3};
 }
 renderCases(html).then(r=>console.log('Print worksheet regression passed',r)).catch(e=>{console.error(e);process.exitCode=1;});
+
+async function concurrentExportCases(html){
+ const check=(v,m)=>{if(!v)throw Error(m)};
+ const source=html.slice(html.indexOf('let exportBusy=false;'),html.indexOf("$('backup').onclick"));
+ let cases=0;
+ for(const fail of [false,true]){
+  let loads=0,downloads=0,closeCount=0,settle=[],buttons=[],cancel;
+  const elements={export:{},modal:{close(){closeCount++},addEventListener(type,fn){if(type==='cancel')cancel=fn}},modalOk:{classList:{add(){}}},cancelModal:{}};
+  const el=tag=>({value:tag==='select'?'note':'',append(){},setAttribute(){}});
+  const deps={$:id=>elements[id],el,Option:function(){},current:()=>({title:'note',folderId:'f'}),fi:'f',state:{folders:[],notes:[]},
+    btn:(label,fn)=>{const x={label,fn};buttons.push(x);return x},orderedNotes:x=>x,safe:x=>x,ask(){},
+    prepareAssets:()=>{loads++;return new Promise((ok,no)=>settle.push(()=>fail?no(Error('decode failed')):ok()))},
+    docx:()=>new Uint8Array([0]),extractMaterials:async()=>new Map(),download:()=>downloads++,status(){},preparedPages:new Map(),Blob:class{}};
+  Function(...Object.keys(deps),source)(...Object.values(deps));
+  elements.export.onclick();const word=buttons.find(b=>b.label.startsWith('Word'));
+  const a=word.fn(),b=word.fn();
+  check(loads===1,'parallel export');check(elements.cancelModal.disabled===true,'cancel enabled during export');
+  let prevented=false;cancel({preventDefault(){prevented=true}});check(prevented,'escape closes busy modal');
+  settle.forEach(fn=>fn());await Promise.all([a,b]);
+  check(downloads===Number(!fail)&&closeCount===1,'unexpected output');
+  check(elements.cancelModal.disabled===false,'export lock stuck');
+  prevented=false;cancel({preventDefault(){prevented=true}});check(!prevented,'escape still blocked');
+  const retry=word.fn();check(loads===2,'retry blocked');settle[1]();await retry;cases++;
+ }
+ return {cases};
+}
+concurrentExportCases(html).then(r=>console.log('Concurrent export regression passed',r)).catch(e=>{console.error(e);process.exitCode=1;});
