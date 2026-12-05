@@ -2171,10 +2171,11 @@ const CorpusCore=(()=>{
   }
   if(!samples.length)throw Error('Корпус пуст');return samples;
  }
- function makeBatch(sample,mode,segment,done,cancel){const lines=segment(sample.strokes,mode,sample.width);return {lang:sample.language,mode,items:[{id:sample.id,number:1,lines}],index:0,line:0,total:lines.length,completed:0,started:performance.now(),onDone:done,onCancel:cancel};}
+ function makeBatch(sample,mode,segment,done,cancel,maxLines=600){const segments=segment(sample.strokes,mode,sample.width);const preflightError=!segments.length?'no_lines':segments.length>maxLines?'line_budget':null;const lines=preflightError?[]:segments;return {lang:sample.language,mode,items:[{id:sample.id,number:1,lines}],index:0,line:0,total:lines.length,completed:0,started:performance.now(),onDone:done,onCancel:cancel,preflightError};}
  function result(sample,mode,done){
   const lines=done.items[0].lines,prediction=QualityCore.predictionText(lines),failedLines=lines.filter(l=>!l.candidates?.length).length;
-  const record={schema:2,language:sample.language,style:sample.style,mode,writer:sample.writer,reference:sample.reference,prediction,status:failedLines?(failedLines===lines.length?'failed':'partial'):'ok',failedLines,totalLines:lines.length,elapsedMs:Math.round(Math.max(0,performance.now()-done.started)),sampleId:sample.id,at:new Date().toISOString(),engine:'ML Kit Digital Ink'};
+  const record={schema:2,language:sample.language,style:sample.style,mode,writer:sample.writer,reference:sample.reference,prediction,status:!lines.length?'failed':failedLines?(failedLines===lines.length?'failed':'partial'):'ok',failedLines,totalLines:lines.length,elapsedMs:Math.round(Math.max(0,performance.now()-done.started)),sampleId:sample.id,at:new Date().toISOString(),engine:'ML Kit Digital Ink'};
+  if(done.preflightError)record.failureReason=done.preflightError;
   try{record.metrics=QualityCore.metrics(record.reference,prediction)}catch(e){record.metricError=e.message;} // never omit an overlong or failed sample
   return record;
  }
@@ -2206,7 +2207,7 @@ $('corpusBenchmark').onclick=()=>{
    if(closed||!running||generation!==job)return;
    if(i>=count){finish();return}if(batch){log.textContent='Движок занят';finish();return;}
    const sample=samples[Math.floor(i/selected.length)],m=selected[i%selected.length];log.textContent=`Образец ${i+1}/${count} · ${sample.language} · ${m}`;
-   active=CorpusCore.makeBatch(sample,m,segmentInk,done=>{active=null;if(closed||!running||generation!==job)return;records.push(CorpusCore.result(sample,m,done));renderSummary();progress.value=++i;out.disabled=false;setTimeout(step,0)},()=>{if(!closed)finish()});batch=active;recognitionButtons(true);prepareRecognitionModel();
+   active=CorpusCore.makeBatch(sample,m,segmentInk,done=>{active=null;if(closed||!running||generation!==job)return;records.push(CorpusCore.result(sample,m,done));renderSummary();progress.value=++i;out.disabled=false;setTimeout(step,0)},()=>{if(!closed)finish()},INK_BATCH_LIMITS.lines);if(active.preflightError){active.onDone(active);return}batch=active;recognitionButtons(true);prepareRecognitionModel();
   };step();
  },'primary');
  const stop=btn('Остановить',()=>{if(!running)return;job++;if(active&&batch===active)stopRecognition();else{running=false;file.disabled=false;mode.disabled=false;start.disabled=!samples.length;stop.disabled=true;out.disabled=!records.length;log.textContent=`Остановлено. Завершённых образцов: ${records.length}.`}});
