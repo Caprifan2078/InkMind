@@ -2962,7 +2962,7 @@ function drawPrintedLayer(page,plan,context){
  for(const b of plan.ready.slice().sort((a,b)=>a.rect.y-b.rect.y||a.rect.x-b.rect.x)){
   const {x,y,w,h,lines}=b.rect,step=h/lines.length,node=el('div',undefined,'printed-selectable');
   node.dataset.printIndex=String(b.index);node.style.left=x+'px';node.style.top=y+'px';node.style.width=w+'px';node.style.height=h+'px';node.style.lineHeight=step+'px';
-  const base=Math.max(4,Math.min(40,step*.82));context.save();context.font=base+'px system-ui, sans-serif';const longest=Math.max(1,...lines.map(t=>context.measureText(t).width));context.restore();
+  const base=Math.max(4,Math.min(40,step*.82));const oldFont=context.font;context.font=base+'px system-ui, sans-serif';const longest=Math.max(1,...lines.map(t=>context.measureText(t).width));context.font=oldFont;
   node.style.fontSize=Math.min(base,base*w/longest)+'px';node.style.color=/^#[0-9a-f]{6}$/i.test(b.color)?b.color:'#233b30';appendImportantText(node,b.text,page,'printed',b.index,plan.ready);layer.append(node)
  }
 }
