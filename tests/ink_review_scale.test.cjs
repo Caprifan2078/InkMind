@@ -25,6 +25,9 @@ function run(source){
  const changed=el('div');api.renderInkWordReview(changed,{value:original},lines,[],()=>{});
  eq(changed.children.some(x=>x.textContent.includes('Количество строк изменено')),true);
  eq(changed.children.some(x=>x.tag==='details'),false);
+ const suggestArea={value:'brown fox',focus(){},setSelectionRange(a,b){this.selection=[a,b]}},suggestHolder=el('div');let applied=0;
+ api.renderInkWordReview(suggestHolder,suggestArea,[{candidates:['brown fox','black fox']}],[],()=>applied++);
+ const choice=suggestHolder.children.find(x=>x.cls==='bar ink-visible-suggestions');eq(!!choice,true);const replacement=choice.children.find(x=>x.tag==='button'&&x.textContent==='black');eq(!!replacement,true);replacement.onclick();eq(suggestArea.value,'black fox');eq(applied,1);eq(suggestArea.selection.join(','),'0,5');replacement.onclick();eq(applied,1);
  return checks;
 }
 console.log('PASS: '+run(fs.readFileSync('app/src/main/assets/index.html','utf8'))+' review scale and structure checks');
