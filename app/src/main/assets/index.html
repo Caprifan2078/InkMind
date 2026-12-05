@@ -2354,10 +2354,15 @@ function createInkGesture({canvas,box,getZoom,setZoom,hand,penOnly,activeInk,can
  function down(e){
   if(e.button!==0)return;
   const touch=e.pointerType==='touch';
-  if(!touch&&!hand()){if(navigating)consume(e);return}
+  if(!touch&&!hand()){
+   // In pen-only mode, a single resting finger must not block the pen.
+   // Preserve an intentional two-finger pinch and explicit hand mode.
+   if(e.pointerType==='pen'&&penOnly()&&!replay()&&navigating&&pointers.size===1&&[...pointers.values()][0].type==='touch')clear();
+   if(navigating)consume(e);return;
+  }
   if(touch&&activeInk()?.pointerType==='pen'){consume(e);return}
   if(replay()&&!hand())return;
-  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,type:e.pointerType});
   if(navigating||hand()||(touch&&penOnly())||pointers.size>=2){
    if(!navigating&&activeInk()){cancelInk();redraw()}
    navigating=true;try{canvas.setPointerCapture(e.pointerId)}catch{}
@@ -2366,7 +2371,7 @@ function createInkGesture({canvas,box,getZoom,setZoom,hand,penOnly,activeInk,can
  }
  function move(e){
   if(!pointers.has(e.pointerId))return;
-  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,type:e.pointerType});
   if(!navigating||!gesture)return;
   const [a,b]=pointers.values(),g=gesture;
   if(b&&g.d){
