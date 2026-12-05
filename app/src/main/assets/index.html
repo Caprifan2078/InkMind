@@ -3457,9 +3457,15 @@ document.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing||e.
 function refreshFolio(){let p=curPage();for(let id of ['folioStar','bookStar']){let b=$(id);b.textContent=p?.bookmark?'★':'☆';b.setAttribute('aria-pressed',String(!!p?.bookmark));b.disabled=!p}}
 function toggleBookmark(){let p=curPage();if(!p)return;p.bookmark=!p.bookmark;changed();refreshFolio();status(p.bookmark?'Страница в закладках':'Закладка снята')}
 $('folioStar').onclick=$('bookStar').onclick=toggleBookmark;
-function outlineRows(n,q='',only=false){
+function outlineRows(n,q='',only=false,readPrinted=()=> ''){
  q=LibraryCore.norm(q);const rows=[];
- for(const [i,p] of n.pages.entries())if((!only||p.bookmark)&&(!q||LibraryCore.norm(`${i+1} ${p.label||''} ${p.text}`).includes(q)))rows.push({p,i});
+ for(const [i,p] of n.pages.entries()){
+  if(only&&!p.bookmark)continue;
+  const ordinary=LibraryCore.norm(`${i+1} ${p.label||''} ${p.text||''}`);
+  const printed=p.typesetBlocks?.length?readPrinted(p):'';
+  if(!q||ordinary.includes(q))rows.push({p,i,source:'text',preview:p.text||printed||'Рукопись'});
+  else if(LibraryCore.norm(printed).includes(q))rows.push({p,i,source:'printed',preview:LibraryCore.snippet(printed,q)});
+ }
  return rows;
 }
 function outlineWindow(rows,offset=0,size=100){
@@ -3477,10 +3483,10 @@ function showOutline(){
  const previous=btn('Назад',()=>{offset-=100;fill()}),next=btn('Далее',()=>{offset+=100;fill()});
  previous.id='folioPagePrev';next.id='folioPageNext';counter.id='folioPageCount';nav.append(previous,counter,next);
  function fill(){
-  const view=outlineWindow(outlineRows(n,search.value,only.checked),offset);offset=view.offset;
-  host.replaceChildren();for(const {p,i} of view.rows){
-   const b=btn('',()=>{$('modal').close();goto(i)},'folio-item'+(i===pi?' active':'')),info=el('div');
-   info.append(el('strong',p.label||'Страница '+(i+1)),el('small',(p.text||'Рукопись').slice(0,100)));
+  const view=outlineWindow(outlineRows(n,search.value,only.checked,printedStudyText),offset);offset=view.offset;
+  host.replaceChildren();for(const {p,i,source,preview} of view.rows){
+   const q=search.value;const b=btn('',()=>{const index=n.pages.indexOf(p);if(current()!==n||index<0)return;$('modal').close();goto(index);if(source==='printed')openInkReader(true,{query:q})},'folio-item'+(i===pi?' active':'')),info=el('div');
+   info.append(el('strong',p.label||'Страница '+(i+1)),el('small',(source==='printed'?'Печатный текст · ':'')+preview.slice(0,150)));
    b.append(el('span',(p.bookmark?'★ ':'')+(i+1),'folio-number'),info);host.append(b);
   }
   if(!view.total)host.append(el('p','Ничего не найдено','muted'));
@@ -3489,7 +3495,7 @@ function showOutline(){
  }
  search.oninput=only.onchange=()=>{offset=0;fill()};
  label.oninput=()=>{curPage().label=label.value.trim().slice(0,120);changed();fill()};
- const auto=btn('Предложить названия страниц',()=>{const suggestions=ToolsCore.titleSuggestions(n);if(!suggestions.length){status('Нет страниц с текстом без названия');return}if(!confirm('Назвать '+suggestions.length+' стр. по первой строке текста? Существующие названия сохранятся.'))return;const byId=new Map(suggestions.map(x=>[x.pageId,x.title]));for(const p of n.pages)if(!p.label?.trim()&&byId.has(p.id))p.label=byId.get(p.id);label.value=curPage().label||'';changed();fill()});auto.id='folioAutoTitle';
+ const auto=btn('Предложить названия страниц',()=>{const suggestions=ToolsCore.titleSuggestions(n,p=>p.text?.trim()?p.text:printedStudyText(p));if(!suggestions.length){status('Нет страниц с текстом без названия');return}if(!confirm('Назвать '+suggestions.length+' стр. по первой строке текста? Существующие названия сохранятся.'))return;const byId=new Map(suggestions.map(x=>[x.pageId,x.title]));for(const p of n.pages)if(!p.label?.trim()&&byId.has(p.id))p.label=byId.get(p.id);label.value=curPage().label||'';changed();fill()});auto.id='folioAutoTitle';
  const recover=btn('Восстановить последнюю удалённую страницу',()=>{if(restoreDeletedPage(n))$('modal').close()});recover.id='recoverPage';recover.disabled=!recoverablePage(n);
  d.append(label,search,check,auto,recover,nav,host);fill();ask('Оглавление лекции',d,()=>true,'Закрыть');
 }
@@ -3708,7 +3714,7 @@ const LibraryCore = (() => {
     }
     return {rows,total};
   }
-  return {norm,index,search,descendants,validTree,pageMatches,createSearchNormalizer};
+  return {norm,index,search,descendants,validTree,pageMatches,createSearchNormalizer,snippet};
 })();
 // Independent bookshelf dialog: only opens the study library, never the private journal.
 const LibraryUI=(()=>{
@@ -3747,11 +3753,11 @@ const StudyCore=(()=>{
   }
   function cards(note){return valid(note?.studyCards)?note.studyCards:[];}
   function make(id,front,back,pageId,at){const c={id,front:front.trim(),back:back.trim(),pageId,due:at,level:0};if(!valid([c]))throw Error('Заполните вопрос и ответ (до 400 и 4000 символов)');return c;}
-  function extract(note,limit=25){
+  function extract(note,limit=25,readPage=p=>p.text||''){
     const existing=cards(note), cap=Math.max(0,Math.min(limit,MAX-existing.length));if(!cap)return [];
     const seen=new Set(existing.map(c=>normalize(c.front)+'\0'+normalize(c.back))),out=[];
     for(const p of note.pages){
-      for(const line of String(p.text||'').split(/\r?\n/u)){
+      for(const line of String(readPage(p)||'').split(/\r?\n/u)){
         const m=line.trim().match(/^(.{2,120}?)\s+(?:—|–|=)\s+(.{3,1000})$/u);if(!m)continue;
         const front=m[1].trim(),back=m[2].trim(),key=normalize(front)+'\0'+normalize(back);if(seen.has(key))continue;
         seen.add(key);out.push({front,back,pageId:p.id});if(out.length>=cap)return out;
@@ -3797,7 +3803,7 @@ const StudyUI=(()=>{
  $('reviewOrigin').onclick=()=>{if(!active)return;const {note,card}=active,index=note.pages.findIndex(p=>p.id===card.pageId);if(index<0)return;dialog.close();selectNote(note.id);goto(index);setView('book');};
  $('reviewRemove').onclick=()=>{if(active&&confirm('Удалить эту карточку?')){const {note,card}=active;update(note,StudyCore.cards(note).filter(c=>c.id!==card.id));message('Карточка удалена.');}};
  $('reviewAdd').onclick=()=>{const n=editing?.note||current();if(!n||!state.notes.includes(n))return;try{const old=editing?.card,existing=StudyCore.cards(n);if(old&&!existing.some(c=>c.id===old.id))throw Error('Карточка уже удалена');const c=StudyCore.make(old?.id||uid(),$('reviewFront').value,$('reviewBack').value,old?.pageId||curPage()?.id||'',Date.now());update(n,old?existing.map(x=>x.id===old.id?c:x):[...existing,c]);cancelEdit();message(old?'Карточка изменена.':'Карточка добавлена.');}catch(e){message(e.message);}};
- $('reviewExtract').onclick=()=>{const n=current();if(!n)return;try{const items=StudyCore.extract(n);if(!items.length){message('Новых определений не найдено или достигнут лимит.');return;}const t=Date.now();update(n,[...StudyCore.cards(n),...items.map(c=>StudyCore.make(uid(),c.front,c.back,c.pageId,t))]);message('Добавлено карточек: '+items.length);}catch(e){message(e.message);}};
+ $('reviewExtract').onclick=()=>{const n=current();if(!n)return;try{const items=StudyCore.extract(n,25,studyText);if(!items.length){message('Новых определений не найдено или достигнут лимит.');return;}const t=Date.now();update(n,[...StudyCore.cards(n),...items.map(c=>StudyCore.make(uid(),c.front,c.back,c.pageId,t))]);message('Добавлено карточек: '+items.length);}catch(e){message(e.message);}};
  dialog.addEventListener('close',()=>{active=null;revealed=false;cancelEdit();$('reviewAnswer').textContent='';$('reviewQuestion').textContent='';});
  return {open};
 })();
@@ -3823,7 +3829,7 @@ const ToolsCore=(()=>{
     const v=expr();peek();if(i!==s.length)throw Error('Неизвестный символ');return Number(v.toPrecision(14));
   }
   // Suggest titles using only text already present, never invent a heading.
-  function titleSuggestions(note){const out=[];for(const p of note.pages){if(p.label?.trim())continue;const line=String(p.text||'').split(/\r?\n/u).find(x=>x.trim());if(!line)continue;const t=line.trim().replace(/^#{1,6}\s+/u,'').trim();if(!t)continue;const chars=Array.from(t);let title=chars.slice(0,115).join('');if(title.length>115)title=title.slice(0,115).replace(/[\uD800-\uDBFF]$/u,'');if(title.length<t.length)title=title.trimEnd()+'…';out.push({pageId:p.id,title});}return out;}
+  function titleSuggestions(note,readPage=p=>p.text||''){const out=[];for(const p of note.pages){if(p.label?.trim())continue;const line=String(readPage(p)||'').split(/\r?\n/u).find(x=>x.trim());if(!line)continue;const t=line.trim().replace(/^#{1,6}\s+/u,'').trim();if(!t)continue;const chars=Array.from(t);let title=chars.slice(0,115).join('');if(title.length>115)title=title.slice(0,115).replace(/[\uD800-\uDBFF]$/u,'');if(title.length<t.length)title=title.trimEnd()+'…';out.push({pageId:p.id,title});}return out;}
   function validLinks(links){return Array.isArray(links)&&links.length<=100&&links.every(x=>x&&typeof x.noteId==='string'&&x.noteId.length<=200&&typeof x.pageId==='string'&&x.pageId.length<=200)&&new Set(links.map(x=>JSON.stringify([x.noteId,x.pageId]))).size===links.length;}
   function links(p){return validLinks(p?.links)?p.links:[];}
   function resolve(notes,link){const n=notes.find(x=>x.id===link.noteId),i=n?.pages.findIndex(p=>p.id===link.pageId)??-1;return i>=0?{note:n,page:n.pages[i],index:i}:null;}
