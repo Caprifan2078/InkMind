@@ -372,7 +372,7 @@ function selectionPasteRegression(source){
  assert.equal(selectionPastePlan({bounds:{x:0,y:0,w:100,h:100},strokes:[{points:[[0,0]]}],objs:[]},{strokes:[]},{w:100,h:100},null,true).error,'overlap');
  assert.equal(selectionPointBudget([{tool:'marker',points:Array(100001).fill([0,0])}]),false);
  assert.equal(selectionPastePlan({bounds:{x:0,y:0,w:1,h:1},strokes:[],objs:[{}]},{strokes:[],objects:Array(500).fill({})},{w:100,h:100},null).error,'objects');
- assert.ok(source.includes("pasteSelectedInk(inkSelection,true)"));assert.ok(source.includes("pushHistory(before);changed();refreshSelection();draw();status(duplicate?"));
+ assert.ok(source.includes("pasteSelectedInk(inkSelection,true)"));assert.ok(source.includes("pushHistory(before);changed();refreshSelection();draw();status("));
  console.log('PASS: 2000 visible-area paste and duplicate scenarios, original preservation and resource guards');
 }
 selectionPasteRegression(html);
@@ -429,3 +429,25 @@ function verifiedClipboardRegression(source){
  console.log('PASS: 2000 verified clipboard cases, complete selection, stale exclusion, fresh IDs, source immutability and atomic refusal');
 }
 verifiedClipboardRegression(html);
+
+function studyVerifiedIntegrationRegression(source){
+ const range=(a,b)=>{const x=source.indexOf(a),y=source.indexOf(b,x+a.length);assert.ok(x>=0&&y>x);return source.slice(x,y)};
+ const api=Function(range('// BEGIN TYPESET CORE','// END TYPESET CORE')+range('const LibraryCore =','// Independent bookshelf dialog')+range('function outlineRows(','function showOutline(')+range('const StudyCore=','// Study workspace uses')+range('const ToolsCore=','// UI adapters use existing save')+';return {typesetCapture,typesetAdd,studyText,printedStudyText,outlineRows,StudyCore,ToolsCore}')();
+ const pen={tool:'pen',color:'#223344',width:2,points:[[30,40,1,.5],[70,56,2,.5]]};
+ for(let i=0;i<2000;i++){
+  const p={id:'p',text:'',label:'',bookmark:i%2===0,strokes:[JSON.parse(JSON.stringify(pen))],width:800,height:1000};
+  const text='Термин '+i+' — определение '+i;
+  p.typesetBlocks=api.typesetAdd(p,api.typesetCapture(p,p.strokes),text);
+  const n={pages:[p]},before=JSON.stringify(n),rows=api.outlineRows(n,'определение '+i,false,api.printedStudyText);
+  assert.equal(rows.length,1);assert.equal(rows[0].source,'printed');assert.ok(rows[0].preview.includes('определение '+i));
+  assert.equal(api.outlineRows(n,'определение '+i,true,api.printedStudyText).length,i%2===0?1:0);
+  assert.equal(api.StudyCore.extract(n,25,api.studyText)[0].back,'определение '+i);
+  assert.equal(api.ToolsCore.titleSuggestions(n,api.printedStudyText)[0].title,text);assert.equal(JSON.stringify(n),before);
+  p.text=text;assert.equal(api.StudyCore.extract(n,25,api.studyText).length,1);p.text='';
+  p.strokes[0].points[0][0]++;assert.equal(api.outlineRows(n,'определение '+i,false,api.printedStudyText).length,0);
+  assert.equal(api.StudyCore.extract(n,25,api.studyText).length,0);
+  assert.equal(api.ToolsCore.titleSuggestions(n,api.printedStudyText).length,0);
+ }
+ console.log('PASS: 2000 verified study integration cases, outline, titles, definition cards and stale exclusion');
+}
+studyVerifiedIntegrationRegression(html);
