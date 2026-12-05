@@ -81,6 +81,14 @@ assert.deepEqual(marks('мама мыла раму',[{candidates:['мама мы
 assert.deepEqual(marks('мама\nпревет',[],[['превет','привет']]),[{kind:'spelling',options:['привет'],word:'превет',start:5,end:11}]);
 assert.deepEqual(marks('hello hello',[{candidates:['hello hello','hello cello']}]),[{kind:'uncertain',options:['cello'],word:'hello',start:6,end:11}]);
 assert.deepEqual(marks('2026',[],[['2026','2025']]),[]);
+for(const text of ['превет12','12превет','превет_код','превет₂','превет１２','превет‑слово','превет‐слово']){
+ assert.deepEqual(marks(text,[],[['превет','привет']]),[],'protected identifier '+text);
+}
+assert.deepEqual(marks('B12',[{candidates:['B12','D12']}]),[]);
+assert.deepEqual(marks('B12',[{candidates:['B12','B13']}]),[]);
+assert.deepEqual(marks('some_word',[],[['some','same']]),[]);
+assert.deepEqual(marks('превет!',[],[['превет','привет']]),[{kind:'spelling',options:['привет'],word:'превет',start:0,end:6}]);
+
 assert.deepEqual(marks('мама',[{candidates:['мама','Мама']}]),[]);
 assert.deepEqual(marks('мама',[{candidates:['рама','мама'],choice:1}]),[{kind:'uncertain',options:['рама'],word:'мама',start:0,end:4}]);
 console.log('PASS: 10 word review assertions (Russian and English, no actual accuracy claim)');
