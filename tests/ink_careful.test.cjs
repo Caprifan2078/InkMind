@@ -231,6 +231,13 @@ assert.equal(v2('x ≤ 5',['x ≥ 5'])[0].kinds.join(','),'relations');
 assert.equal(v2('x −5',['x -5']).length,0);
 assert.equal(v2('Цена 12,5%',['Цена 12,6%'])[0].kinds.join(','),'numbers');
 assert.equal(v2('same text',['same text']).length,0);
+for(const [a,b] of [['B12','D12'],['some_word','same_word'],['B12','b12'],['CO₂','CO₃']]){
+ assert.ok(v2(a,[b])[0].kinds.includes('identifiers'),'Identifier discrepancy '+a+' → '+b);
+}
+assert.ok(!v2('цена 150',['цена 1500'])[0].kinds.includes('identifiers'));
+assert.equal(v2('мама',['рама']).length,0);
+assert.ok(source.includes("identifiers:'коды и обозначения'"));
+
 for(const [a,b] of [['H2O','H3O'],['B12','B13'],['x1','x2'],['CO₂','CO₃'],['A_15','A_16'],['номер １２','номер １３']]){
  assert.ok(v2(a,[b])[0].kinds.includes('numbers'),'Embedded numeric change: '+a+' → '+b);
 }
