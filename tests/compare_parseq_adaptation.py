@@ -11,6 +11,8 @@ def compare(a,b):
         x,y=a[key],b[key]
         if x["test_ids"]!=y["test_ids"] or x["groups"]!=y["groups"]:
             raise ValueError("Incompatible evaluation partitions")
+        if x["optimizer_steps"]!=y["optimizer_steps"] or x["real_training_tokens"]!=y["real_training_tokens"]:
+            raise ValueError("Training budgets differ")
         if x["synthetic_training_samples"]!=0 or y["synthetic_training_samples"]<=0:
             raise ValueError("Mixed training was not exercised")
         n=len(x["test_ids"])
@@ -25,7 +27,7 @@ def compare(a,b):
                 "exact_delta_pp":100*(q["exact_accuracy"]-p["exact_accuracy"]),
                 "cer_delta_pp":100*(q["cer"]-p["cer"])}
         report[key]={"test_samples":n,"synthetic_training_samples":y["synthetic_training_samples"],
-                     "synthetic_unique_texts":y["synthetic_unique_texts"],
+                     "synthetic_unique_texts":y["synthetic_unique_texts"],"optimizer_steps":y["optimizer_steps"],"real_training_tokens":y["real_training_tokens"],
                      "mlkit":x["test_mlkit"],"pretrained":x["test_pretrained"],**modes}
     return report
 
@@ -34,14 +36,14 @@ def selftest():
     p={"samples":2,"exact_accuracy":.5,"cer":.2}
     q={"samples":2,"exact_accuracy":1.,"cer":.0}
     f={"test_ids":["1","2"],"groups":{"train":["a"],"validation":["b"],"test":["c"]},
-       "synthetic_training_samples":0,"synthetic_unique_texts":0,
+       "synthetic_training_samples":0,"synthetic_unique_texts":0,"optimizer_steps":24,"real_training_tokens":256,
        "test_mlkit":p,"test_pretrained":p,"test_adapted":p,"fusion_test":p}
     a={"model":{"weights_sha256":"abc"},"integrity":{"retained":2},"writer":f,"word":f}
     b=deepcopy(a)
     for k in ("writer","word"):
         b[k].update(synthetic_training_samples=64,synthetic_unique_texts=32,test_adapted=q)
     assert compare(a,b)["writer"]["adapted"]["exact_delta_pp"]==50
-    for key, value in (("test_ids",["2","1"]),("synthetic_training_samples",0),("groups",{}),("test_mlkit",q)):
+    for key, value in (("test_ids",["2","1"]),("synthetic_training_samples",0),("groups",{}),("test_mlkit",q),("optimizer_steps",25),("real_training_tokens",257)):
         c=deepcopy(b);c["writer"][key]=value
         try:compare(a,c)
         except ValueError:pass
