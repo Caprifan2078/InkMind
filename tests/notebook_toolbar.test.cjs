@@ -400,3 +400,32 @@ function verifiedInkRebaseRegression(source){
  console.log('PASS: 2000 verified fragment rebase, unrelated deletion, whole/partial transform, stale quarantine and history snapshot scenarios');
 }
 verifiedInkRebaseRegression(html);
+
+function verifiedClipboardRegression(source){
+ const range=(a,b)=>{const x=source.indexOf(a),y=source.indexOf(b,x+a.length);assert.ok(x>=0&&y>x);return source.slice(x,y)};
+ const api=Function(range('// BEGIN TYPESET CORE','// END TYPESET CORE')+range('// BEGIN SELECTION PASTE','// END SELECTION PASTE')+';return {typesetCapture,typesetAdd,typesetPlan,captureVerifiedClipboard,planVerifiedPaste}')();
+ const pen=(x,y)=>({tool:'pen',color:'#223344',width:2,points:[[x,y,1,.5],[x+40,y+16,2,.5]]});
+ for(let i=0;i<2000;i++){
+  const p={strokes:[pen(10,20),pen(70,20),pen(10,80)],width:800,height:1000};
+  p.typesetBlocks=api.typesetAdd(p,api.typesetCapture(p,p.strokes.slice(0,2)),'Проверенный абзац '+i);
+  p.typesetBlocks=api.typesetAdd(p,api.typesetCapture(p,p.strokes.slice(2)),'Другой абзац');
+  p.typesetBlocks[0].id='original-'+i;
+  const snapshot=JSON.stringify(p),selected={strokes:p.strokes.slice(0,2),objs:[]};
+  const verified=api.captureVerifiedClipboard(p,selected);assert.equal(verified.length,1);assert.deepEqual(verified[0].indices,[0,1]);
+  assert.equal(api.captureVerifiedClipboard(p,{strokes:[p.strokes[0]]}).length,0);
+  const target={strokes:[pen(20,300)],width:800,height:1000},original=JSON.stringify(target);
+  const copy={strokes:selected.strokes.map(s=>({...s,points:s.points.map(pt=>[pt[0]+100,pt[1]+100,...pt.slice(2)])})),objs:[]};
+  const payload=JSON.parse(JSON.stringify({...selected,verified}));
+  const next=api.planVerifiedPaste(target,payload,copy,()=> 'copy-'+i);
+  assert.equal(next.verifiedCount,1);assert.equal(next.typesetBlocks[0].id,'copy-'+i);assert.deepEqual(next.typesetBlocks[0].sources.map(a=>a.i),[1,2]);
+  assert.equal(api.typesetPlan({...target,...next}).ready[0].text,verified[0].text);
+  assert.equal(JSON.stringify(p),snapshot);assert.equal(JSON.stringify(target),original);
+  assert.equal(api.planVerifiedPaste(target,{verified:[{text:'bad',indices:[0,0]}]},copy,()=> 'x').error,'verified');
+  assert.equal(api.planVerifiedPaste(target,{verified:[{text:'bad',indices:[100]}]},copy,()=> 'x').error,'verified');
+  p.strokes[0]={...p.strokes[0],color:'#abcdef'};assert.equal(api.captureVerifiedClipboard(p,{strokes:p.strokes.slice(0,2)}).length,0);
+  const again=api.planVerifiedPaste({...target,...next},payload,copy,()=> 'copy-'+i);assert.equal(again.error,'verified');
+ }
+ assert.ok(source.includes('captureVerifiedClipboard(curPage(),inkSelection)'));assert.ok(source.includes('planVerifiedPaste(p,captured,copy,uid)'));
+ console.log('PASS: 2000 verified clipboard cases, complete selection, stale exclusion, fresh IDs, source immutability and atomic refusal');
+}
+verifiedClipboardRegression(html);
