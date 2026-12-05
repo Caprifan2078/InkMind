@@ -30,7 +30,37 @@ async function run(source){
  check(api.worksheetImage(p)===null&&images.length===6,'Oversized image retried');
  return {failedLookups:1000,successfulLookups:1000,decodes:images.length,draws};
 }
+async function timeoutRegression(source){
+ const check=(v,m)=>{if(!v)throw Error(m)};
+ function fixture(){
+  const timers=new Map(),images=[],imageCache=new Map();let seq=0,draws=0;
+  class Image{constructor(){images.push(this)}}
+  const a={id:'a',data:'pending',type:'image/png'},p={worksheet:'a'};
+  const api=Function('imageCache','Image','isImage','curPage','findAsset','invalidate','draw','status','setTimeout','clearTimeout',source+';return {loadImage,worksheetImage}')(imageCache,Image,()=>true,()=>p,()=>a,()=>{},()=>draws++,()=>{},(fn,ms)=>{check(ms===15000,'Unexpected timeout');timers.set(++seq,fn);return seq},id=>timers.delete(id));
+  return {api,images,timers,a,p,draws:()=>draws,expire(){for(const [id,fn] of [...timers]){timers.delete(id);fn()}}};
+ }
+ const f=fixture(),first=f.api.loadImage(f.a).catch(e=>e),late=f.images[0].onload;
+ f.expire();check(await first instanceof Error,'Stalled decoder did not reject');
+ for(let i=0;i<1000;i++)check(f.api.worksheetImage(f.p)===null,'Timed-out image leaked');
+ check(f.images.length===1,'Render loop restarted a timed-out decoder');
+ const retry=f.api.loadImage(f.a);
+ f.images[0].naturalWidth=100;f.images[0].naturalHeight=100;late();
+ check(f.draws()===0,'Late completion triggered redraw');
+ f.images[1].naturalWidth=100;f.images[1].naturalHeight=100;f.images[1].onload();
+ check(await retry===f.images[1]&&f.draws()===1,'Explicit retry failed');
+ for(let i=0;i<1000;i++)check(f.api.worksheetImage(f.p)===f.images[1],'Retry image not cached');
+ check(f.timers.size===0,'Timer leaked');
+ for(let i=0;i<300;i++){
+  const t=fixture(),pending=t.api.loadImage(t.a).catch(e=>e);
+  if(i%3===0)t.expire();
+  else if(i%3===1)t.images[0].onerror();
+  else{t.images[0].naturalWidth=100;t.images[0].naturalHeight=100;t.images[0].onload()}
+  check(i%3===2?await pending===t.images[0]:await pending instanceof Error,'Unexpected outcome');
+  check(t.timers.size===0,'Timer remained after settlement');
+ }
+ console.log('PASS: 300 decode settlement scenarios, 2000 cached lookups, late completion and explicit retry');
+}
 const html=fs.readFileSync(path.join(__dirname,'../app/src/main/assets/index.html'),'utf8');
 const start=html.indexOf('function loadImage(a)'),end=html.indexOf('async function createWorksheet',start);
 if(start<0||end<=start)throw Error('Missing image functions');
-run(html.slice(start,end)).then(r=>console.log('Image cache regression passed',r)).catch(e=>{console.error(e);process.exitCode=1;});
+run(html.slice(start,end)).then(async r=>{console.log('Image cache regression passed',r);await timeoutRegression(html.slice(start,end))}).catch(e=>{console.error(e);process.exitCode=1;});

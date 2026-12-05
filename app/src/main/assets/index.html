@@ -2325,19 +2325,25 @@ function findAsset(p){if(!p?.worksheet||!state)return null;for(let n of state.no
 function loadImage(a){
  if(!a||!isImage(a))return Promise.reject(Error('Формат изображения не поддерживается'));
  let cached=imageCache.get(a.id);
- if(cached&&cached.data===a.data){imageCache.delete(a.id);imageCache.set(a.id,cached);return cached.promise}
- const img=new Image(),entry={data:a.data,img,ready:false,error:null};
+ if(cached&&cached.data===a.data&&!cached.timedOut){imageCache.delete(a.id);imageCache.set(a.id,cached);return cached.promise}
+ const img=new Image(),entry={data:a.data,img,ready:false,error:null,timedOut:false};
+ let fail;
  entry.promise=new Promise((ok,no)=>{
-   const fail=message=>{entry.error=Error(message);entry.img=null;no(entry.error)};
+   let settled=false,timer=null;
+   const finish=()=>{if(settled)return false;settled=true;if(timer!==null)clearTimeout(timer);img.onload=null;img.onerror=null;return true};
+   fail=(message,timedOut=false)=>{if(!finish())return;entry.timedOut=timedOut;entry.error=Error(message);entry.img=null;no(entry.error)};
    img.onload=()=>{
+     if(settled)return;
      if(!img.naturalWidth||!img.naturalHeight||img.naturalWidth*img.naturalHeight>25000000){fail('Изображение слишком большое: до 25 Мп');return}
+     if(!finish())return;
      entry.ready=true;ok(img);
      if(imageCache.get(a.id)===entry&&findAsset(curPage())?.data===entry.data&&curPage()?.worksheet===a.id){invalidate();draw()}
    };
    img.onerror=()=>fail('Не удалось декодировать изображение');
+   timer=setTimeout(()=>fail('Изображение не открылось за 15 секунд. Повторите операцию.',true),15000);
  });
  imageCache.set(a.id,entry);while(imageCache.size>3)imageCache.delete(imageCache.keys().next().value);
- img.src=a.data;
+ try{img.src=a.data}catch(e){fail('Не удалось открыть изображение')}
  return entry.promise;
 }
 function worksheetImage(p){
