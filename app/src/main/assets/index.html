@@ -1074,6 +1074,37 @@ function verifiedInkSample(line,text,language,style,writer,id){
  const strokes=source.map(s=>s.points.map(p=>{const elapsed=Math.round(p[2])-first;if(!Number.isSafeInteger(elapsed))throw Error('Некорректный диапазон времени рукописи.');last=Math.max(last,elapsed);return [p[0]-xmin+4,p[1]-ymin+4,last]}));
  return {id,text:reference,language,style,kind:'human',writer_id:writer,source:'InkMind: manually verified real digital ink',license:'Private sample; no redistribution permission',sample_unit:'verified_line',stroke_boundaries:'recorded',width:Math.max(8,xmax-xmin+8),height:Math.max(8,ymax-ymin+8),strokes};
 }
+// BEGIN VISUAL INK EXPORT
+function visualInkSize(row){
+ const w=row.width,h=row.height;
+ if(!Number.isFinite(w)||!Number.isFinite(h)||w<8||h<8)throw Error('Некорректный размер строки.');
+ const scale=Math.min(4,2048/w,256/h);
+ return {width:Math.max(1,Math.ceil(w*scale)),height:Math.max(1,Math.ceil(h*scale)),scale};
+}
+function visualInkEntries(rows,render){
+ if(!rows.length||rows.length>100)throw Error('Выберите от 1 до 100 проверенных строк.');
+ const entries=[],manifest=[];let total=0;const ids=new Set();
+ for(const row of rows){
+  if(!/^[a-zA-Z0-9_-]{1,128}$/.test(row.id)||ids.has(row.id))throw Error('Некорректный идентификатор строки.');
+  ids.add(row.id);
+  const size=visualInkSize(row),image='lines/'+row.id+'.png',data=render(row,size);
+  if(!(data instanceof Uint8Array)||data.length<8||data[0]!==137||data[1]!==80||data[2]!==78||data[3]!==71)throw Error('Не удалось создать PNG.');
+  total+=data.length;if(total>16*1024*1024)throw Error('Изображения больше 16 МБ. Экспортируйте меньше строк.');
+  entries.push([image,data]);manifest.push({id:row.id,image,reference:row.text,language:row.language,writer_id:row.writer_id,style:row.style,kind:'rendered_human_ink',width:size.width,height:size.height});
+ }
+ entries.push(['manifest.jsonl',manifest.map(r=>JSON.stringify(r)).join('\n')+'\n']);
+ return entries;
+}
+function renderVisualInk(row,size){
+ const canvas=el('canvas');canvas.width=size.width;canvas.height=size.height;
+ try{
+  const c=canvas.getContext('2d');c.fillStyle='#ffffff';c.fillRect(0,0,size.width,size.height);c.setTransform(size.scale,0,0,size.scale,0,0);
+  c.strokeStyle=c.fillStyle='#000000';c.lineWidth=1.6;c.lineCap='round';c.lineJoin='round';
+  for(const points of row.strokes){c.beginPath();if(points.length===1){c.arc(points[0][0],points[0][1],.8,0,Math.PI*2);c.fill();continue}c.moveTo(points[0][0],points[0][1]);for(const p of points.slice(1))c.lineTo(p[0],p[1]);c.stroke()}
+  const uri=canvas.toDataURL('image/png');return Uint8Array.from(atob(uri.split(',')[1]),x=>x.charCodeAt(0));
+ }finally{canvas.width=1;canvas.height=1}
+}
+// END VISUAL INK EXPORT
 // END VERIFIED INK EXPORT
 // BEGIN PERSONAL INK CORE
 const InkExemplarCore=(()=>{
@@ -1507,6 +1538,14 @@ function openTrainingExport(){
    if(learned.added){localStorage.setItem(personalInkKey,JSON.stringify(learned.profile));try{localStorage.setItem('inkmind-training-writer',writer.value.trim())}catch{}}
    const message='Добавлено: '+learned.added+'; всего: '+learned.total+'; дубликаты: '+learned.duplicates+'; конфликтующие: '+learned.conflicts+'; пропущены: '+learned.skipped+'. '+(learned.calibrated?'Калибровка пройдена; доступны ручные подсказки.':'Подсказки ещё выключены — нужно больше разных подтверждённых написаний.');
    status(message);alert(message);
+  }catch(e){status(e.message);alert(e.message)}
+ }));
+ div.append(btn('Экспорт строк PNG + эталон (ZIP)',()=>{
+  try{
+   if(!consent.checked)throw Error('Подтвердите сверку текста и локальный экспорт.');
+   const rows=entries.filter(e=>e.input.value.trim()).map(e=>verifiedInkSample(e.line,e.input.value,language.value,style.value,writer.value.trim(),uid()));
+   const archive=zip(visualInkEntries(rows,renderVisualInk));download(archive,'inkmind-visual-'+language.value+'-'+Date.now()+'.zip');
+   status('Подготовлены PNG и эталонные строки: '+rows.length+'. Это растровые копии штрихов, не фотографии.');
   }catch(e){status(e.message);alert(e.message)}
  }));
  ask('Проверенные рукописные образцы',div,()=>{
