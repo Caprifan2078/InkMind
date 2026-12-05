@@ -46,7 +46,7 @@ def evaluate(rows,group):
     before=after=fix=harm=changes=0
     rules=collections.Counter()
     folds=[]
-    key=lambda r: tuple(tokens(r["text"])) if group=="text" else r[group]
+    key=lambda r: " ".join(tokens(r["text"])) if group=="text" else r[group]
     for g in sorted(set(key(r) for r in rows)):
         train=[r for r in rows if key(r)!=g]
         test=[r for r in rows if key(r)==g]
