@@ -904,14 +904,14 @@ function renderInkWordReview(container,area,lines,rules,onEdit){
  if(issues.length){const warning=el('details',undefined,'reviewcard');warning.append(el('summary','Смысловые расхождения: '+issues.length+' вариантов требуют сверки'));const labels={word_count:'пропущенные или лишние слова',numbers:'числа',relations:'знаки сравнения',negations:'отрицания',math:'формулы, степени или единицы',identifiers:'коды и обозначения'};let shown=0;const more=btn('Показать ещё',()=>appendIssues());function appendIssues(){const end=Math.min(issues.length,shown+REVIEW_VISIBLE_LIMIT);for(const issue of issues.slice(shown,end)){const row=el('div');row.append(el('p',(lines.length===1?'Распознанный блок':'Строка '+(issue.line+1))+': '+issue.kinds.map(k=>labels[k]).join(', '),'muted'),el('p',issue.alternative),btn(lines.length===1?'Выбрать вариант блока':'Выбрать вариант строки',()=>{if(area.value!==text)return;if(!applyReviewedLine(area,lines,issue.line,issue.alternative))return;const line=lines[issue.line],index=line.candidates.indexOf(issue.alternative);if(index>=0){line.choice=index;const select=container.closest('.reviewcard')?.querySelector('select[data-ink-review-line="'+issue.line+'"]');if(select)select.value=String(index)}onEdit()}));warning.append(row)}shown=end;more.remove();if(shown<issues.length){more.textContent='Показать ещё ('+(issues.length-shown)+')';warning.append(more)}}appendIssues();container.append(warning)}
  if(!marks.length){container.append(el('p',issues.length?'Проверьте указанные расхождения целых строк.':structureChanged?'Проверьте изменённую структуру по оригиналу.':'Явных подозрительных слов не найдено. Это не гарантия правильности текста.','muted'));return}
  const legend=el('p', 'Красное — известное словарное исправление; жёлтое — расхождение вариантов. Нажмите на слово.','muted');
- const preview=el('div',undefined,'ink-review-preview'),choice=el('div',undefined,'bar');
+ const preview=el('div',undefined,'ink-review-preview'),choice=el('div',undefined,'bar ink-visible-suggestions');let firstWord=null;
  let cursor=0;
  for(const mark of marks){
   preview.append(document.createTextNode(text.slice(cursor,mark.start)));
   const word=el('button',mark.word,'ink-review-word '+mark.kind);
   word.type='button';word.title=mark.kind==='spelling'?'Возможная орфографическая ошибка':'Неоднозначное распознавание';
   word.onclick=()=>{
-   choice.replaceChildren(el('span','Заменить «'+mark.word+'» на:'));choice.classList.add('ink-visible-suggestions');
+   choice.replaceChildren(el('span','Заменить «'+mark.word+'» на:'));
    for(const option of mark.options)choice.append(btn(option,()=>{
     if(area.value!==text)return;
     area.value=text.slice(0,mark.start)+option+text.slice(mark.end);
@@ -919,11 +919,11 @@ function renderInkWordReview(container,area,lines,rules,onEdit){
    }));
    choice.append(btn('Оставить как есть',()=>{choice.replaceChildren();area.focus();area.setSelectionRange(mark.start,mark.end)}));
   };
-  preview.append(word);cursor=mark.end;
+  if(!firstWord)firstWord=word;preview.append(word);cursor=mark.end;
  }
  preview.append(document.createTextNode(text.slice(cursor)));
  container.append(legend,preview,choice);
- const first=preview.querySelector('button');if(first)first.onclick();
+ if(firstWord)firstWord.onclick();
 }
 // BEGIN VERIFIED INK EXPORT
 function verifiedInkSample(line,text,language,style,writer,id){
@@ -2258,8 +2258,6 @@ function followWrittenInk(p,s){
  if(target>box.scrollLeft){box.scrollLeft=target;scheduleDetail()}
 }
 // END FOLLOW INK
-try{$('followInk').checked=localStorage.getItem('inkmind-follow-ink')==='1'}catch{}
-$('followInk').onchange=()=>{try{localStorage.setItem('inkmind-follow-ink',$('followInk').checked?'1':'0')}catch{}};
 function extendAtInkEdge(p,points){
  if(!$('autoGrow').checked)return;
  const next=grownPageSize(p,points);if(!next)return;
@@ -3050,5 +3048,7 @@ const ToolsUI=(()=>{
  return {book};
 })();
 // END TOOLS MODULES
-(async()=>{try{db=await openDB();state=await dbRead();if(!state){let f=folder('Мои предметы'),sub=folder('Семестр 1',f.id);state={folders:[f,sub],notes:[]}}fi=state.notes[0]?.folderId||state.folders[0]?.id;ni=state.notes[0]?.id;restorePosition();if(localStorage.getItem('inkmind-theme')!=='light')document.body.classList.add('dark');engine();render();setView('write');await save()}catch(e){$('saveState').textContent='Хранилище недоступно';alert('Не удалось открыть локальную библиотеку: '+e.message)}})();
+try{$('followInk').checked=localStorage.getItem('inkmind-follow-ink')==='1'}catch{}
+$('followInk').onchange=()=>{try{localStorage.setItem('inkmind-follow-ink',$('followInk').checked?'1':'0')}catch{}};
+;(async()=>{try{db=await openDB();state=await dbRead();if(!state){let f=folder('Мои предметы'),sub=folder('Семестр 1',f.id);state={folders:[f,sub],notes:[]}}fi=state.notes[0]?.folderId||state.folders[0]?.id;ni=state.notes[0]?.id;restorePosition();if(localStorage.getItem('inkmind-theme')!=='light')document.body.classList.add('dark');engine();render();setView('write');await save()}catch(e){$('saveState').textContent='Хранилище недоступно';alert('Не удалось открыть локальную библиотеку: '+e.message)}})();
 </script></body></html>
