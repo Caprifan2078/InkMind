@@ -47,7 +47,8 @@ def main():
             assert calls[0][1]["EngineConfig.onnxruntime.inter_op_num_threads"]==1
             assert models[0].text_rec.rec_image_shape==[3,48,48]
             assert models[0].text_rec.resize_norm_img(None,2.0)==(None,max(640/48,3.0))
-            assert calls[1][1:]==((4,5,3),__import__("numpy").uint8,[0,0,255])
+            assert calls[1]==("load_rec",)
+            assert calls[2][1:]==((4,5,3),__import__("numpy").uint8,[0,0,255])
             try:recognize(png(),"en")
             except ValueError:pass
             else:raise AssertionError("Non-Russian input accepted")
