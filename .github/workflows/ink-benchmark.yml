@@ -299,6 +299,61 @@ jobs:
           echo "Paddle experiment: $PADDLE_OUTCOME" | tee benchmark-output/paddle-status.txt >> "$GITHUB_STEP_SUMMARY"
           test "$PADDLE_OUTCOME" = success
           python3 tests/verify_visual_pilot.py benchmark-output/visual-paddle-pilot.json
+      - name: Probe licensed HWR200 annotations without exporting text or images
+        id: hwr200_probe
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          python3 tests/probe_hwr200_annotations.py --selftest
+          mkdir -p benchmark-output
+          curl --fail --location --retry 2 --max-time 120 --max-filesize 12000000 "https://huggingface.co/datasets/AntiplagiatCompany/HWR200/resolve/2b12364c6be2a298396f7bdecf6fbf8e0d979837/annotations.zip" -o /tmp/hwr200-annotations.zip
+          echo 'f0de0bdbaf6fc2676a61fbbf4203743bf28c17941e814b8f3ef663a191ce29e7  /tmp/hwr200-annotations.zip' | sha256sum -c -
+          python3 tests/probe_hwr200_annotations.py --archive /tmp/hwr200-annotations.zip --output benchmark-output/hwr200-annotation-schema.json
+      - name: Record HWR200 probe outcome
+        if: always()
+        env:
+          HWR200_OUTCOME: ${{ steps.hwr200_probe.outcome }}
+        run: |
+          mkdir -p benchmark-output
+          echo "HWR200 annotation probe: $HWR200_OUTCOME (annotation archive only; 44 GB image corpus not downloaded)" | tee benchmark-output/hwr200-status.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Experimental PP-OCRv6 Cyrillic Tiny via RapidOCR ONNX
+        id: rapidocr_visual
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/ink-rapidocr
+          /tmp/ink-rapidocr/bin/python -m pip install --disable-pip-version-check --index-url https://pypi.org/simple 'rapidocr==3.10.0' 'onnxruntime==1.22.1' 'opencv-python-headless==4.11.0.86' 'Pillow==11.3.0' 'numpy==1.26.4'
+          mkdir -p /tmp/ink-ppocrv6
+          curl --fail --location --retry 2 --max-time 120 --max-filesize 5000000 "https://huggingface.co/metrika-labs/PP-OCRv6_tiny_rec_cyrillic_onnx/resolve/97605e1c5693397348c36071659e3ff30adb276f/inference.onnx" -o /tmp/ink-ppocrv6/inference.onnx
+          echo 'd804d23767efd82e188f591d77589d213d102a759785436c89ae6afb88721d05  /tmp/ink-ppocrv6/inference.onnx' | sha256sum -c -
+          /tmp/ink-rapidocr/bin/python - <<'PY'
+          import onnxruntime as ort
+          path="/tmp/ink-ppocrv6/inference.onnx"
+          session=ort.InferenceSession(path,providers=["CPUExecutionProvider"])
+          meta=session.get_modelmeta().custom_metadata_map
+          chars=meta.get("character","")
+          assert "я" in chars and "ё" in chars, "Cyrillic character metadata missing"
+          shape=session.get_inputs()[0].shape
+          assert len(shape)==4 and tuple(shape[1:3])==(3,48), shape
+          print("PP-OCRv6 model metadata verified; input shape:",shape,"dictionary chars:",len(chars.splitlines()))
+          PY
+          /tmp/ink-rapidocr/bin/python tests/test_rapidocr_adapter.py
+          /tmp/ink-rapidocr/bin/python tests/run_visual_ink_pilot.py --corpus tests/corpus/russian-ink.jsonl --baseline benchmark-output/predictions.jsonl --rapidocr-model /tmp/ink-ppocrv6/inference.onnx --output benchmark-output/visual-rapidocr-pilot.json
+      - name: Verify experimental PP-OCRv6 evidence
+        if: always()
+        env:
+          RAPIDOCR_OUTCOME: ${{ steps.rapidocr_visual.outcome }}
+        run: |
+          set -euo pipefail
+          mkdir -p benchmark-output
+          echo "PP-OCRv6 Cyrillic experiment: $RAPIDOCR_OUTCOME" | tee benchmark-output/rapidocr-status.txt >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$RAPIDOCR_OUTCOME" == success ]]; then
+            python3 tests/verify_visual_pilot.py benchmark-output/visual-rapidocr-pilot.json --engine visual_rapidocr
+          else
+            echo "No verified PP-OCRv6 result; no accuracy claim" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Audit fixed candidate fusion on actual paired records
         if: always()
         run: |
