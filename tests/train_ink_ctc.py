@@ -76,12 +76,15 @@ def encode(row,sampling="indices"):
     return torch.tensor(out,dtype=torch.float32)
 
 class InkCTC(nn.Module):
-    def __init__(self,nchars):
+    def __init__(self,nchars,encoder='gru'):
         super().__init__()
         self.stem=nn.Sequential(nn.Conv1d(FEATURES,48,5,padding=2),nn.GELU(),
                                 nn.Conv1d(48,48,3,padding=1),nn.GELU())
-        self.encoder=nn.GRU(48,64,num_layers=2,batch_first=True,bidirectional=True,dropout=.15)
-        self.head=nn.Linear(128,nchars+1)
+        if encoder not in ('gru','lstm'):raise ValueError('Invalid encoder')
+        hidden=64 if encoder=='gru' else 56
+        recurrent=nn.GRU if encoder=='gru' else nn.LSTM
+        self.encoder=recurrent(48,hidden,num_layers=2,batch_first=True,bidirectional=True,dropout=.15)
+        self.head=nn.Linear(2*hidden,nchars+1)
     def forward(self,x):
         x=self.stem(x.transpose(1,2)).transpose(1,2)
         x,_=self.encoder(x)
@@ -189,11 +192,11 @@ def score_transcripts(rows,predictions):
                 per_writer=writers,macro_writer_exact_accuracy=sum(w["exact_accuracy"] for w in writers.values())/len(writers),
                 scope="Lowercase alphabet; raw prediction exact/CER, split word WER; not case, numeral, or punctuation accuracy")
 
-def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,character_epochs,synthetic_count=0,synthetic_epochs=3,synthetic_replay_weight=0.,sampling="indices"):
+def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,character_epochs,synthetic_count=0,synthetic_epochs=3,synthetic_replay_weight=0.,sampling="indices",encoder="gru"):
     torch.manual_seed(SEED);random.seed(SEED)
     train,val,test,held=partition(rows,unseen_words)
     tx,ty=tensors(train,alphabet,sampling);vx,vy=tensors(val,alphabet,sampling);xx,xy=tensors(test,alphabet,sampling)
-    model=InkCTC(len(alphabet));optim=torch.optim.AdamW(model.parameters(),lr=.002,weight_decay=.0001)
+    model=InkCTC(len(alphabet),encoder);optim=torch.optim.AdamW(model.parameters(),lr=.002,weight_decay=.0001)
     # Character pretraining is restricted to training writers, never validation/test authors.
     training_writers={r["writer_id"] for r in train}
     held_geometry={geometry_key(r) for r in val+test}
@@ -275,10 +278,10 @@ def train_protocol(rows,alphabet,out,name,epochs,unseen_words,characters,charact
     report,predictions=evaluate(model,xx,test,alphabet,chosen)
     report.update(decoder=chosen,validation_decoders=validation_modes)
     model_file=out/(name+".pt")
-    torch.save(dict(state_dict=checkpoint,alphabet=alphabet,steps=STEPS,features=FEATURES,seed=SEED,feature_version="arc-length-v1" if sampling=="arc" else "stroke-endpoints-v2",decoder=chosen),model_file)
+    torch.save(dict(state_dict=checkpoint,alphabet=alphabet,steps=STEPS,features=FEATURES,seed=SEED,encoder=encoder,feature_version="arc-length-v1" if sampling=="arc" else "stroke-endpoints-v2",decoder=chosen),model_file)
     with (out/(name+"-predictions.jsonl")).open("w",encoding="utf-8") as f:
         for record in predictions:f.write(json.dumps(record,ensure_ascii=False)+"\n")
-    report.update(protocol=name,sampling=sampling,train_samples=len(train),validation_samples=len(val),test_samples=len(test),
+    report.update(protocol=name,sampling=sampling,encoder=encoder,train_samples=len(train),validation_samples=len(val),test_samples=len(test),
         train_writers=sorted({r["writer_id"] for r in train}),validation_writers=sorted({r["writer_id"] for r in val}),
         test_writers=sorted({r["writer_id"] for r in test}),heldout_words=held,test_ids=[r["id"] for r in test],best_epoch=best_epoch,validation_loss=best,
         train_unique_words=len(vocabulary(train)),test_unique_words=len(vocabulary(test)),
@@ -306,6 +309,7 @@ def main():
     p.add_argument("--synthetic-epochs",type=int,default=3)
     p.add_argument("--synthetic-replay-weight",type=float,default=0.)
     p.add_argument("--sampling",choices=["indices","arc"],default="indices")
+    p.add_argument("--encoder",choices=["gru","lstm"],default="gru")
     a=p.parse_args()
     if not 0<=a.synthetic_count<=10000 or not 0<=a.synthetic_epochs<=20:p.error("Synthetic training budget exceeded")
     if not 0<=a.synthetic_replay_weight<=1:p.error("Synthetic replay weight must be between zero and one")
@@ -325,7 +329,7 @@ def main():
                 unique_reference_texts=len({normalize(r["text"]) for r in rows}),geometry_integrity=integrity,
                 scope="Experimental character CTC, not a production replacement. No test writer in training.")
     for name,holdout in [("writer_holdout",False),("writer_and_word_holdout",True)]:
-        report[name]=train_protocol(rows,alphabet,out,name,a.epochs,holdout,characters,a.character_epochs,a.synthetic_count,a.synthetic_epochs,a.synthetic_replay_weight,a.sampling)
+        report[name]=train_protocol(rows,alphabet,out,name,a.epochs,holdout,characters,a.character_epochs,a.synthetic_count,a.synthetic_epochs,a.synthetic_replay_weight,a.sampling,a.encoder)
     (out/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     print(json.dumps(report,ensure_ascii=False),flush=True)
 if __name__=="__main__":main()
