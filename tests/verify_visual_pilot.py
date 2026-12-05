@@ -4,10 +4,20 @@ import math
 import sys
 from pathlib import Path
 
-def verify(report):
+def verify(report,engine_name=None):
     if report.get("automatic_deployment") is not False:
         raise ValueError("Research must not promote a model")
-    visual=report["visual_paddle"]
+    visual_key=engine_name or next((k for k in ("visual_rapidocr","visual_paddle") if k in report),None)
+    if visual_key not in ("visual_rapidocr","visual_paddle"):
+        raise ValueError("Missing supported visual engine report")
+    if visual_key=="visual_rapidocr":
+        model=report.get("model",{})
+        if (model.get("repo")!="metrika-labs/PP-OCRv6_tiny_rec_cyrillic_onnx" or
+            model.get("revision")!="97605e1c5693397348c36071659e3ff30adb276f" or
+            model.get("sha256")!="d804d23767efd82e188f591d77589d213d102a759785436c89ae6afb88721d05" or
+            model.get("license")!="Apache-2.0"):
+            raise ValueError("Unpinned PP-OCRv6 model provenance")
+    visual=report[visual_key]
     digital=report["digital_mlkit"]
     v,d=visual["records"],digital["records"]
     ids=[x["id"] for x in v]
@@ -39,8 +49,10 @@ def selftest():
     import copy
     rows=[dict(id=str(i),reference="да",language="ru",writer_id="w",prediction="да",error=None) for i in range(3)]
     result=dict(records=rows,groups={"all":{"samples":3,"processed":3,"exact_accuracy":1}})
-    report=dict(automatic_deployment=False,geometry_integrity={"retained":3},visual_paddle={**result,"latency":{"p50_ms":1,"p95_ms":2}},digital_mlkit=copy.deepcopy(result))
-    assert verify(report)==3
+    for engine in ("visual_paddle","visual_rapidocr"):
+        report=dict(automatic_deployment=False,geometry_integrity={"retained":3},**{engine:{**result,"latency":{"p50_ms":1,"p95_ms":2}}},digital_mlkit=copy.deepcopy(result))
+        if engine=="visual_rapidocr":report["model"]={"repo":"metrika-labs/PP-OCRv6_tiny_rec_cyrillic_onnx","revision":"97605e1c5693397348c36071659e3ff30adb276f","sha256":"d804d23767efd82e188f591d77589d213d102a759785436c89ae6afb88721d05","license":"Apache-2.0"}
+        assert verify(report)==3
     for mutate in (
         lambda r:r.update(automatic_deployment=True),
         lambda r:r["geometry_integrity"].update(retained=4),
@@ -59,7 +71,14 @@ def selftest():
     print("PASS: visual inference evidence and 8 negative cases")
 
 if __name__=="__main__":
-    if sys.argv[1:]==["--selftest"]:selftest()
+    import argparse
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("report",nargs="?")
+    p.add_argument("--engine",choices=("visual_paddle","visual_rapidocr"))
+    p.add_argument("--selftest",action="store_true")
+    a=p.parse_args()
+    if a.selftest:selftest()
     else:
+        if not a.report:p.error("Supply a report JSON")
         selftest()
-        print("Verified paired visual inference records:",verify(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))))
+        print("Verified paired visual inference records:",verify(json.loads(Path(a.report).read_text(encoding="utf-8")),a.engine))
