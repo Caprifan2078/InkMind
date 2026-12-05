@@ -223,6 +223,8 @@ def selftest():
     assert score(tiny,{})["all"]["full_corpus_cer"]==1
     assert diagnostics(tiny,{"x":{"prediction":"мама","candidates":["рама"]}})["baseline"]["exact_top5_oracle_rate"]==1
     assert diagnostics(tiny,{"x":{"prediction":"рама","candidates":["рама","рама","рама","рама","мама"]}})["baseline"]["exact_top5_oracle_rate"]==1
+    assert diagnostics(tiny,{"x":{"prediction":"рама","candidates":["рама",None,123,"мама"]}})["baseline"]["exact_top5_oracle_rate"]==1
+    assert diagnostics(tiny,{"x":{"prediction":"рама","candidates":["раз","два","три","четыре","мама"]}})["baseline"]["exact_top5_oracle_rate"]==0
     assert paired_recognition(tiny,{})=={}
     assert paired_recognition({"x":dict(tiny["x"],kind="synthetic")},{"x":{"prediction":"мама","variants":{"denseGeometry":{"prediction":"мама"}}}})=={}
     print(json.dumps(result,ensure_ascii=False))
