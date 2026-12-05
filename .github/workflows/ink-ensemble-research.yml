@@ -1,7 +1,7 @@
 name: InkMind multi-engine fusion research
 on:
   pull_request:
-    paths: ['tests/ink_ensemble_research.cjs', '.github/workflows/ink-ensemble-research.yml']
+    paths: ['tests/ink_ensemble_research.cjs', 'tests/ink_ensemble_ranker.cjs', '.github/workflows/ink-ensemble-research.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -51,8 +51,14 @@ jobs:
           PY
       - name: Learn safe fusion policy on validation only and evaluate held-out groups
         run: node tests/ink_ensemble_research.cjs unique.jsonl baseline/predictions.jsonl raster/parseq-russian-report.json ensemble-report.json
+      - name: Test and train pairwise candidate ranker with nested group folds
+        run: |
+          node tests/ink_ensemble_ranker.cjs --selftest
+          node tests/ink_ensemble_ranker.cjs unique.jsonl baseline/predictions.jsonl raster/parseq-russian-report.json ranker-report.json
       - uses: actions/upload-artifact@v4
         with:
           name: ink-ensemble-report
-          path: ensemble-report.json
+          path: |
+            ensemble-report.json
+            ranker-report.json
           if-no-files-found: error
