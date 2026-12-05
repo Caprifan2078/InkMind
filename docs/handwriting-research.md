@@ -7,7 +7,7 @@ The current Russian digital-ink pilot is exploratory, not a general handwriting 
 - 333 source records; 12 exact-geometry duplicates and 3 ambiguous records excluded.
 - 318 retained samples, 13 writers, only 9 distinct word types.
 - All style labels are unknown; the top 10 words account for 100% of samples.
-- The English pilot currently has one writer, so it is not writer-independent validation.
+- This Russian pilot establishes no independent English handwriting validation.
 - Candidate-oracle coverage must never be reported as achieved automatic accuracy.
 
 Do not train or release a model on this corpus alone. Require writer-disjoint and text-disjoint evaluation, report per-writer and per-word metrics, and keep a fixed untouched holdout.
