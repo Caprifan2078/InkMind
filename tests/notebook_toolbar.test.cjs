@@ -103,3 +103,23 @@ function printedNotebookRegression(source){
  return 'PASS: 1000 printed-page preservation/stale cases, exact source round trips, 14 actual table preview layouts';
 }
 console.log(printedNotebookRegression(html));
+
+function automaticPrintedNotebookRegression(source){
+ const range=(a,b)=>{const x=source.indexOf(a),y=source.indexOf(b,x+a.length);assert.ok(x>=0&&y>x);return source.slice(x,y)};
+ const api=Function(range('// BEGIN TYPESET CORE','// END TYPESET CORE')+range('// BEGIN TYPESET SUGGESTIONS','// END TYPESET SUGGESTIONS')+range('function inkBounds(s)','// Deliberately conservative:')+range('const INK_BATCH_LIMITS=','function recognitionRange(')+';return {typesetSuggestedLines,typesetBatchAdd,segmentInk,inkBudget,typesetPlan}')();
+ const pen=(x,y)=>({tool:'pen',color:'#223344',width:2,points:[[x,y,1,.5],[x+10,y+16,2,.5],[x+20,y+4,3,.5]]});
+ for(let i=0;i<1000;i++){
+  const dy=i%20,p={strokes:[...Array.from({length:6},(_,j)=>pen(20+j*25,30+dy)),...Array.from({length:6},(_,j)=>pen(20+j*25,150+dy)),...Array.from({length:6},(_,j)=>pen(20+j*25,300+dy))],objects:[{x:0,y:140,w:220,h:70}],width:800,height:1000};
+  const q=api.typesetSuggestedLines(p,api.segmentInk,api.inkBudget);assert.equal(q.lines.length,2);assert.equal(q.skipped,1);
+  const original=JSON.stringify(p),entries=q.lines.map(x=>({sources:x.sources,text:'Текст'})),next=api.typesetBatchAdd(p,entries);assert.ok(next);assert.equal(JSON.stringify(p),original);
+  assert.equal(api.typesetBatchAdd(p,[entries[0],{...entries[1],text:''}]),null);assert.equal(JSON.stringify(p),original);
+  const changed=JSON.parse(original);changed.strokes[12].points[0][0]+=1;assert.equal(api.typesetBatchAdd(changed,entries),null);
+  p.typesetBlocks=next;assert.equal(api.typesetPlan(p).strokes.length,6);assert.equal(api.typesetSuggestedLines(p,api.segmentInk,api.inkBudget).lines.length,0);
+  const photo=JSON.parse(original);photo.worksheet='photo';photo.worksheetW=800;photo.worksheetH=100;assert.equal(api.typesetSuggestedLines(photo,api.segmentInk,api.inkBudget).lines.length,1);
+ }
+ const p={strokes:Array.from({length:6},(_,j)=>pen(20+j*25,30))};p.strokes.push({tool:'pen',color:'#223344',width:2,points:[[0,36,1,.5],[300,36,2,.5]]});assert.equal(api.typesetSuggestedLines(p,api.segmentInk,api.inkBudget).lines.length,0);
+ assert.equal(api.typesetSuggestedLines({strokes:Array.from({length:5001},()=>pen(1,1))},api.segmentInk,api.inkBudget).reason,'budget');
+ assert.ok(source.includes('check.checked=false;label.append(check'));assert.ok(source.includes('const next=typesetBatchAdd(p,chosen)'));
+ console.log('PASS: 1000 automatic suggestion layouts, protected objects/photos, atomic rejection and no implicit approval');
+}
+automaticPrintedNotebookRegression(html);
