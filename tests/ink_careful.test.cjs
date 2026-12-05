@@ -198,6 +198,12 @@ assert.equal(v2('x ≤ 5',['x ≥ 5'])[0].kinds.join(','),'relations');
 assert.equal(v2('x −5',['x -5']).length,0);
 assert.equal(v2('Цена 12,5%',['Цена 12,6%'])[0].kinds.join(','),'numbers');
 assert.equal(v2('same text',['same text']).length,0);
+for(const [a,b] of [['H2O','H3O'],['B12','B13'],['x1','x2'],['CO₂','CO₃'],['A_15','A_16'],['номер １２','номер １３']]){
+ assert.ok(v2(a,[b])[0].kinds.includes('numbers'),'Embedded numeric change: '+a+' → '+b);
+}
+assert.equal(v2('x −5',['x -5']).length,0);
+assert.ok(!v2('abc',['abd']).some(i=>i.kinds.includes('numbers')));
+
 assert.equal(reviewV2.inkReviewIssues('Manually changed',[{candidates:['Original text','Other text']}]).length,0);
 const tok=reviewV2.inkReviewTokens;
 let aligned=reviewV2.inkReviewAlign(tok('The brown fox jumps today'),tok('The quick brown fox leaps today'));
