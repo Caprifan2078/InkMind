@@ -28,7 +28,7 @@ def features(gray):
     kp,des=cv2.ORB_create(nfeatures=3500,fastThreshold=12).detectAndCompute(page,None)
     return page.shape,kp,des
 
-def register(a,b):
+def register(a,b,return_transform=False):
     def reject(reason,**values):return dict(accepted=False,reason=reason,**values)
     ash,ak,ad=a;bsh,bk,bd=b
     if ad is None or bd is None or min(len(ad),len(bd))<40:return reject('few_features')
@@ -62,7 +62,9 @@ def register(a,b):
     overlap,_=cv2.intersectConvexConvex(projected,boundary)
     values['overlap']=round(float(overlap)/min(area,(bw-1)*(bh-1)),4)
     if values['overlap']<.55:return reject('low_overlap',**values)
-    return dict(accepted=True,reason='geometric_consistency',**values)
+    result=dict(accepted=True,reason='geometric_consistency',**values)
+    if return_transform:result['transform']=H.tolist()
+    return result
 
 def synthetic(seed):
     rng=np.random.default_rng(seed);image=np.full((850,680),245,np.uint8)
