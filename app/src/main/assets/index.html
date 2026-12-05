@@ -1093,6 +1093,9 @@ function visualInkEntries(rows,render){
   entries.push([image,data]);manifest.push({id:row.id,image,reference:row.text,language:row.language,writer_id:row.writer_id,style:row.style,kind:'rendered_human_ink',width:size.width,height:size.height});
  }
  entries.push(['manifest.jsonl',manifest.map(r=>JSON.stringify(r)).join('\n')+'\n']);
+ const ink=rows.map(r=>JSON.stringify(r)).join('\n')+'\n';
+ if(new TextEncoder().encode(ink).length>8*1024*1024)throw Error('Штрихи больше 8 МБ. Экспортируйте меньше строк.');
+ entries.push(['trajectories.jsonl',ink]);
  return entries;
 }
 function renderVisualInk(row,size){
@@ -1540,12 +1543,12 @@ function openTrainingExport(){
    status(message);alert(message);
   }catch(e){status(e.message);alert(e.message)}
  }));
- div.append(btn('Экспорт строк PNG + эталон (ZIP)',()=>{
+ div.append(btn('Экспорт PNG + штрихи + эталон (ZIP)',()=>{
   try{
    if(!consent.checked)throw Error('Подтвердите сверку текста и локальный экспорт.');
    const rows=entries.filter(e=>e.input.value.trim()).map(e=>verifiedInkSample(e.line,e.input.value,language.value,style.value,writer.value.trim(),uid()));
    const archive=zip(visualInkEntries(rows,renderVisualInk));download(archive,'inkmind-visual-'+language.value+'-'+Date.now()+'.zip');
-   status('Подготовлены PNG и эталонные строки: '+rows.length+'. Это растровые копии штрихов, не фотографии.');
+   status('Подготовлены PNG, штрихи и эталонные строки: '+rows.length+'. Это растровые копии штрихов, не фотографии.');
   }catch(e){status(e.message);alert(e.message)}
  }));
  ask('Проверенные рукописные образцы',div,()=>{
