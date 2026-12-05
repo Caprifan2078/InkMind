@@ -45,6 +45,13 @@ def sequence_scores(model,tokenizer,image,labels):
         values=(logp.sum(-1)/valid.sum(-1).clamp_min(1)).tolist()
     return {s:v for s,v in zip(allowed,values) if math.isfinite(v)}
 
+def contrast_scores(visual,prior,alpha):
+    # A blank canvas estimates the frozen decoder's nonvisual preference.
+    # This is a heuristic contrast, not a calibrated probability or exact PMI.
+    if alpha==0:return dict(visual)
+    return {k:v-alpha*prior[k] for k,v in visual.items()
+            if k in prior and math.isfinite(v) and math.isfinite(prior[k])}
+
 def propose(p,scores):
     pool=candidate_pool(p)
     if not pool:return {"base":"","candidate":"","margin":0.0}
@@ -58,19 +65,24 @@ def apply(rows,proposals,threshold):
     return {r["id"]:{"prediction":p["candidate"] if p["margin"]>threshold else p["base"]}
             for r in rows for p in (proposals[r["id"]],)}
 
-def evaluate(rows,baseline,proposals,field):
+def evaluate(rows,baseline,arms,field):
     _,val,test=split(rows,field)
-    before=score(val,apply(val,proposals,math.inf))
-    best=math.inf;rank=(before["exact_correct"],-before["cer"])
-    for t in (.05,.1,.2,.3,.5,.75,1.0,1.5):
-        pred=apply(val,proposals,t)
-        m=score(val,pred); d=paired(val,baseline,pred)
-        r=(m["exact_correct"],-m["cer"])
-        if d["fixed"]>=2 and d["harmed"]==0 and m["cer"]<=before["cer"] and r>rank:
-            best,rank=t,r
-    fused=apply(test,proposals,best)
-    return {"threshold":best if math.isfinite(best) else "baseline","validation_samples":len(val),
-            "test_ids":[r["id"] for r in test],"baseline":score(test,apply(test,proposals,math.inf)),
+    before=score(val,apply(val,arms[0.0],math.inf))
+    best_alpha=0.0;best=math.inf;rank=(before["exact_correct"],-before["cer"])
+    validation=[]
+    for alpha,proposals in sorted(arms.items()):
+        for t in (.05,.1,.2,.3,.5,.75,1.0,1.5):
+            pred=apply(val,proposals,t)
+            m=score(val,pred); d=paired(val,baseline,pred)
+            validation.append({"alpha":alpha,"threshold":t,"correct":m["exact_correct"],
+                               "cer":m["cer"],"fixed":d["fixed"],"harmed":d["harmed"]})
+            r=(m["exact_correct"],-m["cer"])
+            if d["fixed"]>=2 and d["harmed"]==0 and m["cer"]<=before["cer"] and r>rank:
+                best_alpha,best,rank=alpha,t,r
+    fused=apply(test,arms[best_alpha],best)
+    return {"alpha":best_alpha,"threshold":best if math.isfinite(best) else "baseline","validation_samples":len(val),
+            "validation_policies":validation,
+            "test_ids":[r["id"] for r in test],"baseline":score(test,apply(test,arms[0.0],math.inf)),
             "rescored":score(test,fused),"paired":paired(test,baseline,fused),
             "candidate_oracle":sum(" ".join(prediction_words(r["text"])) in candidate_pool(baseline[r["id"]]) for r in test)/len(test)}
 
@@ -96,7 +108,15 @@ def selftest():
         def head(self,f):return f
     v=sequence_scores(Model(),Tokenizer(),torch.zeros(1,3,48,512),["а","аб","x"])
     assert set(v)=={"а","аб"} and all(abs(x+math.log(3))<1e-6 for x in v.values())
-    print("PASS: candidate isolation, ties, missing baseline, length-normalized EOS scoring")
+    visual={"рама":-1.0,"мама":-1.2}
+    prior={"рама":-1.1,"мама":-3.0}
+    assert propose(p,contrast_scores(visual,prior,0))["candidate"]=="рама"
+    assert propose(p,contrast_scores(visual,prior,.5))["candidate"]=="мама"
+    assert contrast_scores(visual,{},0)==visual
+    assert contrast_scores(visual,{},.5)=={}
+    assert propose(p,contrast_scores(visual,{"мама":-3.0},1))["candidate"]=="рама"
+    assert contrast_scores({"рама":float("nan")},prior,1)=={}
+    print("PASS: candidate isolation, EOS scoring and blank-canvas contrast guards")
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -107,15 +127,24 @@ def main():
     baseline=load(a.baseline)
     if any(r["id"] not in baseline for r in rows):raise ValueError("Missing baseline")
     model,tokenizer,provenance=load_parseq(a.weights)
-    proposals={}
+    alphas=(0.,.25,.5,1.)
+    arms={alpha:{} for alpha in alphas}
+    prior_cache={}
+    blank=torch.ones(1,3,48,512)
     for r in rows:
         k=r["id"];pool=candidate_pool(baseline[k])
         scores=sequence_scores(model,tokenizer,preprocess(render(r["strokes"],96,4)),pool) if pool else {}
-        proposals[k]=propose(baseline[k],scores)
-    report={"scope":"Exploratory frozen PARSeq candidate likelihood; separate writer and word validation/test partitions. No deployment.",
+        missing=[s for s in pool if s not in prior_cache]
+        if missing:
+            computed=sequence_scores(model,tokenizer,blank,missing)
+            prior_cache.update({s:computed.get(s) for s in missing})
+        prior={s:prior_cache[s] for s in pool if prior_cache.get(s) is not None}
+        for alpha in alphas:
+            arms[alpha][k]=propose(baseline[k],contrast_scores(scores,prior,alpha))
+    report={"scope":"Exploratory frozen PARSeq visual-vs-blank candidate contrast; separate writer and word validation/test partitions. No deployment.",
             "integrity":integrity,"model":provenance}
     for field in ("writer","word"):
-        report[field]=evaluate(rows,baseline,proposals,field)
-        print("PARSEQ_RESCORE",field,json.dumps({k:v for k,v in report[field].items() if k!="test_ids"},ensure_ascii=False),flush=True)
+        report[field]=evaluate(rows,baseline,arms,field)
+        print("PARSEQ_CONTRAST",field,json.dumps({k:v for k,v in report[field].items() if k!="test_ids"},ensure_ascii=False),flush=True)
     Path(a.output).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
 if __name__=="__main__":main()
