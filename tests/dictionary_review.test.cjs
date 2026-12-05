@@ -20,3 +20,24 @@ function run(html){
  return {caseFixtures:11,offsetFixtures:count};
 }
 console.log('Dictionary review regression passed',run(html));
+
+function wholeWordCorrections(html){
+ const a=html.indexOf('function correctText('),b=html.indexOf('const commonRules=',a);
+ const api=Function(html.slice(a,b)+';return {correctText,learnedInkPairs}')();
+ const check=(v,m)=>{if(!v)throw Error(m)};
+ const cases=[
+ ['mother-in-law','mother','mather','mother-in-law'],['mother‑in‑law','mother','mather','mother‑in‑law'],
+ ["don't","don","done","don't"],["'mother'","mother","mather","'mather'"],
+ ['превет — мир','превет','привет','привет — мир'],['превет-превет','превет','привет','превет-превет'],
+ ['превет превет','превет','привет','привет привет'],['some_word','some','same','some_word'],
+ ['превет₂','превет','привет','превет₂'],['mother-in-law','mother-in-law','mother-in-love','mother-in-love'],
+ ['new word','new word','old word','old word'],['a.b','a.b','c','c']
+ ];
+ for(const [text,from,to,want] of cases){
+  const result=api.correctText(text,[[from,to]]);check(result.text===want,'Incorrect explicit correction '+text);
+  check((result.changes.length>0)===(want!==text),'Incorrect change count '+text);
+ }
+ for(const hyphen of ['-','‐','‑'])check(api.learnedInkPairs('мама'+hyphen+'слово','рама'+hyphen+'слово').length===0,'Learned compound fragment');
+ return {cases:cases.length+3};
+}
+console.log('Whole-word correction regression passed',wholeWordCorrections(html));
