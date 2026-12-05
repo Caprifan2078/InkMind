@@ -229,3 +229,32 @@ function artPickerRegression(source){
  console.log('PASS: 2000 eyedropper coordinate/color cases and actual one-shot pointer handler without ink changes');
 }
 artPickerRegression(html);
+
+function printedContextRegression(source){
+ const range=(a,b)=>{const x=source.indexOf(a),y=source.indexOf(b,x+a.length);assert.ok(x>=0&&y>x);return source.slice(x,y)};
+ const api=Function(range('// BEGIN PRINTED CONTEXT','// END PRINTED CONTEXT')+range('function recognitionContext(','function mergeInkCandidates(')+';return {printedContextGroups,printedContextItems,recognitionContext}')();
+ const entry=(ordinal,x,y,w,h,column)=>({ordinal,rect:{x,y,w,h},line:{column,strokes:[{tool:'pen',points:[[x,y,1,.5],[x+w,y+h,2,.5]]}],candidates:['Предыдущая строка'],consensus:{passes:2,agreement:true}}});
+ for(let i=0;i<2000;i++){
+  const h=12+i%40,w=100+i%300,x=i%30,y=10+i%80;
+  const a=entry(0,x,y,w,h,1),b=entry(1,x+5,y+h+Math.floor(h*.3),w,h,1),c=entry(3,x,y+h*3,w,h,1),d=entry(4,x+w+10,c.rect.y+h+3,w,h,2),e=entry(5,d.rect.x,d.rect.y+h*4,w,h,2);
+  const rows=[a,b,c,d,e],before=JSON.stringify(rows),groups=api.printedContextGroups(rows);
+  assert.deepEqual(groups.map(g=>g.map(v=>v.ordinal)),[[0,1],[3],[4],[5]]);
+  const items=api.printedContextItems(rows,'page',7,v=>JSON.parse(JSON.stringify(v)));
+  assert.equal(items.length,4);assert.equal(items[0].number,7);
+  assert.equal(api.recognitionContext(items[0].lines,1),'Предыдущая строка');
+  for(const item of items)assert.equal(api.recognitionContext(item.lines,0),'');
+  items[0].lines[0].consensus.agreement=false;
+  // Shallow metadata is not edited by recognizer; reset after exercising context.
+  assert.equal(api.recognitionContext(items[0].lines,1),'');items[0].lines[0].consensus.agreement=true;
+  assert.equal(JSON.stringify(rows),before);
+  items[0].lines[0].strokes[0].points[0][0]+=1;assert.equal(JSON.stringify(rows),before);
+  assert.equal(api.printedContextGroups([a,{...b,line:{...b.line,layoutWarning:true}}]).length,2);
+ }
+ const first=entry(0,0,0,100,20,undefined),second=entry(1,0,24,100,20,undefined);
+ assert.equal(api.printedContextGroups([first,second]).length,1);
+ first.line.error='failed';assert.equal(api.recognitionContext([first.line,second.line],1),'');
+ assert.ok(source.includes('done.items.flatMap(item=>item.lines)'));
+ assert.ok(source.includes('Исправления слов и смысловые расхождения'));
+ console.log('PASS: 2000 paragraph context cases, skipped rows, separated columns, large gaps, uncertain prior lines and original ink preservation');
+}
+printedContextRegression(html);
