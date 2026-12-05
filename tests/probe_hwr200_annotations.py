@@ -57,6 +57,7 @@ def probe(path):
     if path.stat().st_size>MAX_ARCHIVE:raise ValueError("Annotation archive too large")
     sha=hashlib.sha256(path.read_bytes()).hexdigest()
     stats=collections.Counter()
+    stats['schema_keys']=set()
     roots=collections.Counter()
     extensions=collections.Counter()
     total=0
