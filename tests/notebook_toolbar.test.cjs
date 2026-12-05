@@ -54,8 +54,13 @@ function feedbackRegression(source){
  const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,element('node'));return nodes.get(id)};
  const body=element('body'),document={body,querySelector:()=>({click(){}}),querySelectorAll:()=>[]};
  let page={paper:'grid',strokes:[{id:'original'}]},state={notes:[{pages:[page]}]},revoked=[],changes=0,draws=0,busy=false;
- const art=Function('$','document','curPage','URL','audioCapture','status','page','state','changed','invalidate','draw','paperTone','askName','note','selectNote','setView', 'let fi="f",drawing=null,penColor="#123456",color=penColor;'+range('// BEGIN ART WORKSPACE','// END ART WORKSPACE')+';return {setArtMode,clearArtReference,changePaperTone,newSketch}')($,document,()=>page,{createObjectURL:f=>'blob:'+f.name,revokeObjectURL:u=>revoked.push(u)},{busy:()=>busy},()=>{},page,state,()=>changes++,()=>{},()=>draws++,p=>p?.paperColor||'#fffef9',(title,initial,cb)=>cb('Sketch'),(f,title)=>({id:'s',title,pages:[{paper:'grid',strokes:[]}]}),id=>{page=state.notes.find(n=>n.id===id).pages[0]},()=>{});
+ const art=Function('$','document','curPage','URL','audioCapture','status','page','state','changed','invalidate','draw','paperTone','askName','note','selectNote','setView', 'let fi="f",drawing=null,penColor="#123456",markerColor="#abcdef",color=penColor,tool="pen",inkSelection=null,shapePlacement=null;const refreshSelection=()=>{},cancelActiveInk=()=>{drawing=null};'+range('// BEGIN INK PROFILES','// END INK PROFILES')+range('// BEGIN ART WORKSPACE','// END ART WORKSPACE')+';return {setArtMode,clearArtReference,changePaperTone,newSketch,captureInkProfile}')($,document,()=>page,{createObjectURL:f=>'blob:'+f.name,revokeObjectURL:u=>revoked.push(u)},{busy:()=>busy},()=>{},page,state,()=>changes++,()=>{},()=>draws++,p=>p?.paperColor||'#fffef9',(title,initial,cb)=>cb('Sketch'),(f,title)=>({id:'s',title,pages:[{paper:'grid',strokes:[]}]}),id=>{page=state.notes.find(n=>n.id===id).pages[0]},()=>{});
+ $('width').value='2';$('penOnly').checked=true;$('placementHint').classList.add=()=>{};const lectureBefore=art.captureInkProfile();
  const original=JSON.stringify(page);assert.equal(art.setArtMode(true),true);assert.equal(JSON.stringify(page),original);
+ assert.equal(art.captureInkProfile().width,4);assert.equal(art.captureInkProfile().penOnly,false);
+ $('artColor').oninput({target:{value:'#aabbcc'}});$('artWidth').oninput({target:{value:'10'}});$('artBrush').onchange({target:{value:'technical'}});$('penOnly').checked=false;
+ art.setArtMode(false);const lectureAfter=art.captureInkProfile();assert.equal(lectureAfter.pen,lectureBefore.pen);assert.equal(lectureAfter.marker,lectureBefore.marker);assert.equal(lectureAfter.width,2);assert.equal(lectureAfter.penOnly,true);
+ art.setArtMode(true);assert.equal(art.captureInkProfile().pen,'#aabbcc');assert.equal(art.captureInkProfile().width,10);assert.equal(art.captureInkProfile().brush,'technical');
  $('artReferenceFile').onchange({target:{files:[{type:'image/png',size:10,name:'a'}]}});
  const img=$('artReferenceImage');img.naturalWidth=100;img.naturalHeight=100;img.onload();assert.equal($('artReferencePanel').hidden,false);
  const late=img.onload;art.setArtMode(false);late();assert.equal($('artReferencePanel').hidden,true);assert.equal(revoked[0],'blob:a');
@@ -188,3 +193,22 @@ function importantTextRegression(source){
  console.log('PASS: 2000 exact selection, mark styles, shifted/ambiguous quote, serialization cases; stable printed block identity and sketch/help contracts');
 }
 importantTextRegression(html);
+
+function inkProfileRegression(source){
+ const a=source.indexOf('// BEGIN INK PROFILES'),b=source.indexOf('// END INK PROFILES');
+ const api=Function(source.slice(a,b)+';return {normalizeInkProfile,switchInkProfile}')();
+ const defaults={pen:'#233b30',marker:'#e2a72c',width:4,tool:'pen',brush:'smooth',penOnly:false},tools=['pen','marker','eraser','select','markerErase'],brushes=['smooth','technical','raw'];
+ for(let i=0;i<2000;i++){
+  const lecture={...defaults,pen:'#'+i.toString(16).padStart(6,'0'),width:1+i%12,tool:tools[i%5],penOnly:i%2===0};
+  const art={...defaults,marker:'#'+(5000+i).toString(16).padStart(6,'0'),width:12-i%12,brush:brushes[i%3]};
+  const enter=api.switchInkProfile(false,true,lecture,null,art);assert.deepEqual(enter.apply,art);assert.deepEqual(enter.saved,lecture);
+  const updated={...art,width:7,penOnly:!art.penOnly};const repeated=api.switchInkProfile(true,true,updated,enter.saved,art);assert.equal(repeated.apply,null);assert.deepEqual(repeated.saved,lecture);
+  const exit=api.switchInkProfile(true,false,updated,enter.saved,art);assert.deepEqual(exit.apply,lecture);assert.deepEqual(exit.art,updated);
+  assert.deepEqual(api.switchInkProfile(false,true,lecture,null,exit.art).apply,updated);
+  assert.deepEqual(api.normalizeInkProfile(JSON.parse(JSON.stringify(updated)),defaults),updated);
+  assert.deepEqual(api.normalizeInkProfile({pen:'bad',marker:null,width:NaN,tool:'unknown',brush:'bad',penOnly:1},defaults),defaults);
+ }
+ assert.ok(source.includes("if(n.kind!=='sketch')setView('book');"));assert.ok(source.includes("if(artModeActive){persistArtProfile();return}"));
+ console.log('PASS: 2000 independent art/lecture profile switch, repeat, reload and malformed preference scenarios');
+}
+inkProfileRegression(html);
