@@ -2715,7 +2715,7 @@ async function renderInkReader(){
  // Render the source, not the OCR result, with all layers regardless of editor visibility settings.
  if(image){x.fillStyle='#fffef9';x.fillRect(0,0,size.w,size.h);x.drawImage(image,0,0,p.worksheetW||size.w,p.worksheetH||size.h)}
  else if(p.worksheet){x.fillStyle='#fffef9';x.fillRect(0,0,size.w,size.h)}else background(x,p);
- (p.objects||[]).forEach(o=>drawObject(x,o));const plan=r.typed&&(!p.worksheet||image)?typesetPlan(p):null;paintInk(x,plan?plan.strokes:p.strokes||[]);if(plan){paintTypeset(x,plan);statusEl.textContent=(plan.ready.length?'Печатных фрагментов: '+plan.ready.length:'Выделите текст на листе и нажмите «В печатный вид».')+(plan.stale?' · изменённые фрагменты оставлены рукописными: '+plan.stale:'')+(plan.invalid?' · повреждённые данные не применены':'')+(p.worksheet&&!image?' · исходное изображение недоступно':'')}
+ (p.objects||[]).forEach(o=>drawObject(x,o));const plan=r.typed&&(!p.worksheet||image)?typesetPlan(p):null;if(!plan)paintInk(x,p.strokes||[]);else{paintInk(x,plan.strokes);paintTypeset(x,plan);statusEl.textContent=(plan.ready.length?'Печатных фрагментов: '+plan.ready.length:'Выделите текст на листе и нажмите «В печатный вид».')+(plan.stale?' · изменённые фрагменты оставлены рукописными: '+plan.stale:'')+(plan.invalid?' · повреждённые данные не применены':'')+(p.worksheet&&!image?' · исходное изображение недоступно':'')}
  inkReaderLayout();
 }
 function openInkReader(){
