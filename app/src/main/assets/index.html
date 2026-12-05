@@ -2013,20 +2013,20 @@ $('typesetSuggest').onclick=suggestTypesetPage;
 
 function selectedTypeset(){
  if(drawing||batch||$('modal').open||!inkSelection||!curPage())return;
- const n=current(),p=curPage(),selected=inkSelection.strokes.filter(s=>s.tool==='pen'&&s.points?.length);
+ const n=current(),p=curPage(),lang=$('lang').value,rules=dictionaryRules(lang,$('autoCorrect').checked,$('commonCorrect').checked),selected=inkSelection.strokes.filter(s=>s.tool==='pen'&&s.points?.length);
  if(!selected.length){status('Выделите только рукописный текст.');return}
  if(!inkBudget(selected,40000,5000).ok){status('Выберите меньший абзац.');return}
  const sources=typesetCapture(p,selected);
  if(!validTypesetBlocks([{sources,text:'x'}])){status('Слишком большой фрагмент.');return}
  const show=lines=>{
   if(current()!==n||curPage()!==p){status('Откройте исходную страницу и повторите.');return}if($('modal').open){$('modal').addEventListener('close',()=>show(lines),{once:true});status('Закройте текущее окно для проверки фрагмента.');return}
-  const div=el('div'),area=el('textarea');area.value=lines.map(l=>l.candidates?.[0]||'[не распознано]').join('\n');area.maxLength=4000;area.placeholder='Введите печатный текст';area.setAttribute('aria-label','Печатный текст выбранного фрагмента');
-  const suggestions=el('div');const refresh=()=>renderInkWordReview(suggestions,area,lines,dictionaryRules($('lang').value,$('autoCorrect').checked,$('commonCorrect').checked),refresh);
-  div.append(el('p','Проверьте текст. Только выделенные штрихи заменяются в печатном просмотре; оригинал, рисунки и таблицы остаются.','muted'),area,suggestions);
-  if(lines.length)refresh();
+  const div=el('div'),area=el('textarea');area.value=lines.map(l=>l.candidates?.[0]||'[не распознано]').join('\n');area.lang=lang;area.spellcheck=true;area.maxLength=4000;area.placeholder='Введите печатный текст';area.setAttribute('aria-label','Печатный текст выбранного фрагмента');
+  const suggestions=el('div'),hint=el('p','','review-save-error');hint.hidden=true;hint.setAttribute('role','alert');const fail=msg=>{hint.textContent=msg;hint.hidden=false;return false};const refresh=()=>renderInkWordReview(suggestions,area,lines,rules,refresh);area.oninput=()=>{hint.hidden=true;refresh()};
+  div.append(el('p','Проверьте текст. Только выделенные штрихи заменяются в печатном просмотре; оригинал, рисунки и таблицы остаются.','muted'),hint,area,suggestions);
+  for(const [i,line] of lines.entries())div.append(reviewOriginalLine(line,i+1));if(!lines.length)div.append(reviewOriginalLine({strokes:selected},1));else refresh();
   ask('Печатный фрагмент',div,()=>{
-   if(current()!==n||curPage()!==p||area.value.includes('[не распознано]')){status('Исправьте пропуски или повторите выделение.');return false}
-   const next=typesetAdd(p,sources,area.value);if(!next){status('Фрагмент изменён, пересекается с другим или слишком велик.');return false}
+   if(current()!==n||curPage()!==p||area.value.includes('[не распознано]'))return fail('Исправьте пропуски или повторите выделение.');
+   const next=typesetAdd(p,sources,area.value);if(!next)return fail('Фрагмент пуст, изменён, пересекается с другим или слишком велик.');
    p.typesetBlocks=next;changed();status('Печатный фрагмент сохранён. Откройте «Читать».');return true
   },'Сохранить');
  };
@@ -2034,7 +2034,7 @@ function selectedTypeset(){
  const mode='careful',lines=segmentInk(selected,mode,pageSize(p).w);
  if(!lines.length||lines.length>100){status('Выберите меньший абзац.');return}
  const copies=lines.map(l=>({...l,strokes:l.strokes.map(clone)}));
- batch={note:n.id,lang:$('lang').value,mode,items:[{id:p.id,number:pi+1,lines:copies}],started:performance.now(),index:0,line:0,total:copies.length,completed:0,onDone:done=>show(done.items[0].lines)};
+ batch={note:n.id,lang,mode,items:[{id:p.id,number:pi+1,lines:copies}],started:performance.now(),index:0,line:0,total:copies.length,completed:0,onDone:done=>show(done.items[0].lines)};
  recognitionButtons(true);prepareRecognitionModel();
 }
 $('typesetSelection').onclick=selectedTypeset;
