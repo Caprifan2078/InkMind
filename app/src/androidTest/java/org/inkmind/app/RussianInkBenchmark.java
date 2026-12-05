@@ -420,6 +420,9 @@ public class RussianInkBenchmark {
                 +"const lines=segmentInk(strokes,'columns',800);if(lines.length!==4||lines.map(l=>l.column).join(',')!=='1,1,2,2')return false;"
                 +"lines[1].candidates=['левая колонка'];return recognitionContext(lines,2)===''&&new Set(lines.flatMap(l=>l.strokes)).size===strokes.length&&Boolean(document.querySelector('#recognitionMode option[value=columns]'))})()";
             assertEquals("true",evaluate(inst,web,columnFixture));
+            // Fresh libraries intentionally have no sample lecture. Create an
+            // in-memory test lecture without invoking persistence or changing first-run UX.
+            assertEquals("true",evaluate(inst,web,"(()=>{if(!current()){const f=state.folders[0];if(!f)return false;const n=note(f.id,'UI test fixture');state.notes.push(n);ni=n.id;fi=f.id;pi=0;render();setView('write')}return Boolean(current()&&curPage())})()"));
             // Exercise the long outline in the real WebView without persisting fixture notes.
             String outlineFixture="(()=>{const n=current();if(!n)return false;const oldPages=n.pages,oldPi=pi;"
                 +"try{n.pages=Array.from({length:1001},(_,i)=>({id:'outline-fixture-'+i,label:i===900?'Финал':'',text:'Экономический\\n анализ '+i,bookmark:i%100===0}));pi=900;showOutline();"
@@ -452,7 +455,7 @@ public class RussianInkBenchmark {
                 +"return color!==bg&&['graph','practice','wide','music'].every(v=>document.querySelector('#paper option[value='+v+']'))&&document.getElementById('zoomRange').max==='1000'})()";
             assertEquals("true",evaluate(inst,web,compactUi));
             String notebookToolbar="(()=>{const core=document.querySelector('.writing-core'),actions=document.querySelector('.writing-actions'),extra=document.getElementById('writingExtra'),more=document.getElementById('moreInk');"
-                +"if(!core||!actions||!extra||!more||core.children.length!==7||actions.children.length!==6||extra.children.length!==8)return false;"
+                +"if(!core||!actions||!extra||!more||core.children.length!==7||actions.children.length!==5||extra.children.length!==9)return false;"
                 +"const width=document.documentElement.clientWidth;for(const b of [...core.children,...actions.children]){const r=b.getBoundingClientRect();if(r.width<40||r.height<40||r.left<0||r.right>width+1)return false}"
                 +"if(getComputedStyle(extra).display!=='none')return false;"
                 +"more.click();try{return more.getAttribute('aria-expanded')==='true'&&getComputedStyle(extra).display!=='none'&&Array.from(extra.children).every(b=>b.getBoundingClientRect().width>=40)}finally{more.click()}})()";
