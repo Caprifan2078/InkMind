@@ -64,3 +64,23 @@ const html=fs.readFileSync(path.join(__dirname,'../app/src/main/assets/index.htm
 const start=html.indexOf('function loadImage(a)'),end=html.indexOf('async function createWorksheet',start);
 if(start<0||end<=start)throw Error('Missing image functions');
 run(html.slice(start,end)).then(async r=>{console.log('Image cache regression passed',r);await timeoutRegression(html.slice(start,end))}).catch(e=>{console.error(e);process.exitCode=1;});
+
+async function exportImageIdentity(){
+ const start=html.indexOf('async function prepareAssets(notes)'),end=html.indexOf('// Export renders images on demand',start);
+ if(start<0||end<=start)throw Error('Missing worksheet export preparation');
+ for(let i=0;i<1000;i++){
+  const preparedPages=new Map(),assets=[{id:'a'},{id:'b'}],pages=[{worksheet:'a'},{worksheet:'b'}],notes=[{attachments:assets,pages}];
+  const decoded=new Map(assets.map(a=>[a.id,{id:a.id,serial:i}]));
+  let cache=null;
+  const fn=Function('preparedPages','attachments','loadImage','pagePNG',html.slice(start,end)+';return prepareAssets')(preparedPages,n=>n.attachments,async a=>{
+   const image=decoded.get(a.id);cache=image;
+   if(i%2===0)Promise.resolve().then(()=>{cache={id:'unrelated'}});
+   return image;
+  },(p,image)=>image??(cache?.id===p.worksheet?cache:null));
+  await fn(notes);
+  if(!pages.every(p=>preparedPages.get(p)===decoded.get(p.worksheet)))throw Error('Worksheet export lost exact decoded image at scenario '+i);
+ }
+ console.log('PASS: 1000 worksheet export image identity scenarios');
+}
+
+exportImageIdentity().catch(e=>{console.error(e);process.exitCode=1;});
