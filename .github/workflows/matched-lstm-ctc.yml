@@ -1,0 +1,90 @@
+name: InkMind matched GRU LSTM research
+on:
+  pull_request:
+    paths: ['tests/train_ink_ctc.py', '.github/workflows/matched-lstm-ctc.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  train:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        encoder: [gru, lstm]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Skvayzer/russian_handwritings_tracked
+          ref: c6629026b1fdef51fd08e3d2fddffd82f97e60a5
+          path: _tracked_words
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --disable-pip-version-check --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
+      - name: Verify CTC gradients and matched parameter budget
+        run: |
+          PYTHONPATH=tests python - <<'PY'
+          import torch
+          from train_ink_ctc import InkCTC
+          torch.set_num_threads(2)
+          counts=[]
+          for encoder in ('gru','lstm'):
+              model=InkCTC(34,encoder)
+              logits=model(torch.randn(2,256,8))
+              assert logits.shape==(2,256,35)
+              assert torch.allclose(logits.exp().sum(-1),torch.ones(2,256),atol=1e-6)
+              loss=torch.nn.functional.ctc_loss(logits.transpose(0,1),torch.tensor([1,2,3,4,5]),torch.tensor([256,256]),torch.tensor([2,3]))
+              loss.backward()
+              assert torch.isfinite(loss) and all(torch.isfinite(p.grad).all() for p in model.parameters())
+              counts.append(sum(p.numel() for p in model.parameters()))
+          assert abs(counts[0]-counts[1])/counts[0]<.05
+          print(counts)
+          PY
+      - name: Prepare identical pinned data
+        run: |
+          mkdir -p tests/corpus
+          python tests/import_tracked_words.py _tracked_words tests/corpus/russian-ink.jsonl --characters-output tests/corpus/russian-characters.jsonl
+      - name: Train on independent writers and unseen words
+        run: python tests/train_ink_ctc.py --corpus tests/corpus/russian-ink.jsonl --characters tests/corpus/russian-characters.jsonl --output result --encoder ${{ matrix.encoder }} --epochs 60 --character-epochs 8
+      - uses: actions/upload-artifact@v4
+        with:
+          name: research-${{ matrix.encoder }}
+          path: |
+            result/report.json
+            result/*-predictions.jsonl
+          if-no-files-found: error
+  compare:
+    needs: train
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: research-*
+          path: results
+      - name: Compare exact matched test IDs, CER and WER
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          a,b=[json.loads(Path('results/research-'+e+'/report.json').read_text()) for e in ('gru','lstm')]
+          out={}
+          for protocol in ('writer_holdout','writer_and_word_holdout'):
+              g,l=a[protocol],b[protocol]
+              for key in ('test_ids','train_writers','validation_writers','test_writers','heldout_words','train_samples','validation_samples','sampling'):
+                  assert g[key]==l[key], key
+              assert g['samples']==l['samples']
+              out[protocol]={'samples':g['samples'],'gru':{k:g[k] for k in ('exact_accuracy','cer','wer','parameters')},'lstm':{k:l[k] for k in ('exact_accuracy','cer','wer','parameters')},'delta_accuracy_pp':100*(l['exact_accuracy']-g['exact_accuracy'])}
+          print(json.dumps(out,indent=2))
+          Path('comparison.json').write_text(json.dumps(out,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matched-comparison
+          path: comparison.json
