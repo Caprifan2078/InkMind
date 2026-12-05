@@ -258,3 +258,30 @@ function printedContextRegression(source){
  console.log('PASS: 2000 paragraph context cases, skipped rows, separated columns, large gaps, uncertain prior lines and original ink preservation');
 }
 printedContextRegression(html);
+
+function printedStudyRegression(source){
+ const range=(a,b)=>{const x=source.indexOf(a),y=source.indexOf(b,x+a.length);assert.ok(x>=0&&y>x);return source.slice(x,y)};
+ let painted=[];
+ const api=Function('paintInk',range('// BEGIN TYPESET CORE','// END TYPESET CORE')+range('const LibraryCore =','// Independent bookshelf dialog')+';return {printedStudyText,studyText,paintStudyInk,typesetCapture,typesetAdd,LibraryCore}')((c,ss)=>painted.push(ss));
+ const pen=(x,y)=>({tool:'pen',color:'#223344',width:2,points:[[x,y,1,.5],[x+40,y+16,2,.5]]});
+ for(let i=0;i<2000;i++){
+  const p={id:'p',text:'Исходная расшифровка',strokes:[pen(30,80),pen(40,20),pen(200,200)],objects:[],width:800,height:1000};
+  p.typesetBlocks=api.typesetAdd(p,api.typesetCapture(p,[p.strokes[0]]),'Вторая строка '+i);
+  p.typesetBlocks=api.typesetAdd(p,api.typesetCapture(p,[p.strokes[1]]),'Первая строка '+i);
+  const original=JSON.stringify(p),printed='Первая строка '+i+'\nВторая строка '+i;
+  assert.equal(api.printedStudyText(p),printed);assert.ok(api.studyText(p).includes(printed));assert.ok(api.studyText(p).includes(p.text));
+  const data={folders:[{id:'f',name:'Учёба',parent:null}],notes:[{id:'n',folderId:'f',title:'Лекция',pages:[p]}]};
+  const result=api.LibraryCore.search(data,'вторая строка '+i);assert.equal(result.total,1);assert.ok(result.rows[0].preview.toLowerCase().includes('вторая строка '+i));
+  const calls=[],c={save(){},restore(){},beginPath(){},rect(){},clip(){},fillText(t){calls.push(t)}};
+  painted=[];api.paintStudyInk(c,p,false);assert.equal(painted[0].length,3);assert.equal(calls.length,0);
+  api.paintStudyInk(c,p,true);assert.equal(painted[1].length,1);assert.deepEqual(painted[1],[p.strokes[2]]);assert.equal(calls.length,2);assert.equal(JSON.stringify(p),original);
+  p.strokes[0].points[0][0]+=1;
+  assert.equal(api.LibraryCore.search(data,'вторая строка '+i).total,0);assert.equal(api.printedStudyText(p),'Первая строка '+i);
+  p.text=api.printedStudyText(p);assert.equal(api.studyText(p),p.text);
+ }
+ assert.equal(api.studyText({text:'Обычная лекция'}),'Обычная лекция');
+ assert.equal(api.printedStudyText({typesetBlocks:[{text:'invalid'}],strokes:[]}), '');
+ assert.ok(source.includes("await prepareBookPrint(ns,ext==='pdfTyped')"));assert.ok(source.includes("if(!typed&&image===undefined&&preparedPages.has(p))"));
+ console.log('PASS: 2000 verified printed search/export/render scenarios, stale exclusion, reading order, original ink retention');
+}
+printedStudyRegression(html);
