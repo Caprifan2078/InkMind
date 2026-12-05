@@ -3386,6 +3386,44 @@ function selectionPastePlan(sel,page,size,view,duplicate=false){
  if(duplicate&&Math.abs(offset[0])+Math.abs(offset[1])<1e-8)return {error:'overlap'};
  return {offset};
 }
+// Capture only entire, currently visible verified blocks. Use selection-local
+// indices so clipboard data never refers to the source page or its IDs.
+function captureVerifiedClipboard(page,selection){
+ const positions=new Map(),ambiguous=new Set();
+ selection.strokes.forEach((s,i)=>{if(positions.has(s))ambiguous.add(s);else positions.set(s,i)});
+ const ready=typesetPlan(page).ready,verified=[];
+ for(const item of ready){
+  const block=page.typesetBlocks[item.index];
+  const local=block.sources.map(a=>page.strokes[a.i]);
+  if(!local.every(s=>positions.has(s)&&!ambiguous.has(s)))continue;
+  verified.push({text:block.text,indices:local.map(s=>positions.get(s))});
+ }
+ return verified;
+}
+function planVerifiedPaste(page,selection,copy,newId){
+ const nextStrokes=[...page.strokes,...copy.strokes];
+ const blocks=rebaseTypesetBlocks(page,nextStrokes)??[];
+ if(!validTypesetBlocks(blocks))return {error:'verified'};
+ const verified=selection.verified??[];
+ if(!Array.isArray(verified)||verified.length>100||blocks.length+verified.length>100)return {error:'verified'};
+ const nextBlocks=blocks.slice(),used=new Set();
+ const ids=new Set(blocks.map(b=>b.id).filter(Boolean));
+ for(const b of verified){
+  if(!Array.isArray(b?.indices)||!b.indices.length||typeof b.text!=='string')return {error:'verified'};
+  const sources=[];
+  for(const local of b.indices){
+   if(!Number.isSafeInteger(local)||local<0||local>=copy.strokes.length||used.has(local)||copy.strokes[local]?.tool!=='pen')return {error:'verified'};
+   used.add(local);sources.push({i:page.strokes.length+local,signature:JSON.stringify(copy.strokes[local])});
+  }
+  const id=newId();if(typeof id!=='string'||!id||id.length>120||ids.has(id))return {error:'verified'};
+  ids.add(id);
+  const block={text:b.text,id,sources};
+  if(!validTypesetBlocks([block])||!typesetMatches({...page,strokes:nextStrokes},block)||!typesetBounds({...page,strokes:nextStrokes},block))return {error:'verified'};
+  nextBlocks.push(block);
+ }
+ if(!validTypesetBlocks(nextBlocks))return {error:'verified'};
+ return {strokes:nextStrokes,typesetBlocks:page.typesetBlocks!==undefined||verified.length?nextBlocks:undefined,verifiedCount:verified.length};
+}
 // END SELECTION PASTE
 function visibleInkViewport(p){
  const box=canvas.parentElement,rect=canvas.getBoundingClientRect(),host=box?.getBoundingClientRect(),{w,h}=pageSize(p);
@@ -3399,13 +3437,17 @@ function paintSelection(c){if(drawing?.selection==='lasso'){let poly=drawing.pol
 function refreshSelection(){$('selectionBar').hidden=tool!=='select';$('selectionBar').classList.toggle('has-selection',!!inkSelection);$('selectionCount').textContent=inkSelection?`${inkSelection.strokes.length} штрихов · ${inkSelection.objs.length} объектов`:'Обведите нужную область';$('typesetSelection').disabled=!inkSelection?.strokes.some(s=>s.tool==='pen');$('copyInk').disabled=!inkSelection;$('duplicateInk').disabled=!inkSelection;$('deleteInk').disabled=!inkSelection;$('pasteInk').disabled=!inkClipboard;for(let id of ['scaleInkDown','scaleInkUp','selectionColor','recolorInk'])$(id).disabled=!inkSelection}
 function transformInk(fn){if(!inkSelection||drawing||!curPage()||!Object.values(displayInk).every(Boolean))return;let p=curPage(),selected=inkSelection,result=fn(selected);if(!result){status('Изменение не помещается на листе. Расширьте страницу.');return}let before=snapshot(),ss=new Map(selected.strokes.map((s,i)=>[s,result.strokes[i]])),os=new Map(selected.objs.map((o,i)=>[o,result.objs[i]]));replacePageInk(p,p.strokes.map(s=>ss.get(s)||s),ss);p.objects=objects(p).map(o=>os.get(o)||o);inkSelection=makeSelection(result.strokes,result.objs);pushHistory(before);changed();refreshSelection();draw()}
 $('scaleInkDown').onclick=()=>transformInk(s=>SelectionCore.scale(s,.8,pageSize(curPage())));$('scaleInkUp').onclick=()=>transformInk(s=>SelectionCore.scale(s,1.25,pageSize(curPage())));$('recolorInk').onclick=()=>transformInk(s=>SelectionCore.recolor(s,$('selectionColor').value));
-$('copyInk').onclick=()=>{if(!inkSelection||drawing)return;if(!selectionPointBudget(inkSelection.strokes)){status('Выделено слишком много штрихов. Скопируйте по частям.');return}inkClipboard=clone(inkSelection);refreshSelection();status('Скопировано. Вставка — в видимую область текущего листа.')};
+$('copyInk').onclick=()=>{if(!inkSelection||drawing)return;if(!selectionPointBudget(inkSelection.strokes)){status('Выделено слишком много штрихов. Скопируйте по частям.');return}inkClipboard=clone({...inkSelection,verified:captureVerifiedClipboard(curPage(),inkSelection)});refreshSelection();status('Скопировано'+(inkClipboard.verified.length?' с проверенным текстом: '+inkClipboard.verified.length:'')+'. Вставка — в видимую область текущего листа.')};
 function pasteSelectedInk(sel,duplicate=false){
  const p=curPage();if(!p||!sel||drawing||!Object.values(displayInk).every(Boolean))return;
  const plan=selectionPastePlan(sel,p,pageSize(p),duplicate?null:visibleInkViewport(p),duplicate);
  if(plan.error){status(({clipboard:'Слишком большой или пустой фрагмент.',objects:'Достигнут предел объектов на листе.',page:'Лист перегружен. Вставьте на новую страницу.',size:'Фрагмент не помещается. Расширьте лист.',overlap:'Нет места для смещения копии. Расширьте лист.'})[plan.error]);return}
  const before=snapshot(),copy=translateSelection(sel,...plan.offset,true);
- p.strokes=[...p.strokes,...copy.strokes];p.objects=[...objects(p),...copy.objs];inkSelection=copy;pushHistory(before);changed();refreshSelection();draw();status(duplicate?'Выделение продублировано.':'Копия вставлена.');
+ const captured=duplicate?{...sel,verified:captureVerifiedClipboard(p,sel)}:sel;
+ const verified=planVerifiedPaste(p,captured,copy,uid);
+ if(verified.error){status('Проверенный текст не помещается или повреждён. Вставьте меньший фрагмент на другой лист. Ничего не изменено.');return}
+ p.strokes=verified.strokes;if(verified.typesetBlocks!==undefined)p.typesetBlocks=verified.typesetBlocks;
+ p.objects=[...objects(p),...copy.objs];inkSelection=copy;pushHistory(before);changed();refreshSelection();draw();status((duplicate?'Выделение продублировано.':'Копия вставлена.')+(verified.verifiedCount?' Проверенных фрагментов: '+verified.verifiedCount+'.':''));
 }
 $('pasteInk').onclick=()=>pasteSelectedInk(inkClipboard);
 $('duplicateInk').onclick=()=>pasteSelectedInk(inkSelection,true);
