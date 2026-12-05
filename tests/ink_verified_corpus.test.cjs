@@ -88,13 +88,13 @@ corpusBudgetRegression(historySource).catch(e=>{console.error(e);process.exitCod
 
 function visualInkExportRegression(source){
  const a=source.indexOf('// BEGIN VISUAL INK EXPORT'),b=source.indexOf('// END VISUAL INK EXPORT');
- const api=Function(source.slice(a,b)+';return {visualInkSize,visualInkEntries}')();
+ const api=Function('TextEncoder',source.slice(a,b)+';return {visualInkSize,visualInkEntries}')(TextEncoder);
  const png=Uint8Array.from([137,80,78,71,13,10,26,10]);let n=0;
  const check=(v)=>{if(!v)throw Error('Visual ink export invariant');n++};
  for(let i=0;i<2000;i++){
   const row={id:'id'+i,width:8+i*12,height:8+(i%200)*2,text:'Учебная строка '+i,language:'ru',writer_id:'w',style:'ordinary',strokes:[[[4,4,0]]]};
   const before=JSON.stringify(row),s=api.visualInkSize(row),entries=api.visualInkEntries([row],()=>png),m=JSON.parse(entries[1][1]);
-  check(s.width<=2048&&s.height<=256&&s.width>0&&s.height>0);check(m.reference===row.text&&m.image===entries[0][0]&&m.kind==='rendered_human_ink');check(JSON.stringify(row)===before);
+  check(s.width<=2048&&s.height<=256&&s.width>0&&s.height>0);check(m.reference===row.text&&m.image===entries[0][0]&&m.kind==='rendered_human_ink');check(JSON.stringify(row)===before);check(JSON.parse(entries[2][1]).id===m.id&&JSON.parse(entries[2][1]).text===m.reference);
  }
  const row={id:'a',width:20,height:30,text:'hello',language:'en',writer_id:'w',style:'fast'};
  for(const rows of [[],[row,row],[{...row,id:'../unsafe'}],[{...row,width:Infinity}],Array(101).fill(row)]){let rejected=false;try{api.visualInkEntries(rows,()=>png)}catch{rejected=true}check(rejected)}
