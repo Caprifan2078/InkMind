@@ -74,18 +74,39 @@ def tensors(rows):
 def gradients(x):
     return x[:,:,:,1:]-x[:,:,:,:-1],x[:,:,1:,:]-x[:,:,:-1,:]
 
-def lossfn(p,y):
+def local_dark_contrast(x):
+    background=F.avg_pool2d(F.pad(x,(7,7,7,7),mode="reflect"),15,stride=1)
+    return (background-x).clamp_min(0)
+
+def stroke_metrics(p,y):
+    # Proxy masks from local contrast, not human-labelled ink segmentation.
+    a,b=local_dark_contrast(p),local_dark_contrast(y)
+    predicted=a>=.07;reference=b>=.07
+    tp=int((predicted&reference).sum());fp=int((predicted&~reference).sum())
+    fn=int((~predicted&reference).sum())
+    return {"stroke_proxy_f1":2*tp/max(1,2*tp+fp+fn),
+            "stroke_proxy_recall":tp/max(1,tp+fn),
+            "stroke_proxy_precision":tp/max(1,tp+fp),
+            "local_contrast_mae":float((a-b).abs().mean())}
+
+def lossfn(p,y,stroke_aware=False):
     # Penalize washed-out strokes and lost edges, not just average brightness.
     weight=1+2*(1-y)
     grad=sum(F.l1_loss(a,b) for a,b in zip(gradients(p),gradients(y)))
-    return (weight*(p-y).abs()).mean()+.25*grad
+    pixel=(weight*(p-y).abs()).mean()
+    if not stroke_aware:return pixel+.25*grad
+    contrast,reference=local_dark_contrast(p),local_dark_contrast(y)
+    # Weight deviations near ink while retaining a background penalty.
+    contrast_loss=((1+4*reference)*(contrast-reference).abs()).mean()
+    return pixel+.75*grad+1.5*contrast_loss
 
 def measure(p,y):
     return {"mae":float((p-y).abs().mean()),
             "dark_weighted_mae":float(((1+2*(1-y))*(p-y).abs()).sum()/(1+2*(1-y)).sum()),
-            "gradient_mae":float(sum(F.l1_loss(a,b) for a,b in zip(gradients(p),gradients(y)))/2)}
+            "gradient_mae":float(sum(F.l1_loss(a,b) for a,b in zip(gradients(p),gradients(y)))/2),
+            **stroke_metrics(p,y)}
 
-def fit(train,test,seed):
+def fit(train,test,seed,stroke_aware=False):
     torch.manual_seed(seed)
     x,y=tensors(train);tx,ty=tensors(test)
     model=Normalizer();opt=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.0001)
@@ -94,7 +115,7 @@ def fit(train,test,seed):
     for _ in range(EPOCHS):
         for idx in torch.randperm(len(x),generator=rng).split(16):
             opt.zero_grad()
-            loss=lossfn(model(x[idx]),y[idx])
+            loss=lossfn(model(x[idx]),y[idx],stroke_aware)
             if not torch.isfinite(loss):raise RuntimeError("Nonfinite training loss")
             loss.backward();torch.nn.utils.clip_grad_norm_(model.parameters(),1.);opt.step();steps+=1
     model.eval()
@@ -141,7 +162,18 @@ def selftest():
     assert model.net[-1].weight.grad.abs().sum()>0
     metrics=fit(rows[:12],rows[12:16],4103)
     assert metrics["optimizer_steps"]==EPOCHS and all(np.isfinite(v) for k in ("raw","clahe","cnn") for v in metrics[k].values())
-    print("PASS: bounded aligned patches, blank and invalid overlap guards, real CNN gradients and optimizer steps")
+    # A perfect reconstruction scores better than an erased or invented stroke.
+    ref=torch.ones(1,1,64,64);ref[:,:,16:48,31:33]=.1
+    blank=torch.ones_like(ref);invented=ref.clone();invented[:,:,16:48,10:12]=.1
+    good=stroke_metrics(ref,ref);lost=stroke_metrics(blank,ref);extra=stroke_metrics(invented,ref)
+    assert good["stroke_proxy_f1"]==1 and good["local_contrast_mae"]==0
+    assert lost["stroke_proxy_recall"]==0 and lost["stroke_proxy_f1"]==0
+    assert extra["stroke_proxy_precision"]<1 and extra["stroke_proxy_recall"]==1
+    assert lossfn(blank,ref,True)>lossfn(ref,ref,True)
+    enhanced=fit(rows[:12],rows[12:16],4103,stroke_aware=True)
+    assert enhanced["optimizer_steps"]==metrics["optimizer_steps"]
+    assert enhanced["raw"]==metrics["raw"] and enhanced["clahe"]==metrics["clahe"]
+    print("PASS: paired patch guards, real CNN training, stroke loss and erased/invented ink proxy checks")
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -156,9 +188,14 @@ def main():
     folds=[]
     for i,test in enumerate(docs):
         train=[p for j,d in enumerate(docs) if j!=i for p in d]
-        folds.append(fit(train,test,4103+i))
-    means={k:{m:float(np.mean([f[k][m] for f in folds])) for m in folds[0][k]} for k in ("raw","clahe","cnn")}
-    report={"scope":"Exploratory paired-photograph normalization, fixed reference capture, leave-one-document-out, not independent writers or OCR accuracy. No deployment.",
+        baseline=fit(train,test,4103+i)
+        enhanced=fit(train,test,4103+i,stroke_aware=True)
+        for key in ("train_patches","test_patches","optimizer_steps","parameters","raw","clahe"):
+            assert baseline[key]==enhanced[key],key
+        baseline["stroke_cnn"]=enhanced["cnn"]
+        folds.append(baseline)
+    means={k:{m:float(np.mean([f[k][m] for f in folds])) for m in folds[0][k]} for k in ("raw","clahe","cnn","stroke_cnn")}
+    report={"scope":"Matched-budget baseline and stroke-aware CNN comparison, previously inspected four-document corpus. Local contrast masks are proxies, not verified ink. No OCR accuracy or deployment.",
             "integrity":integrity,"folds":folds,"document_macro_average":means}
     a.output.write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
     print("HWR200_PAIRED_CNN",json.dumps(report,allow_nan=False))
