@@ -53,6 +53,7 @@ def selftest():
         report=dict(automatic_deployment=False,geometry_integrity={"retained":3},**{engine:{**result,"latency":{"p50_ms":1,"p95_ms":2}}},digital_mlkit=copy.deepcopy(result))
         if engine=="visual_rapidocr":report["model"]={"repo":"metrika-labs/PP-OCRv6_tiny_rec_cyrillic_onnx","revision":"97605e1c5693397348c36071659e3ff30adb276f","sha256":"d804d23767efd82e188f591d77589d213d102a759785436c89ae6afb88721d05","license":"Apache-2.0"}
         assert verify(report)==3
+    report=dict(automatic_deployment=False,geometry_integrity={"retained":3},visual_paddle={**result,"latency":{"p50_ms":1,"p95_ms":2}},digital_mlkit=copy.deepcopy(result))
     for mutate in (
         lambda r:r.update(automatic_deployment=True),
         lambda r:r["geometry_integrity"].update(retained=4),
@@ -68,7 +69,12 @@ def selftest():
         try:verify(bad)
         except ValueError:pass
         else:raise AssertionError("Invalid evidence accepted")
-    print("PASS: visual inference evidence and 8 negative cases")
+    rapid=dict(automatic_deployment=False,geometry_integrity={"retained":3},visual_rapidocr={**result,"latency":{"p50_ms":1,"p95_ms":2}},digital_mlkit=copy.deepcopy(result),model={"repo":"metrika-labs/PP-OCRv6_tiny_rec_cyrillic_onnx","revision":"97605e1c5693397348c36071659e3ff30adb276f","sha256":"d804d23767efd82e188f591d77589d213d102a759785436c89ae6afb88721d05","license":"Apache-2.0"})
+    bad=copy.deepcopy(rapid);bad["model"]["sha256"]="0"*64
+    try:verify(bad,"visual_rapidocr")
+    except ValueError:pass
+    else:raise AssertionError("Unpinned model accepted")
+    print("PASS: visual inference evidence, paired records, 8 negative cases and model provenance guard")
 
 if __name__=="__main__":
     import argparse
