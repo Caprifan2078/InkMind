@@ -763,7 +763,7 @@ function inkReviewAlign(a,b){
 }
 function inkCriticalSignature(text){
  const raw=String(text).normalize('NFC').toLowerCase().replace(/’/g,"'").replace(/−/g,'-');
- const numbers=Array.from(raw.matchAll(/(?<![\p{L}\p{N}_])[-+]?\d+(?:[.,:/-]\d+)*(?:\s?%)?/gu),m=>m[0].replace(/\s+/g,''));
+ const numbers=Array.from(raw.matchAll(/[-+]?\p{Nd}+(?:[.,:/-]\p{Nd}+)*(?:\s?%)?|[₀₁₂₃₄₅₆₇₈₉]+/gu),m=>m[0].replace(/\s+/g,''));
  const relations=raw.match(/<=|>=|!=|==|[<>≤≥≠=±]/g)||[];
  const negations=(raw.match(/[\p{L}]+(?:'[\p{L}]+)?/gu)||[]).filter(w=>['не','нет','ни','нельзя','никогда','без','запрещено','отсутствует','кроме','no','not','never','none','nothing','neither','nor','without','cannot','except'].includes(w)||w.endsWith("n't"));
  // Explicit mathematical notation, exponents, currencies and temperature units.
