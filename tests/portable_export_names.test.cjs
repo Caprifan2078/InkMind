@@ -34,7 +34,7 @@ function exportFixture(mode='normal',android=true){
  const api=Function('native','FileReader','window','status','setTimeout','clearTimeout','el','URL',s.slice(start,end)+';return download')(()=>android,Reader,window,m=>messages.push(m),(f,ms)=>{assert.equal(ms,30000);timers.set(++seq,f);return seq},id=>timers.delete(id),()=>({click(){if(mode==='click')throw Error('click')}}),{createObjectURL:()=>'blob:fixture',revokeObjectURL:u=>revoked.push(u)});
  return {api,readers,timers,messages,saved,revoked,expire(){for(const [id,f] of [...timers]){timers.delete(id);f()}}};
 }
-const exportBlob={type:'text/plain'};
+const exportBlob={type:'text/plain',size:1};
 for(let i=0;i<600;i++){
  const mode=['normal','bridge','read','constructor','normal','normal'][i%6],f=exportFixture(mode);
  const accepted=f.api(exportBlob,'x');
@@ -55,3 +55,20 @@ const abortedExport=exportFixture();abortedExport.api(exportBlob,'abort');aborte
 const failedBrowserExport=exportFixture('click',false);assert.equal(failedBrowserExport.api(exportBlob,'x'),false);assert.equal(failedBrowserExport.revoked.length,1);
 const browserExport=exportFixture('normal',false);assert.equal(browserExport.api(exportBlob,'x'),true);browserExport.expire();assert.equal(browserExport.revoked.length,1);
 console.log('PASS: 600 export preparation scenarios, malformed payload, abort and browser URL cleanup');
+
+const nativeExportSource=fs.readFileSync('app/src/main/java/org/inkmind/app/ExportPayload.java','utf8');
+assert.equal(Number(nativeExportSource.match(/MAX_ENCODED\s*=\s*([\d_]+)/)[1].replace(/_/g,'')),140000000);
+for(let i=0;i<1000;i++){
+ const size=105000000+i-500,f=exportFixture();
+ assert.equal(f.api({size,type:'text/plain'},'large'),size<=105000000);
+ assert.equal(f.readers.length,size<=105000000?1:0);
+}
+for(const [size,payload,ok] of [[0,'',true],[1,'QQ==',true],[2,'QUE=',true],[3,'QUFB',true],[4,'QUFBQQ==',true],[1,'QUFB',false],[2,'QQ==',false],[1,'A===',false],[3,'QQ==',false],[4,'QUFB',false],[1,'',false],[0,'QQ==',false],[-1,'',false],[NaN,'',false]]){
+ const f=exportFixture(),started=f.api({size,type:'text/plain'},'payload');
+ if(started){const reader=f.readers[0];reader.result='data:text/plain;base64,'+payload;reader.onload()}
+ assert.equal(f.saved.length,ok?1:0);
+}
+const largeBrowserExport=exportFixture('normal',false);
+assert.equal(largeBrowserExport.api({size:200000000,type:'text/plain'},'large'),true);
+largeBrowserExport.expire();
+console.log('PASS: 1000 Android export size boundaries, exact payload length and padding, browser export unchanged');
