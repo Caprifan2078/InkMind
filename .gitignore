@@ -4,3 +4,7 @@ local.properties
 .idea/
 *.iml
 __pycache__/
+
+# Private handwriting exports; never commit personal training samples.
+/private-ink/
+/merged-private.jsonl
