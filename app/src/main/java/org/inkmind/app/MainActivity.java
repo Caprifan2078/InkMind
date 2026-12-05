@@ -97,6 +97,30 @@ public class MainActivity extends Activity {
                 callback("inkModelPrepareResult", ok, result.toString());
             } catch (JSONException e) { callback("inkModelPrepareResult", false, "{}"); }
         }
+        
+        // Explicit user actions only. Bound the text passed through Binder.
+        @JavascriptInterface public void textAction(String text, boolean share) {
+            if(text==null||text.trim().isEmpty()||text.length()>200000){
+                callback("inkTextActionResult",false,"Выберите текст до 200 000 символов.");
+                return;
+            }
+            runOnUiThread(()->{
+                if(isFinishing()||isDestroyed())return;
+                try{
+                    if(share){
+                        Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,text);
+                        startActivity(Intent.createChooser(send,"Поделиться текстом"));
+                        callback("inkTextActionResult",true,"Открыто меню отправки.");
+                    }else{
+                        android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+                        if(clipboard==null)throw new IllegalStateException("Буфер обмена недоступен");
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("InkMind",text));
+                        callback("inkTextActionResult",true,"Текст скопирован.");
+                    }
+                }catch(Exception e){callback("inkTextActionResult",false,"Не удалось выполнить действие. Попробуйте меньший фрагмент.");}
+            });
+        }
+
         @JavascriptInterface public void prepareModel(String requestId, String lang) {
             try {
                 DigitalInkRecognitionModel m = model(lang);
