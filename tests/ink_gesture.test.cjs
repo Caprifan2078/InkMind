@@ -17,6 +17,15 @@ function run(source){
  penOnly=true;a=e(5,10,10);g.down(a);check(a.stopped,'Pen-only touch cannot pan');g.up(a);penOnly=false;
  hand=true;a=e(6,10,10,'mouse');g.down(a);check(a.stopped,'Hand mouse not working');g.clear();hand=false;
  replay=true;a=e(7,10,10);g.down(a);check(!a.stopped,'Audio replay blocked');g.up(a);replay=false;
- return {cases:10};
+ // A resting touch before the stylus must not steal pen input.
+ penOnly=true;g.clear();box.scrollLeft=100;g.down(e(8,10,10));
+ let pen=e(9,20,20,'pen');g.down(pen);check(!pen.stopped,'Resting palm blocked pen-only stylus');
+ let palmMove=e(8,30,30);g.move(palmMove);check(!palmMove.stopped&&box.scrollLeft===100,'Old palm continued navigation');
+ ink={pointerType:'pen'};let palm=e(10,40,40);g.down(palm);check(palm.stopped,'Second palm interrupted active pen');ink=null;
+ g.up(e(8,30,30));g.up(pen);g.clear();
+ g.down(e(11,10,10));g.down(e(12,50,10));pen=e(13,20,20,'pen');g.down(pen);check(pen.stopped,'Intentional two-finger pinch was interrupted');
+ g.clear();hand=true;g.down(e(14,10,10));pen=e(15,20,20,'pen');g.down(pen);check(pen.stopped,'Explicit hand mode was interrupted');
+ g.clear();hand=false;penOnly=false;
+ return {cases:15};
 }
 console.log('Gesture regression passed',run(html.slice(html.indexOf('function anchoredScroll('),html.indexOf('if(canvas.addEventListener)',html.indexOf('function anchoredScroll(')))));
