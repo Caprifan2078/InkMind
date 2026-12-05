@@ -1,0 +1,58 @@
+name: InkMind multi-engine fusion research
+on:
+  pull_request:
+    paths: ['tests/ink_ensemble_research.cjs', '.github/workflows/ink-ensemble-research.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Skvayzer/russian_handwritings_tracked
+          ref: c6629026b1fdef51fd08e3d2fddffd82f97e60a5
+          path: _tracked_words
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ink-benchmark-results
+          path: baseline
+          run-id: 47346231284
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: InkMind-PARSeq-Russian-AB
+          path: raster
+          run-id: 47426527822
+          github-token: ${{ github.token }}
+      - name: Verify decision logic
+        run: node tests/ink_ensemble_research.cjs --selftest
+      - name: Rebuild and deduplicate matching human corpus
+        run: |
+          mkdir -p tests/corpus
+          python3 tests/import_tracked_words.py _tracked_words tests/corpus/russian-ink.jsonl
+          PYTHONPATH=tests python3 - <<'PY'
+          import json
+          from ink_benchmark import load
+          from ink_training_integrity import deduplicate
+          rows=[r for r in load('tests/corpus/russian-ink.jsonl').values() if r['kind']=='human' and r.get('language','ru')=='ru']
+          rows,report=deduplicate(rows)
+          assert len(rows)==318,report
+          with open('unique.jsonl','w',encoding='utf-8') as f:
+              for row in rows:f.write(json.dumps(row,ensure_ascii=False)+'\n')
+          print(report)
+          PY
+      - name: Learn safe fusion policy on validation only and evaluate held-out groups
+        run: node tests/ink_ensemble_research.cjs unique.jsonl baseline/predictions.jsonl raster/parseq-russian-report.json ensemble-report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ink-ensemble-report
+          path: ensemble-report.json
+          if-no-files-found: error
