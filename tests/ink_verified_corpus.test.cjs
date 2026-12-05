@@ -54,3 +54,34 @@ for(const [alternatives,expected] of [[[], 'мама'],[[null],'мама'],[[['w
  if(qualityApi.historyPrediction(h)!==expected)throw Error('Incorrect source prediction');
 }
 console.log('PASS: malformed labels and raw evidence fallback; legitimate missing lines preserved');
+
+function corpusBudgetRegression(source){
+ const range=(a,b)=>{const x=source.indexOf(a),y=source.indexOf(b,x+a.length);if(x<0||y<0)throw Error('Missing production code '+a);return source.slice(x,y)};
+ const {CorpusCore,segmentInk}=Function('performance',range('function inkBounds(s)','// Deliberately conservative:')+range('const QualityCore=(()=>{','// Evaluate only an actual stored recognizer result')+range('const CorpusCore=(()=>{',"$('corpusBenchmark').onclick=")+';return {CorpusCore,segmentInk}')({now:()=>1});
+ let n=0;
+ for(let i=0;i<1000;i++){
+  const count=[0,1,599,600,601,1000,1200,5][i%8],mode=['page','lines','careful'][i%3];
+  const sample={id:'x',language:'ru',reference:'слово',width:50,strokes:Array.from({length:count},(_,j)=>({tool:'pen',points:[[1,j*50,j*2],[4,j*50+10,j*2+1]]}))};
+  const expected=count===0?'no_lines':mode!=='page'&&count>600?'line_budget':null;
+  const batch=CorpusCore.makeBatch(sample,mode,segmentInk,()=>{},()=>{},600),record=CorpusCore.result(sample,mode,batch);
+  if(batch.preflightError!==expected)throw Error('Wrong preflight outcome '+count+' '+mode);
+  if(expected&&(batch.total!==0||record.status!=='failed'||record.failureReason!==expected||record.metrics.CER!==1||record.metrics.WER!==1))throw Error('Rejected sample missing from error metrics');
+  if(!expected&&batch.total<1)throw Error('Valid sample lost');
+  n++;
+ }
+ // Execute the real button handler with a mocked modal, bridge and scheduler.
+ const handler=range("$('corpusBenchmark').onclick=",'// END CORPUS MODULES');
+ const nodes={},buttons={},timers=[],downloads=[];
+ const el=(tag,t)=>({tag,t,value:'',files:[],append(){},replaceChildren(){}});
+ const $=id=>nodes[id]??(nodes[id]={addEventListener(){}});
+ let file,log,mode,starts=0;
+ const trackedEl=(tag,t)=>{const node=el(tag,t);if(tag==='input')file=node;if(tag==='select')mode=node;if(tag==='p'&&!log)log=node;return node};
+ const btn=(name,onclick)=>buttons[name]={onclick,disabled:false};
+ const segment=(strokes,m,w)=>segmentInk(strokes,m,w);
+ Function('$','native','el','btn','CorpusCore','segmentInk','ask','Option','INK_BATCH_LIMITS','prepareRecognitionModel','recognitionButtons','setTimeout','download','Blob','let batch=null;'+handler)($,()=>true,trackedEl,btn,CorpusCore,segment,()=>{},function(){},{lines:600},()=>{starts++},()=>{},fn=>timers.push(fn),blob=>downloads.push(blob),function(parts){this.parts=parts});
+ nodes.corpusBenchmark.onclick();
+ const sample={id:'over-budget',language:'ru',reference:'слово',width:50,strokes:Array.from({length:601},(_,j)=>[[1,j*50,j*2],[4,j*50+10,j*2+1]])};
+ file.files=[{size:100,text:async()=>JSON.stringify(sample)}];mode.value='lines';
+ return file.onchange().then(()=>{buttons['Начать пакетный тест'].onclick();while(timers.length)timers.shift()();buttons['Скачать результаты JSONL'].onclick();if(starts!==0||downloads.length!==1)throw Error('Rejected sample reached SDK or was not exported');const record=JSON.parse(downloads[0].parts[0]);if(record.failureReason!=='line_budget'||record.status!=='failed'||record.metrics.WER!==1)throw Error('Rejected sample accounting failed');console.log('PASS: '+n+' segmentation budget scenarios and mocked SDK bypass');});
+}
+corpusBudgetRegression(historySource).catch(e=>{console.error(e);process.exitCode=1;});
