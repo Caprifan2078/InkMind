@@ -53,6 +53,11 @@ assert.deepEqual(pairs('пять 2024','пять 2025'),[]);
 assert.deepEqual(pairs('мама','Мама'),[]);
 assert.deepEqual(pairs('мама','мама дома'),[]);
 assert.deepEqual(pairs('мама мама','рама дама'),[]);
+for(const [raw,accepted] of [['мама мама','мама рама'],['Мама мама','Рама мама'],['mother-in-law','mather-in-law'],['some_word','same_word'],['мама\nмама дома','рама\nмама'],["they're","their're"]]){
+ assert.deepEqual(pairs(raw,accepted),[],'unsafe learned correction: '+raw);
+}
+assert.deepEqual(pairs('мама мама','рама рама'),[['мама','рама']]);
+
 assert.deepEqual(pairs('mama','мама'),[]);
 assert.deepEqual(pairs('мама','университет'),[]);
 assert.deepEqual(pairs('мама\nдома','рама'),[]);

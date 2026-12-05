@@ -668,16 +668,17 @@ function correctText(raw,rules){let text=raw;const ordered=rules.slice().sort((a
 function learnedInkPairs(raw,accepted){
  const a=String(raw).split('\n'),b=String(accepted).split('\n');
  if(a.length!==b.length)return [];
- const words=t=>t.match(/[\p{L}\p{M}\p{N}]+/gu)||[];
+ const words=t=>t.match(/[\p{L}\p{M}\p{N}_]+(?:['’\-][\p{L}\p{M}\p{N}_]+)*/gu)||[];
  const valid=t=>/^[а-яё]{4,40}$/iu.test(t)||/^[a-z]{4,40}$/i.test(t);
  const close=(x,y)=>{if(Math.abs(x.length-y.length)>2)return false;let prev=Array.from({length:y.length+1},(_,i)=>i);for(let i=1;i<=x.length;i++){let cur=[i];for(let j=1;j<=y.length;j++)cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(x[i-1]===y[j-1]?0:1));prev=cur}return prev[y.length]<=2};
- const candidates=new Map(),conflicts=new Set();
- for(let i=0;i<a.length;i++){let from=words(a[i]),to=words(b[i]);if(from.length!==to.length)continue;for(let j=0;j<from.length;j++){
-  const x=from[j],y=to[j];
+ const candidates=new Map(),observed=new Map(),conflicts=new Set();
+ for(let i=0;i<a.length;i++){let from=words(a[i]),to=words(b[i]);if(from.length!==to.length){for(const x of from)conflicts.add(x.toLowerCase());continue;}for(let j=0;j<from.length;j++){
+  const x=from[j],y=to[j],key=x.toLowerCase(),target=y.toLowerCase();
+  if(observed.has(key)&&observed.get(key)!==target)conflicts.add(key);else observed.set(key,target);
   if(x===y||x.toLowerCase()===y.toLowerCase()||!valid(x)||!valid(y)||(/[а-яё]/iu.test(x)!==/[а-яё]/iu.test(y))||!close(x.toLowerCase(),y.toLowerCase()))continue;
-  if(candidates.has(x)&&candidates.get(x)!==y)conflicts.add(x);else candidates.set(x,y);
+  if(candidates.has(x)&&candidates.get(x)!==y)conflicts.add(key);else candidates.set(x,y);
  }}
- return [...candidates].filter(([x])=>!conflicts.has(x)).slice(0,30)
+ return [...candidates].filter(([x])=>!conflicts.has(x.toLowerCase())).slice(0,30)
 }
 const commonRules={ru:[['здраствуйте','здравствуйте'],['извените','извините'],['пожалуста','пожалуйста'],['учавствовать','участвовать'],['агенство','агентство'],['расчётт','расчёт'],['будующий','будущий'],['следущий','следующий'],['следущая','следующая'],['превет','привет'],['эканомика','экономика'],['сегодя','сегодня'],['проблемма','проблема'],['ситуацыя','ситуация'],['теретория','территория'],['интирес','интерес']],en:[['teh','the'],['recieve','receive'],['seperate','separate'],['definately','definitely'],['occured','occurred'],['acheive','achieve'],['adress','address'],['wierd','weird'],['becuase','because'],['thier','their'],['tommorow','tomorrow'],['sucess','success'],['enviroment','environment'],['neccessary','necessary'],['goverment','government'],['relevent','relevant']]};
 function dictionaryRules(lang,personal=true,common=false){let base=common?(commonRules[lang.toLowerCase().split('-')[0]]||[]):[];return [...new Map([...base,...(personal?parseDictionary(typeof state?.dictionary==='string'?state.dictionary:''):[])])]}
