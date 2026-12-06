@@ -89,6 +89,25 @@ assert.ok(!remainingLearning.some(([x])=>x===learningConflict[30].raw));
 assert.ok(source.includes('edited:!!f.area.dataset.edited})),known,1000-existing.length)'));
 console.log('PASS: 1000 correction capacity scenarios and conflict preservation');
 
+const foldedCases=[
+ ['Мама','Рама','мама','дама'],
+ ['мама','рама','МАМА','ДАМА'],
+ ['МАМА','РАМА','Мама','Рама'],
+ ['cafe','case','CAFE','CAVE'],
+ ['cafe','case','Cafe','Case']
+];
+for(const [raw,accepted,existing,target] of foldedCases){
+ assert.deepEqual(JSON.parse(JSON.stringify(api.learnedInkBatchPairs([{raw,accepted,edited:true}],new Map([[existing,target]])))),[]);
+}
+for(let i=0;i<1000;i++){
+ const records=learningRecords(40),known=new Map(records.slice(0,10).map(r=>[r.raw.toUpperCase(),r.accepted.toUpperCase()]));
+ const input=records.map((r,j)=>j%2?{raw:r.raw[0].toUpperCase()+r.raw.slice(1),accepted:r.accepted[0].toUpperCase()+r.accepted.slice(1),edited:true}:r);
+ const got=JSON.parse(JSON.stringify(api.learnedInkBatchPairs(input,known,30)));
+ assert.deepEqual(got,input.slice(10).map(r=>[r.raw,r.accepted]));
+}
+console.log('PASS: 1005 existing dictionary case-variant scenarios');
+
+
 
 
 assert.deepEqual(pairs('mama','мама'),[]);
