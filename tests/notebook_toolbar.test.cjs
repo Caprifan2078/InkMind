@@ -468,3 +468,18 @@ function candidateEvidenceRegression(source){
  console.log('PASS: 2000 candidate evidence cases, duplicates, failed passes, primary preservation and no false confidence');
 }
 candidateEvidenceRegression(html);
+
+
+function responsiveToolbarOverflowRegression(source){
+ const start=source.indexOf('.inktools{top:56px}');
+ const end=source.indexOf('/* Book:',start);
+ assert.ok(start>=0&&end>start);
+ const mobile=source.slice(start,end);
+ assert.ok(mobile.includes('#tools{max-width:100%;min-width:0;overflow-x:auto'));
+ assert.ok(mobile.includes('#tools button{min-height:42px;padding:7px 9px;flex:0 0 auto}'));
+ assert.ok(mobile.includes('.worktabs{width:100%;max-width:100%;overflow-x:auto'));
+ assert.ok(mobile.includes('.worktabs button{white-space:nowrap;flex:0 0 auto}'));
+ assert.ok(source.includes('role="toolbar" aria-label="Инструменты рукописи"'));
+ console.log('PASS: mobile work tabs and ink tools keep full labels, scroll horizontally, and expose toolbar semantics');
+}
+responsiveToolbarOverflowRegression(html);
