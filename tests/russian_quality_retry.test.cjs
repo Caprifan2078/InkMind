@@ -36,3 +36,19 @@ function run(html){
  return {cases:14,bridgeChecks:4008};
 }
 console.log('Russian quality retry regression passed',run(html));
+
+function callbackRegression(html){
+ const a=html.indexOf('window.inkRecognitionV2Result=(ok,msg)=>'),b=html.indexOf("\n$('model').onclick=",a);
+ const helpers=html.slice(html.indexOf('function mergeInkCandidates('),html.indexOf('function retryInkWithoutContext('))+html.slice(html.indexOf('// BEGIN ADAPTIVE INK'),html.indexOf('// END ADAPTIVE INK'));
+ const make=Function('window',helpers+';let batch,recognitionTarget,recognitionTimer=0,nexts=0,done=null,cleared=0;function clearTimeout(){cleared++}function recognitionButtons(){}function status(){}function showReview(x){done=x}function nextRecognition(){nexts++}function chooseInkRetry(){return null}'+html.slice(a,b)+';return {set(x){batch=x;recognitionTarget="42"},get(){return {batch,nexts,done,cleared}}}');
+ let checks=0;const eq=(x,y)=>{if(x!==y)throw Error(JSON.stringify({actual:x,expected:y}));checks++};
+ for(let i=0;i<1000;i++){
+  const w={},api=make(w),line={candidates:['сохранено'],firstCandidates:['сохранено'],inkPasses:[['сохранено']],retryWithoutContext:true},later={},batch={items:[{lines:[line,later]}],index:0,line:0,completed:0,mode:'careful',lang:'ru'};
+  api.set(batch);w.inkRecognitionV2Result(false,'null');w.inkRecognitionV2Result(false,'{}');w.inkRecognitionV2Result(false,'{"id":"41"}');eq(api.get().cleared,0);
+  w.inkRecognitionV2Result(false,JSON.stringify({id:'42',error:'Движок занят: предыдущий запрос ещё выполняется.'}));
+  const r=api.get();eq(r.batch,null);eq(r.nexts,0);eq(r.done,batch);eq(line.candidates.join(','),'сохранено');eq(line.consensus.emptyPasses,1);eq(later.error.startsWith('Движок занят:'),true);
+  w.inkRecognitionV2Result(true,'{"id":"42","candidates":["late"]}');eq(api.get().cleared,1);eq(line.candidates[0],'сохранено');
+ }
+ return checks;
+}
+console.log('PASS: '+callbackRegression(html)+' recognition callback checks');
