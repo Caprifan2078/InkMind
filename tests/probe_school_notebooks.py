@@ -3,6 +3,7 @@ import argparse
 import collections
 import hashlib
 import json
+import math
 import re
 import unicodedata
 from pathlib import Path
@@ -11,6 +12,29 @@ REVISION = 'a10cd26104f054dc116a9dbc4a29c34b494eb9ae'
 SHA256 = '5f79f099af410328ce563a424faac3c69170fcd42f89d9d0c65f02a3ffc46018'
 SIZE = 14388781
 URL = f'https://huggingface.co/datasets/ai-forever/school_notebooks_RU/resolve/{REVISION}/annotations_test.json'
+
+
+def polygon_status(segmentation, image):
+    """Check finite, nondegenerate polygon coordinates; never return geometry."""
+    if segmentation is None:
+        return 'missing'
+    if not isinstance(segmentation, list) or not segmentation:
+        return 'invalid'
+    polygons = segmentation if isinstance(segmentation[0], list) else [segmentation]
+    width, height = image.get('width'), image.get('height')
+    def number(x):
+        return type(x) in (int, float) and abs(x) <= 1e9 and math.isfinite(x)
+    dimensions_known = number(width) and number(height) and width > 0 and height > 0
+    outside = False
+    for polygon in polygons:
+        if not isinstance(polygon, list) or len(polygon) < 6 or len(polygon) % 2 or not all(number(x) for x in polygon):
+            return 'invalid'
+        points = list(zip(polygon[::2], polygon[1::2]))
+        area = abs(sum(x*y2-x2*y for (x,y),(x2,y2) in zip(points, points[1:]+points[:1])))
+        if len(set(points)) < 3 or area <= 0:
+            return 'degenerate'
+        outside |= any(x < 0 or y < 0 or (dimensions_known and (x > width or y > height)) for x,y in points)
+    return 'outside' if outside else 'valid' if dimensions_known else 'valid_dimensions_unknown'
 
 
 def audit(data):
@@ -29,6 +53,8 @@ def audit(data):
     image_ids, cat_ids = index(images), index(cats)
     pages = collections.defaultdict(list)
     stats = collections.Counter()
+    geometry = collections.Counter()
+    category_counts = collections.defaultdict(collections.Counter)
     # The publisher requires image_id and category_id, not a polygon id.
     # Preserve every annotation row; never silently collapse duplicate IDs.
     seen_ann_ids = set()
@@ -58,6 +84,9 @@ def audit(data):
         if not re.search(r'[а-яё]', text):
             stats['without_russian_letters'] += 1
             continue
+        shape = polygon_status(ann.get('segmentation'), image_ids[ann['image_id']])
+        geometry[shape] += 1
+        category_counts[ann['category_id']][shape] += 1
         pages[ann['image_id']].append(text)
         stats['russian_text_annotations'] += 1
         stats['russian_text_characters'] += len(text)
@@ -72,6 +101,8 @@ def audit(data):
                 repeated_texts_across_pages=sum(len(p) > 1 for p in groups.values()),
                 repeated_five_word_texts_across_pages=len(long_groups),
                 pages_affected_by_five_word_repeats=len(set().union(*long_groups)) if long_groups else 0,
+                russian_text_polygon_status=dict(geometry),
+                russian_text_geometry_by_category={str(k): dict(v) for k,v in sorted(category_counts.items())},
                 writer_independence='unknown; page IDs are not writer IDs',
                 scope='Metadata only; no OCR, model training, image deduplication or independence claim')
 
@@ -131,6 +162,21 @@ def selftest():
         assert r['annotations'] == n and r['counts']['russian_text_annotations'] == n
         assert r['counts'].get('repeated_annotation_id', 0) == n - 1
     print('PASS: 200 repeated polygon ID scenarios; all annotation rows preserved')
+    valid = [0,0,10,0,10,10,0,10]
+    img = dict(width=10, height=10)
+    assert polygon_status(valid, img) == 'valid'
+    assert polygon_status([valid], img) == 'valid'
+    assert polygon_status(valid, {}) == 'valid_dimensions_unknown'
+    assert polygon_status(None, img) == 'missing'
+    assert polygon_status([0,0,1,1,2,2], img) == 'degenerate'
+    assert polygon_status([0,0,11,0,0,10], img) == 'outside'
+    for bad in ([], {}, [0,0,1,2,3], [0,0,1,2,float('nan'),0], [0,0,True,2,3,4], [valid, []], [0,0,10**500,0,0,1]):
+        assert polygon_status(bad, img) == 'invalid'
+    for n in range(1,201):
+        poly = [0,0,n,0,n,n,0,n]
+        assert polygon_status(poly, dict(width=n,height=n)) == 'valid'
+        assert polygon_status(poly, dict(width=n/2,height=n)) == 'outside'
+    print('PASS: 200 polygon geometry scenarios and malformed coordinate guards')
     print('PASS: 200 metadata scale scenarios, privacy and invalid reference guards')
 
 
