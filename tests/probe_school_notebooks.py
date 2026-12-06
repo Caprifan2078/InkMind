@@ -69,8 +69,11 @@ def probe(path):
     raw = path.read_bytes()
     if hashlib.sha256(raw).hexdigest() != SHA256:
         raise ValueError('Pinned annotation SHA256 mismatch')
+    result = audit(json.loads(raw))
+    if not result['pages_with_russian_text']:
+        raise ValueError('No Russian text annotations recognized; schema requires inspection')
     return dict(source='ai-forever/school_notebooks_RU', revision=REVISION,
-                annotation_sha256=SHA256, license='MIT (dataset card)', result=audit(json.loads(raw)))
+                annotation_sha256=SHA256, license='MIT (dataset card)', result=result)
 
 
 def selftest():
