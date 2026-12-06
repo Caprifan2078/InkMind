@@ -35,6 +35,55 @@ def sha256(path):
         for chunk in iter(lambda:f.read(1024*1024),b""):h.update(chunk)
     return h.hexdigest()
 
+def passage_overlap(rows):
+    """Measure exact shared token windows across writers; aggregate counts only."""
+    tokens=[re.findall(r'[^\W_]+',normalize(r['reference'])) for r in rows]
+    result={}
+    for size in (12,24):
+        windows=collections.defaultdict(set)
+        for i,words in enumerate(tokens):
+            for j in range(len(words)-size+1):
+                windows[tuple(words[j:j+size])].add(i)
+        pairs=set();affected=set();shared=0
+        writers={r['writer'] for r in rows};parents={w:w for w in writers}
+        def root(w):
+            while parents[w]!=w:
+                parents[w]=parents[parents[w]];w=parents[w]
+            return w
+        for pages in windows.values():
+            ws={rows[i]['writer'] for i in pages}
+            if len(ws)<2:continue
+            shared+=1;affected.update(pages)
+            first=root(next(iter(ws)))
+            for w in ws:parents[root(w)]=first
+            ordered=sorted(pages)
+            for j,a in enumerate(ordered):
+                for b in ordered[j+1:]:
+                    if rows[a]['writer']!=rows[b]['writer']:pairs.add((a,b))
+        components=collections.Counter(root(w) for w in writers)
+        result[str(size)]=dict(shared_windows=shared,cross_writer_page_pairs=len(pairs),
+            affected_pages=len(affected),affected_writers=len({rows[i]['writer'] for i in affected}),
+            writer_components=len(components),largest_writer_component=max(components.values(),default=0))
+    return result
+
+def passage_selftest():
+    shared=' '.join('слово'+str(i) for i in range(24))
+    rows=[dict(writer='private-a',reference='начало '+shared),dict(writer='private-b',reference=shared+' конец'),dict(writer='private-c',reference='другое')]
+    r=passage_overlap(rows)
+    assert r['24']==dict(shared_windows=1,cross_writer_page_pairs=1,affected_pages=2,affected_writers=2,writer_components=2,largest_writer_component=2)
+    assert r['12']['shared_windows']==13
+    assert 'private-' not in json.dumps(r) and 'слово' not in json.dumps(r,ensure_ascii=False)
+    for n in range(1,101):
+        samples=[dict(writer=str(i),reference=shared+' '+str(i)) for i in range(n)]
+        r=passage_overlap(samples)['24']
+        assert r['cross_writer_page_pairs']==n*(n-1)//2
+        assert r['affected_pages']==(n if n>1 else 0)
+        assert r['largest_writer_component']==n
+        assert r['writer_components']==1
+    assert passage_overlap([dict(writer='one',reference=shared)]*3)['24']['shared_windows']==0
+    assert passage_overlap([])['24']['writer_components']==0
+    print('PASS: shared passage detection, same-writer exclusion, privacy and 100 cross-writer stress scenarios')
+
 def corpus_integrity(rows):
     """Aggregate duplicate evidence; never export hashes, labels or writer IDs."""
     images=collections.defaultdict(list)
@@ -60,7 +109,8 @@ def corpus_integrity(rows):
     return dict(image_bytes=counts(images),normalized_reference=counts(texts),
         conflicting_image_labels=sum(len({normalize(r['reference']) for r in g})>1 for g in images.values()),
         writer_components=len(components),largest_writer_component=max(components.values(),default=0),
-        scope='Exact image bytes and normalized full-page references only; shared passages, near duplicates and model training overlap remain unverified.')
+        passage_overlap=passage_overlap(rows),
+        scope='Exact image bytes, normalized full-page references, and shared contiguous 12/24-token windows; paraphrases, near-duplicate images and model training overlap remain unverified.')
 
 def integrity_selftest():
     import tempfile,json
@@ -279,7 +329,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--selftest",action="store_true")
     p.add_argument("--dataset-root",type=Path);p.add_argument("--det-model",type=Path)
     p.add_argument("--rec-model",type=Path);p.add_argument("--output",type=Path);a=p.parse_args()
-    if a.selftest:selftest();integrity_selftest();return
+    if a.selftest:selftest();integrity_selftest();passage_selftest();return
     if not all((a.dataset_root,a.det_model,a.rec_model,a.output)):p.error("Supply all dataset/model/output paths")
     if not a.det_model.is_file() or not a.rec_model.is_file():raise FileNotFoundError("ONNX model missing")
     dsha=sha256(a.det_model);rsha=sha256(a.rec_model)
