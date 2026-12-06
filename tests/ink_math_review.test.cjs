@@ -15,6 +15,10 @@ function run(source){
  for(const [x,y] of [['5 мг','5 мг'],['1 μg','1 µg'],['5 кг','6 кг'],['5 рублей','6 рублей'],['5 grams','5 grains']])eq(issues(x,y).some(z=>z.kinds.includes('units')),false);
  for(const [x,y] of [['a*b','a/b'],['2 * 3','2 / 3']])eq(issues(x,y).some(z=>z.kinds.includes('math')),true);
  for(let i=1;i<=1000;i++){const n=String(i),x=n+' мг',y=n+' г';eq(issues(x,y).some(z=>z.kinds.includes('units')),true);eq(issues(x,n+' мг').some(z=>z.kinds.includes('units')),false)}
+ for(const [x,y] of [['5 мг 10','5 10 мг'],['5 ml 10','5 10 ml'],['3,5 кг 4,5','3,5 4,5 кг']])eq(issues(x,y).some(z=>z.kinds.includes('units')),true);
+ for(const [x,y] of [['a * b × c','a × b * c'],['a / b ÷ c','a ÷ b / c']])eq(issues(x,y).some(z=>z.kinds.includes('math')),true);
+ for(const [x,y] of [['a * b × c','a*b×c'],['5 мг 10','5 мг 10']])eq(issues(x,y).length,0);
+ for(let i=1;i<=1000;i++){const a=i+' мг '+(i+1),b=i+' '+(i+1)+' мг';eq(issues(a,b).some(z=>z.kinds.includes('units')),true);eq(issues(a,a.replace(' мг',' мг')).length,0)}
  return n;
 }
 console.log('PASS: '+run(fs.readFileSync('app/src/main/assets/index.html','utf8'))+' mathematical review checks');
