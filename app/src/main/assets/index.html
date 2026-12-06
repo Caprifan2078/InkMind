@@ -1476,11 +1476,11 @@ function openInkPractice(){
 $('inkPractice').onclick=openInkPractice;
 // BEGIN TRAINING REVIEW GUARD
 function trainingPreviewGate(){
- let active=null;
+ let active=null,disposed=false;
  return {
-  open(owner,release){if(active?.owner===owner)return;const previous=active;active={owner,release};previous?.release()},
+  open(owner,release){if(disposed)return false;if(active?.owner===owner)return true;const previous=active;active={owner,release};previous?.release();return !disposed&&active?.owner===owner},
   close(owner){if(active?.owner===owner)active=null},
-  dispose(){const previous=active;active=null;previous?.release()}
+  dispose(){disposed=true;const previous=active;active=null;previous?.release()}
  };
 }
 function bindTrainingVerification(entries,settings,consent,progress){
@@ -1519,7 +1519,7 @@ function openTrainingExport(){
   show.ontoggle=()=>{
    if(!show.open){release();return}
    if(preview)return;
-   previewGate.open(show,release);
+   if(!previewGate.open(show,release)){release();return}
    try{
     const row=verifiedInkSample(line,'sample','en','unknown','preview','preview');
     preview=el('canvas');const scale=Math.min(2,900/row.width,280/row.height);preview.width=Math.max(1,Math.ceil(row.width*scale));preview.height=Math.max(1,Math.ceil(row.height*scale));preview.style.width='100%';preview.style.height='auto';preview.style.background='#fffef9';
