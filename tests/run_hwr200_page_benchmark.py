@@ -1,0 +1,178 @@
+"""Full-page PP-OCRv6 stress benchmark on the handwritten-only Russian page set.
+Artifacts contain aggregate metrics only: no images, text, file names or writer IDs.
+"""
+import argparse,csv,hashlib,json,re,statistics,time,unicodedata
+from pathlib import Path,PurePosixPath
+import numpy as np
+from PIL import Image
+
+DATASET_REVISION="6cc8ed1c3345db0874e27944c8d3d034fd342bd0"
+REC_REVISION="97605e1c5693397348c36071659e3ff30adb276f"
+REC_SHA256="d804d23767efd82e188f591d77589d213d102a759785436c89ae6afb88721d05"
+DET_SHA256="f42c0fbd294d95eac1a550e131b277dac97462c8025fa4b6c3cec1b7894bd3d5"
+
+def normalize(text):
+    return " ".join(unicodedata.normalize("NFC",str(text)).casefold().split())
+
+def edit_distance(a,b):
+    if a==b:return 0
+    while a and b and a[0]==b[0]:a=a[1:];b=b[1:]
+    while a and b and a[-1]==b[-1]:a=a[:-1];b=b[:-1]
+    if not a:return len(b)
+    if not b:return len(a)
+    if len(a)>len(b):a,b=b,a
+    prev=list(range(len(a)+1))
+    for j,y in enumerate(b,1):
+        cur=[j]
+        for i,x in enumerate(a,1):
+            cur.append(min(cur[-1]+1,prev[i]+1,prev[i-1]+(x!=y)))
+        prev=cur
+    return prev[-1]
+
+def sha256(path):
+    h=hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for chunk in iter(lambda:f.read(1024*1024),b""):h.update(chunk)
+    return h.hexdigest()
+
+def ordered_text(texts,boxes):
+    if not isinstance(texts,(tuple,list)) or not texts:return ""
+    if boxes is None or len(boxes)!=len(texts):
+        return "\n".join(str(x).strip() for x in texts if str(x).strip())
+    items=[]
+    for text,box in zip(texts,boxes):
+        value=str(text).strip()
+        if not value:continue
+        p=np.asarray(box,dtype=float)
+        if p.shape!=(4,2) or not np.isfinite(p).all():continue
+        x0=float(p[:,0].min());x1=float(p[:,0].max())
+        y0=float(p[:,1].min());y1=float(p[:,1].max())
+        items.append(dict(text=value,x0=x0,x1=x1,y0=y0,y1=y1,
+                          cy=(y0+y1)/2,h=max(1.,y1-y0)))
+    if not items:return "\n".join(str(x).strip() for x in texts if str(x).strip())
+    items.sort(key=lambda x:(x["cy"],x["x0"]));lines=[]
+    for item in items:
+        best=None;score_best=float("inf")
+        for line in lines:
+            overlap=max(0.,min(item["y1"],line["y1"])-max(item["y0"],line["y0"]))
+            ratio=overlap/max(1.,min(item["h"],line["h"]))
+            delta=abs(item["cy"]-line["cy"])
+            if ratio>=.25 or delta<=.45*max(item["h"],line["h"]):
+                score=delta/max(1.,max(item["h"],line["h"]))
+                if score<score_best:best=line;score_best=score
+        if best is None:
+            lines.append(dict(items=[item],y0=item["y0"],y1=item["y1"],cy=item["cy"],h=item["h"]))
+        else:
+            best["items"].append(item)
+            best["y0"]=min(best["y0"],item["y0"]);best["y1"]=max(best["y1"],item["y1"])
+            best["cy"]=statistics.median(x["cy"] for x in best["items"])
+            best["h"]=max(1.,best["y1"]-best["y0"])
+    lines.sort(key=lambda x:(x["y0"],min(i["x0"] for i in x["items"])))
+    return "\n".join(" ".join(i["text"] for i in sorted(line["items"],key=lambda x:x["x0"])) for line in lines)
+
+def summarize(rows):
+    if not rows:raise ValueError("Empty evaluation group")
+    ce=rc=we=rw=exact=empty=runaway=0;page_cer=[];page_wer=[]
+    for row in rows:
+        ref=normalize(row["reference"]);pred=normalize(row["prediction"])
+        c=edit_distance(ref,pred);w=edit_distance(ref.split(),pred.split())
+        ce+=c;rc+=len(ref);we+=w;rw+=len(ref.split())
+        exact+=int(ref==pred);empty+=int(not pred);runaway+=int(len(pred)>max(1000,3*len(ref)))
+        page_cer.append(min(1.,c/max(1,len(ref))))
+        page_wer.append(min(1.,w/max(1,len(ref.split()))))
+    return dict(pages=len(rows),exact_pages=exact,exact_page_accuracy=exact/len(rows),
+        empty_pages=empty,runaway_pages=runaway,corpus_cer=ce/max(1,rc),corpus_wer=we/max(1,rw),
+        page_mean_cer_capped=statistics.mean(page_cer),page_mean_wer_capped=statistics.mean(page_wer),
+        reference_characters=rc,reference_words=rw,character_errors=ce,word_errors=we)
+
+def load_rows(root):
+    root=Path(root).resolve();csv_path=root/"data.csv"
+    if not csv_path.is_file():raise FileNotFoundError("Pinned handwritten benchmark data.csv is missing")
+    rows=[]
+    with csv_path.open("r",encoding="utf-8-sig",newline="") as f:
+        for row in csv.DictReader(f):
+            rel=PurePosixPath(row.get("image_path",""))
+            if rel.is_absolute() or ".." in rel.parts or not rel.parts:raise ValueError("Unsafe image path")
+            image=root.joinpath(*rel.parts).resolve()
+            if not image.is_relative_to(root) or not image.is_file():raise ValueError("Missing or escaped image")
+            name=rel.name;writer=re.search(r"^w(\d+)_",name);condition=re.search(r"_(scan|dark|light)_p\d+\.",name,re.I)
+            text=row.get("text","")
+            if not writer or not condition or not text.strip():raise ValueError("Invalid annotation")
+            rows.append(dict(image=image,reference=text,writer=writer.group(1),condition=condition.group(1).lower()))
+    if len(rows)!=199 or len({str(x["image"]) for x in rows})!=199:raise ValueError("Expected 199 unique pages")
+    if len({x["writer"] for x in rows})!=30:raise ValueError("Expected 30 writers")
+    counts={k:sum(x["condition"]==k for x in rows) for k in ("scan","dark","light")}
+    if counts!={"scan":75,"dark":68,"light":56}:raise ValueError("Capture-condition counts changed")
+    return rows,counts
+
+def build_ocr(det_path,rec_path):
+    from rapidocr import RapidOCR
+    ocr=RapidOCR(params={
+        "Global.use_det":True,"Global.use_cls":False,"Global.use_rec":True,
+        "Det.model_path":str(Path(det_path).resolve()),"Rec.model_path":str(Path(rec_path).resolve()),
+        "Rec.lang_type":"cyrillic","Rec.rec_img_shape":[3,48,640],
+        "EngineConfig.onnxruntime.intra_op_num_threads":2,
+        "EngineConfig.onnxruntime.inter_op_num_threads":1})
+    load_det=getattr(ocr,"_load_det_model",None);load_rec=getattr(ocr,"_load_rec_model",None)
+    if not callable(load_det) or not callable(load_rec):raise RuntimeError("RapidOCR 3.10 initializers unavailable")
+    load_det();load_rec()
+    rec=getattr(ocr,"text_rec",None);resize=getattr(rec,"resize_norm_img",None)
+    if not callable(resize):raise RuntimeError("Recognition resize adapter unavailable")
+    rec.rec_image_shape=[3,48,48]
+    rec.resize_norm_img=lambda img,ratio:resize(img,max(640/48,1.5*ratio))
+    return ocr
+
+def evaluate(rows,ocr):
+    records=[];times=[];errors=0
+    for row in rows:
+        start=time.perf_counter()
+        try:
+            with Image.open(row["image"]) as source:bgr=np.asarray(source.convert("RGB"),dtype=np.uint8)[:,:,::-1].copy()
+            result=ocr(bgr)
+            prediction=ordered_text(getattr(result,"txts",None),getattr(result,"boxes",None))
+        except Exception:
+            prediction="";errors+=1
+        times.append((time.perf_counter()-start)*1000)
+        records.append(dict(reference=row["reference"],prediction=prediction,writer=row["writer"],condition=row["condition"]))
+    by_condition={k:summarize([r for r in records if r["condition"]==k]) for k in ("scan","dark","light")}
+    by_writer=[summarize([r for r in records if r["writer"]==w]) for w in sorted({r["writer"] for r in records})]
+    acc=[x["exact_page_accuracy"] for x in by_writer];times.sort()
+    q=lambda p:times[min(len(times)-1,round((len(times)-1)*p))]
+    return dict(all=summarize(records),by_condition=by_condition,
+        writer_summary=dict(writers=len(by_writer),exact_accuracy_min=min(acc),
+            exact_accuracy_median=statistics.median(acc),exact_accuracy_max=max(acc)),
+        inference_errors=errors,latency_ms=dict(p50=q(.5),p95=q(.95),max=max(times)))
+
+def selftest():
+    def b(x0,y0,x1,y1):return [[x0,y0],[x1,y0],[x1,y1],[x0,y1]]
+    assert ordered_text(["world","hello","next"],[b(40,10,80,20),b(5,10,35,20),b(5,40,35,50)])=="hello world\nnext"
+    assert normalize(" ЁЖ \n ёлка ")=="ёж ёлка"
+    assert edit_distance("кот","кот")==0 and edit_distance("дом","том")==1
+    m=summarize([dict(reference="кот",prediction="кот"),dict(reference="дом",prediction="том")])
+    assert m["pages"]==2 and m["exact_pages"]==1 and m["corpus_cer"]>0 and m["page_mean_wer_capped"]<=1
+    print("PASS: HWR200 page order, normalization, CER/WER and capped page metrics")
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument("--selftest",action="store_true")
+    p.add_argument("--dataset-root",type=Path);p.add_argument("--det-model",type=Path)
+    p.add_argument("--rec-model",type=Path);p.add_argument("--output",type=Path);a=p.parse_args()
+    if a.selftest:selftest();return
+    if not all((a.dataset_root,a.det_model,a.rec_model,a.output)):p.error("Supply all dataset/model/output paths")
+    if not a.det_model.is_file() or not a.rec_model.is_file():raise FileNotFoundError("ONNX model missing")
+    dsha=sha256(a.det_model);rsha=sha256(a.rec_model)
+    if dsha!=DET_SHA256 or rsha!=REC_SHA256:raise ValueError("PP-OCRv6 checksum mismatch")
+    rows,conditions=load_rows(a.dataset_root);result=evaluate(rows,build_ocr(a.det_model,a.rec_model))
+    report=dict(dataset=dict(name="Omar-2002/ru_benchmark_data handwritten subset",
+        revision=DATASET_REVISION,license="CC-BY-4.0 annotations; HWR200 images Apache-2.0",
+        pages=len(rows),writers=30,conditions=conditions),
+        model=dict(name="PP-OCRv6 Tiny Cyrillic",revision=REC_REVISION,recognition_sha256=rsha,
+        detector_runtime="RapidOCR 3.10.0 PP-OCRv6 det tiny",detector_sha256=dsha,license="Apache-2.0"),
+        evaluation=dict(language="Russian",scope="Full-page stress test; possible HWR200 training overlap unknown",
+        normalization="NFC + casefold + collapsed whitespace; punctuation retained",
+        reading_order="Detected boxes grouped by vertical overlap; top-to-bottom, left-to-right",
+        privacy="Aggregate metrics only; no page text, image, path or writer ID emitted."),result=result)
+    a.output.parent.mkdir(parents=True,exist_ok=True)
+    a.output.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
+    print(json.dumps({k:v for k,v in report.items() if k!="evaluation"},ensure_ascii=False))
+
+if __name__=="__main__":main()
