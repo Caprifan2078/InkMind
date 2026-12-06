@@ -35,7 +35,7 @@ def sha256(path):
         for chunk in iter(lambda:f.read(1024*1024),b""):h.update(chunk)
     return h.hexdigest()
 
-def passage_overlap(rows):
+def passage_overlap(rows, exact_groups=()):
     """Measure exact shared token windows across writers; aggregate counts only."""
     tokens=[re.findall(r'[^\W_]+',normalize(r['reference'])) for r in rows]
     result={}
@@ -64,6 +64,14 @@ def passage_overlap(rows):
         result[str(size)]=dict(shared_windows=shared,cross_writer_page_pairs=len(pairs),
             affected_pages=len(affected),affected_writers=len({rows[i]['writer'] for i in affected}),
             writer_components=len(components),largest_writer_component=max(components.values(),default=0))
+        # Join independent evidence before defining a writer-disjoint split.
+        if exact_groups:
+            for group in exact_groups:
+                first=root(group[0]['writer'])
+                for row in group[1:]:parents[root(row['writer'])]=first
+            combined=collections.Counter(root(w) for w in writers)
+            result[str(size)]['combined_writer_components']=len(combined)
+            result[str(size)]['combined_largest_writer_component']=max(combined.values(),default=0)
     return result
 
 def passage_selftest():
@@ -82,6 +90,15 @@ def passage_selftest():
         assert r['writer_components']==1
     assert passage_overlap([dict(writer='one',reference=shared)]*3)['24']['shared_windows']==0
     assert passage_overlap([])['24']['writer_components']==0
+    mixed=[dict(writer='a',reference='unique'),dict(writer='b',reference=shared),dict(writer='c',reference=shared+' end'),dict(writer='d',reference='isolated')]
+    p=passage_overlap(mixed,[[mixed[0],mixed[1]]])['24']
+    assert p['writer_components']==3 and p['largest_writer_component']==2
+    assert p['combined_writer_components']==2 and p['combined_largest_writer_component']==3
+    for n in range(3,101):
+        linked=[dict(writer=str(i),reference=shared if i>=1 else 'unique') for i in range(n)]
+        p=passage_overlap(linked,[[linked[0],linked[1]]])['24']
+        assert p['combined_writer_components']==1 and p['combined_largest_writer_component']==n
+
     print('PASS: shared passage detection, same-writer exclusion, privacy and 100 cross-writer stress scenarios')
 
 def corpus_integrity(rows):
@@ -109,7 +126,7 @@ def corpus_integrity(rows):
     return dict(image_bytes=counts(images),normalized_reference=counts(texts),
         conflicting_image_labels=sum(len({normalize(r['reference']) for r in g})>1 for g in images.values()),
         writer_components=len(components),largest_writer_component=max(components.values(),default=0),
-        passage_overlap=passage_overlap(rows),
+        passage_overlap=passage_overlap(rows,list(images.values())+list(texts.values())),
         scope='Exact image bytes, normalized full-page references, and shared contiguous 12/24-token windows; paraphrases, near-duplicate images and model training overlap remain unverified.')
 
 def integrity_selftest():
