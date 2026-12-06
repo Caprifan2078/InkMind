@@ -173,26 +173,74 @@ def build_ocr(det_path,rec_path):
     rec.resize_norm_img=lambda img,ratio:resize(img,max(640/48,1.5*ratio))
     return ocr
 
-def evaluate(rows,ocr):
-    records=[];times=[];errors=0
-    for row in rows:
-        start=time.perf_counter()
-        try:
-            with Image.open(row["image"]) as source:bgr=np.asarray(source.convert("RGB"),dtype=np.uint8)[:,:,::-1].copy()
-            result=ocr(bgr)
-            prediction=ordered_text(getattr(result,"txts",None),getattr(result,"boxes",None))
-        except Exception:
-            prediction="";errors+=1
-        times.append((time.perf_counter()-start)*1000)
-        records.append(dict(reference=row["reference"],prediction=prediction,writer=row["writer"],condition=row["condition"]))
+def enhance_contrast(bgr):
+    """Fixed research-only contrast profile; never inspect reference labels."""
+    import cv2
+    if bgr.ndim!=3 or bgr.shape[2]!=3 or bgr.dtype!=np.uint8 or not bgr.size:
+        raise ValueError("Invalid BGR image")
+    gray=cv2.cvtColor(bgr,cv2.COLOR_BGR2GRAY)
+    clahe=cv2.createCLAHE(clipLimit=2.0,tileGridSize=(8,8))
+    return cv2.cvtColor(clahe.apply(gray),cv2.COLOR_GRAY2BGR)
+
+def compare_pages(baseline,variant):
+    if not baseline or len(baseline)!=len(variant):
+        raise ValueError("Unpaired page comparison")
+    counts=collections.Counter()
+    by_condition=collections.defaultdict(collections.Counter)
+    for a,b in zip(baseline,variant):
+        if any(a[k]!=b[k] for k in ("reference","writer","condition","sample_index")):
+            raise ValueError("Page pairing mismatch")
+        ref=normalize(a["reference"])
+        p=normalize(a["prediction"]);q=normalize(b["prediction"])
+        d=edit_distance(ref,p);e=edit_distance(ref,q)
+        dw=edit_distance(ref.split(),p.split());ew=edit_distance(ref.split(),q.split())
+        for c in (counts,by_condition[a["condition"]]):
+            c["pages"]+=1
+            c["char_errors_before"]+=d;c["char_errors_after"]+=e
+            c["word_errors_before"]+=dw;c["word_errors_after"]+=ew
+            c["char_improved"]+=e<d;c["char_regressed"]+=e>d;c["char_unchanged"]+=e==d
+            c["word_improved"]+=ew<dw;c["word_regressed"]+=ew>dw;c["word_unchanged"]+=ew==dw
+            c["reference_characters"]+=len(ref);c["reference_words"]+=len(ref.split())
+            c["empty_before"]+=not p;c["empty_after"]+=not q
+            c["inference_errors_before"]+=bool(a.get("failed"));c["inference_errors_after"]+=bool(b.get("failed"))
+    def metrics(c):
+        return dict(c,delta_cer=(c["char_errors_after"]-c["char_errors_before"])/max(1,c["reference_characters"]),
+            delta_wer=(c["word_errors_after"]-c["word_errors_before"])/max(1,c["reference_words"]))
+    return dict(all=metrics(counts),by_condition={k:metrics(c) for k,c in sorted(by_condition.items())})
+
+def summarize_run(records,times,errors):
     by_condition={k:summarize([r for r in records if r["condition"]==k]) for k in ("scan","dark","light")}
     by_writer=[summarize([r for r in records if r["writer"]==w]) for w in sorted({r["writer"] for r in records})]
-    acc=[x["exact_page_accuracy"] for x in by_writer];times.sort()
+    acc=[x["exact_page_accuracy"] for x in by_writer];times=sorted(times)
     q=lambda p:times[min(len(times)-1,round((len(times)-1)*p))]
     return dict(all=summarize(records),by_condition=by_condition,
         writer_summary=dict(writers=len(by_writer),exact_accuracy_min=min(acc),
             exact_accuracy_median=statistics.median(acc),exact_accuracy_max=max(acc)),
         inference_errors=errors,latency_ms=dict(p50=q(.5),p95=q(.95),max=max(times)))
+
+def evaluate(rows,ocr):
+    records={"baseline":[],"clahe":[]};times={"baseline":[],"clahe":[]};errors=collections.Counter()
+    for i,row in enumerate(rows):
+        # Counterbalance pass order; decode and preprocess independently for each timed pass.
+        order=("baseline","clahe") if i%2==0 else ("clahe","baseline")
+        for profile in order:
+            start=time.perf_counter();failed=False
+            try:
+                with Image.open(row["image"]) as source:bgr=np.asarray(source.convert("RGB"),dtype=np.uint8)[:,:,::-1].copy()
+                if profile=="clahe":bgr=enhance_contrast(bgr)
+                result=ocr(bgr)
+                prediction=ordered_text(getattr(result,"txts",None),getattr(result,"boxes",None))
+            except Exception:
+                prediction="";errors[profile]+=1;failed=True
+            times[profile].append((time.perf_counter()-start)*1000)
+            records[profile].append(dict(reference=row["reference"],prediction=prediction,writer=row["writer"],
+                condition=row["condition"],sample_index=i,failed=failed))
+    baseline=summarize_run(records["baseline"],times["baseline"],errors["baseline"])
+    alternative=summarize_run(records["clahe"],times["clahe"],errors["clahe"])
+    baseline["contrast_experiment"]=dict(profile="Grayscale CLAHE, clipLimit=2, tiles=8x8; all pages; no label-based selection",
+        result=alternative,paired=compare_pages(records["baseline"],records["clahe"]),
+        scope="Exploratory paired stress test; no automatic promotion. Timings include decode and preprocessing; no device benchmark.")
+    return baseline
 
 def selftest():
     def b(x0,y0,x1,y1):return [[x0,y0],[x1,y0],[x1,y1],[x0,y1]]
@@ -201,6 +249,30 @@ def selftest():
     assert edit_distance("кот","кот")==0 and edit_distance("дом","том")==1
     m=summarize([dict(reference="кот",prediction="кот"),dict(reference="дом",prediction="том")])
     assert m["pages"]==2 and m["exact_pages"]==1 and m["corpus_cer"]>0 and m["page_mean_wer_capped"]<=1
+    # Contrast preprocessing must preserve dimensions, dtype, source and channel contract.
+    gradient=np.tile(np.arange(100,140,dtype=np.uint8),(40,1))
+    image=np.stack([gradient]*3,axis=-1);before=image.copy()
+    enhanced=enhance_contrast(image)
+    assert enhanced.shape==image.shape and enhanced.dtype==image.dtype
+    assert np.array_equal(image,before) and np.array_equal(enhanced[:,:,0],enhanced[:,:,2])
+    def row(i,prediction):
+        return dict(reference="кот",prediction=prediction,writer="private",condition="scan",sample_index=i)
+    first=[row(0,"том"),row(1,"кот"),row(2,"кот")]
+    second=[row(0,"кот"),row(1,"том"),row(2,"кот")]
+    paired=compare_pages(first,second)["all"]
+    assert paired["char_improved"]==1 and paired["char_regressed"]==1 and paired["char_unchanged"]==1
+    assert paired["delta_cer"]==0 and paired["delta_wer"]==0
+    assert "private" not in json.dumps(paired)
+    try:compare_pages(first,second[::-1])
+    except ValueError:pass
+    else:raise AssertionError("Mismatched pages accepted")
+    for n in range(1,101):
+        a=[row(i,"кот") for i in range(n)]
+        b=[row(i,"" if i%2 else "кот") for i in range(n)]
+        p=compare_pages(a,b)["all"]
+        assert p["char_regressed"]==n//2 and p["char_unchanged"]==n-n//2
+        assert p["empty_after"]==n//2 and p["delta_cer"]==(n//2)/n
+    print("PASS: fixed contrast profile and 100 paired page accounting scenarios")
     print("PASS: HWR200 page order, normalization, CER/WER and capped page metrics")
 
 def main():
