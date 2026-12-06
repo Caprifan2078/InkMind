@@ -19,6 +19,10 @@ function run(source){
  for(const [x,y] of [['a * b × c','a × b * c'],['a / b ÷ c','a ÷ b / c']])eq(issues(x,y).some(z=>z.kinds.includes('math')),true);
  for(const [x,y] of [['a * b × c','a*b×c'],['5 мг 10','5 мг 10']])eq(issues(x,y).length,0);
  for(let i=1;i<=1000;i++){const a=i+' мг '+(i+1),b=i+' '+(i+1)+' мг';eq(issues(a,b).some(z=>z.kinds.includes('units')),true);eq(issues(a,a.replace(' мг',' мг')).length,0)}
+ for(const [x,y] of [['не платить штраф','платить не штраф'],['not A but B','A but not B'],['первый не второй','не первый второй']])eq(issues(x,y).some(z=>z.kinds.includes('negations')),true);
+ for(const [x,y] of [['a > b','b > a'],['x≤y','y≤x'],['5 < 10','10 < 5']])eq(issues(x,y).some(z=>z.kinds.includes('relations')),true);
+ for(const [x,y] of [['a = b','b = a'],['x < y','x<y'],['Не платить','не платить'],['не платить штраф','не выплатить штраф']])eq(issues(x,y).length,0);
+ for(let i=1;i<=1000;i++){const a='x'+i,b='y'+i;eq(issues(a+' > '+b,b+' > '+a).some(z=>z.kinds.includes('relations')),true);eq(issues('not '+a+' but '+b,a+' but not '+b).some(z=>z.kinds.includes('negations')),true)}
  return n;
 }
 console.log('PASS: '+run(fs.readFileSync('app/src/main/assets/index.html','utf8'))+' mathematical review checks');
