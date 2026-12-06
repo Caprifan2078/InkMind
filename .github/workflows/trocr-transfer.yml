@@ -7,11 +7,37 @@ on:
 permissions:
   contents: read
   actions: read
+  pull-requests: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      trocr: ${{ steps.changed.outputs.trocr }}
+      crnn: ${{ steps.changed.outputs.crnn }}
+    steps:
+      - name: Identify changed research runner
+        id: changed
+        uses: actions/github-script@v7
+        with:
+          script: |
+            if (!context.payload.pull_request) {
+              core.setOutput('trocr', 'true');
+              core.setOutput('crnn', 'true');
+              return;
+            }
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: context.issue.number
+            });
+            core.setOutput('trocr', String(files.some(f => f.filename === 'tests/ink_trocr_transfer.py')));
+            core.setOutput('crnn', String(files.some(f => f.filename === 'benchmarks/ink_crnn_transfer.py')));
   transfer:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.trocr == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -80,6 +106,8 @@ jobs:
           path: trocr-research/report.json
           if-no-files-found: warn
   crnn:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.crnn == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -116,6 +144,18 @@ jobs:
             /w_*/extra/выпей.png
             /w_*/extra/чаю
             /w_*/extra/чаю.png
+            /w_*/extra/съешь_times
+            /w_*/extra/cъешь_times
+            /w_*/extra/ещё_times
+            /w_*/extra/этих_times
+            /w_*/extra/мягких_times
+            /w_*/extra/французских_times
+            /w_*/extra/булок_times
+            /w_*/extra/да_times
+            /w_*/extra/выпей_times
+            /w_*/extra/чаю_times
+      - name: Import pinned public handwriting traces
+        run: python3 tests/import_tracked_words.py _tracked_words /tmp/ink.jsonl
       - name: Install safe CPU inference runtime
         run: |
           set -euo pipefail
@@ -153,7 +193,7 @@ jobs:
           baseline="$(find benchmark-output/baseline -name predictions.jsonl -print -quit 2>/dev/null || true)"
           baseline_args=()
           if [[ -n "$baseline" ]]; then baseline_args=(--baseline "$baseline"); fi
-          python3 benchmarks/ink_crnn_transfer.py --source _tracked_words --corpus tests/corpus/russian-ink.jsonl --model-dir /tmp/ink-crnn-russian --output benchmark-output/crnn-transfer.json --limit 318 "${baseline_args[@]}"
+          python3 benchmarks/ink_crnn_transfer.py --source _tracked_words --corpus /tmp/ink.jsonl --model-dir /tmp/ink-crnn-russian --output benchmark-output/crnn-transfer.json --limit 318 "${baseline_args[@]}"
       - name: Record CRNN research outcome
         if: always()
         env:
