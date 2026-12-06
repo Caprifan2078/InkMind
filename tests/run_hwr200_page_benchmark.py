@@ -1,7 +1,7 @@
 """Full-page PP-OCRv6 stress benchmark on the handwritten-only Russian page set.
 Artifacts contain aggregate metrics only: no images, text, file names or writer IDs.
 """
-import argparse,csv,hashlib,json,re,statistics,time,unicodedata
+import argparse,collections,csv,hashlib,json,re,statistics,time,unicodedata
 from pathlib import Path,PurePosixPath
 import numpy as np
 from PIL import Image
@@ -34,6 +34,57 @@ def sha256(path):
     with Path(path).open("rb") as f:
         for chunk in iter(lambda:f.read(1024*1024),b""):h.update(chunk)
     return h.hexdigest()
+
+def corpus_integrity(rows):
+    """Aggregate duplicate evidence; never export hashes, labels or writer IDs."""
+    images=collections.defaultdict(list)
+    texts=collections.defaultdict(list)
+    parents={row['writer']:row['writer'] for row in rows}
+    def root(w):
+        while parents[w]!=w:
+            parents[w]=parents[parents[w]];w=parents[w]
+        return w
+    for row in rows:
+        images[sha256(row['image'])].append(row)
+        texts[normalize(row['reference'])].append(row)
+    for group in list(images.values())+list(texts.values()):
+        first=root(group[0]['writer'])
+        for row in group[1:]:parents[root(row['writer'])]=first
+    def counts(groups):
+        repeated=[g for g in groups.values() if len(g)>1]
+        return dict(unique=len(groups),duplicate_groups=len(repeated),
+            duplicate_copies=sum(len(g)-1 for g in repeated),
+            cross_writer_groups=sum(len({r['writer'] for r in g})>1 for g in repeated),
+            cross_condition_groups=sum(len({r['condition'] for r in g})>1 for g in repeated))
+    components=collections.Counter(root(w) for w in parents)
+    return dict(image_bytes=counts(images),normalized_reference=counts(texts),
+        conflicting_image_labels=sum(len({normalize(r['reference']) for r in g})>1 for g in images.values()),
+        writer_components=len(components),largest_writer_component=max(components.values(),default=0),
+        scope='Exact image bytes and normalized full-page references only; shared passages, near duplicates and model training overlap remain unverified.')
+
+def integrity_selftest():
+    import tempfile,json
+    with tempfile.TemporaryDirectory() as tmp:
+        paths=[Path(tmp)/str(i) for i in range(5)]
+        for i,p in enumerate(paths):p.write_bytes(bytes([i if i!=1 else 0]))
+        rows=[dict(image=p,writer=w,reference=t,condition=c) for p,w,t,c in zip(paths,
+            ['private-a','private-a','private-b','private-c','private-d'],
+            [' Секрет ','секрет','СЕКРЕТ','другой','другой'],
+            ['scan','light','dark','scan','dark'])]
+        r=corpus_integrity(rows)
+        assert r['image_bytes']==dict(unique=4,duplicate_groups=1,duplicate_copies=1,cross_writer_groups=0,cross_condition_groups=1)
+        assert r['normalized_reference']==dict(unique=2,duplicate_groups=2,duplicate_copies=3,cross_writer_groups=2,cross_condition_groups=2)
+        assert r['writer_components']==2 and r['largest_writer_component']==2
+        assert r['conflicting_image_labels']==0
+        assert 'private-' not in json.dumps(r) and 'секрет' not in json.dumps(r,ensure_ascii=False)
+        rows[1]['reference']='иная метка'
+        assert corpus_integrity(rows)['conflicting_image_labels']==1
+        for i in range(1,101):
+            sample=[dict(image=paths[j%5],writer=str(j),reference='shared',condition='scan') for j in range(i)]
+            v=corpus_integrity(sample)
+            assert v['writer_components']==1 and v['largest_writer_component']==i
+            assert v['normalized_reference']['duplicate_copies']==i-1
+    print('PASS: duplicate image/reference evidence, connected writers, conflicting labels, privacy and 100 stress scenarios')
 
 def ordered_text(texts,boxes):
     if not isinstance(texts,(tuple,list)) or not texts:return ""
@@ -122,26 +173,74 @@ def build_ocr(det_path,rec_path):
     rec.resize_norm_img=lambda img,ratio:resize(img,max(640/48,1.5*ratio))
     return ocr
 
-def evaluate(rows,ocr):
-    records=[];times=[];errors=0
-    for row in rows:
-        start=time.perf_counter()
-        try:
-            with Image.open(row["image"]) as source:bgr=np.asarray(source.convert("RGB"),dtype=np.uint8)[:,:,::-1].copy()
-            result=ocr(bgr)
-            prediction=ordered_text(getattr(result,"txts",None),getattr(result,"boxes",None))
-        except Exception:
-            prediction="";errors+=1
-        times.append((time.perf_counter()-start)*1000)
-        records.append(dict(reference=row["reference"],prediction=prediction,writer=row["writer"],condition=row["condition"]))
+def enhance_contrast(bgr):
+    """Fixed research-only contrast profile; never inspect reference labels."""
+    import cv2
+    if bgr.ndim!=3 or bgr.shape[2]!=3 or bgr.dtype!=np.uint8 or not bgr.size:
+        raise ValueError("Invalid BGR image")
+    gray=cv2.cvtColor(bgr,cv2.COLOR_BGR2GRAY)
+    clahe=cv2.createCLAHE(clipLimit=2.0,tileGridSize=(8,8))
+    return cv2.cvtColor(clahe.apply(gray),cv2.COLOR_GRAY2BGR)
+
+def compare_pages(baseline,variant):
+    if not baseline or len(baseline)!=len(variant):
+        raise ValueError("Unpaired page comparison")
+    counts=collections.Counter()
+    by_condition=collections.defaultdict(collections.Counter)
+    for a,b in zip(baseline,variant):
+        if any(a[k]!=b[k] for k in ("reference","writer","condition","sample_index")):
+            raise ValueError("Page pairing mismatch")
+        ref=normalize(a["reference"])
+        p=normalize(a["prediction"]);q=normalize(b["prediction"])
+        d=edit_distance(ref,p);e=edit_distance(ref,q)
+        dw=edit_distance(ref.split(),p.split());ew=edit_distance(ref.split(),q.split())
+        for c in (counts,by_condition[a["condition"]]):
+            c["pages"]+=1
+            c["char_errors_before"]+=d;c["char_errors_after"]+=e
+            c["word_errors_before"]+=dw;c["word_errors_after"]+=ew
+            c["char_improved"]+=e<d;c["char_regressed"]+=e>d;c["char_unchanged"]+=e==d
+            c["word_improved"]+=ew<dw;c["word_regressed"]+=ew>dw;c["word_unchanged"]+=ew==dw
+            c["reference_characters"]+=len(ref);c["reference_words"]+=len(ref.split())
+            c["empty_before"]+=not p;c["empty_after"]+=not q
+            c["inference_errors_before"]+=bool(a.get("failed"));c["inference_errors_after"]+=bool(b.get("failed"))
+    def metrics(c):
+        return dict(c,delta_cer=(c["char_errors_after"]-c["char_errors_before"])/max(1,c["reference_characters"]),
+            delta_wer=(c["word_errors_after"]-c["word_errors_before"])/max(1,c["reference_words"]))
+    return dict(all=metrics(counts),by_condition={k:metrics(c) for k,c in sorted(by_condition.items())})
+
+def summarize_run(records,times,errors):
     by_condition={k:summarize([r for r in records if r["condition"]==k]) for k in ("scan","dark","light")}
     by_writer=[summarize([r for r in records if r["writer"]==w]) for w in sorted({r["writer"] for r in records})]
-    acc=[x["exact_page_accuracy"] for x in by_writer];times.sort()
+    acc=[x["exact_page_accuracy"] for x in by_writer];times=sorted(times)
     q=lambda p:times[min(len(times)-1,round((len(times)-1)*p))]
     return dict(all=summarize(records),by_condition=by_condition,
         writer_summary=dict(writers=len(by_writer),exact_accuracy_min=min(acc),
             exact_accuracy_median=statistics.median(acc),exact_accuracy_max=max(acc)),
         inference_errors=errors,latency_ms=dict(p50=q(.5),p95=q(.95),max=max(times)))
+
+def evaluate(rows,ocr):
+    records={"baseline":[],"clahe":[]};times={"baseline":[],"clahe":[]};errors=collections.Counter()
+    for i,row in enumerate(rows):
+        # Counterbalance pass order; decode and preprocess independently for each timed pass.
+        order=("baseline","clahe") if i%2==0 else ("clahe","baseline")
+        for profile in order:
+            start=time.perf_counter();failed=False
+            try:
+                with Image.open(row["image"]) as source:bgr=np.asarray(source.convert("RGB"),dtype=np.uint8)[:,:,::-1].copy()
+                if profile=="clahe":bgr=enhance_contrast(bgr)
+                result=ocr(bgr)
+                prediction=ordered_text(getattr(result,"txts",None),getattr(result,"boxes",None))
+            except Exception:
+                prediction="";errors[profile]+=1;failed=True
+            times[profile].append((time.perf_counter()-start)*1000)
+            records[profile].append(dict(reference=row["reference"],prediction=prediction,writer=row["writer"],
+                condition=row["condition"],sample_index=i,failed=failed))
+    baseline=summarize_run(records["baseline"],times["baseline"],errors["baseline"])
+    alternative=summarize_run(records["clahe"],times["clahe"],errors["clahe"])
+    baseline["contrast_experiment"]=dict(profile="Grayscale CLAHE, clipLimit=2, tiles=8x8; all pages; no label-based selection",
+        result=alternative,paired=compare_pages(records["baseline"],records["clahe"]),
+        scope="Exploratory paired stress test; no automatic promotion. Timings include decode and preprocessing; no device benchmark.")
+    return baseline
 
 def selftest():
     def b(x0,y0,x1,y1):return [[x0,y0],[x1,y0],[x1,y1],[x0,y1]]
@@ -150,21 +249,46 @@ def selftest():
     assert edit_distance("кот","кот")==0 and edit_distance("дом","том")==1
     m=summarize([dict(reference="кот",prediction="кот"),dict(reference="дом",prediction="том")])
     assert m["pages"]==2 and m["exact_pages"]==1 and m["corpus_cer"]>0 and m["page_mean_wer_capped"]<=1
+    # Contrast preprocessing must preserve dimensions, dtype, source and channel contract.
+    gradient=np.tile(np.arange(100,140,dtype=np.uint8),(40,1))
+    image=np.stack([gradient]*3,axis=-1);before=image.copy()
+    enhanced=enhance_contrast(image)
+    assert enhanced.shape==image.shape and enhanced.dtype==image.dtype
+    assert np.array_equal(image,before) and np.array_equal(enhanced[:,:,0],enhanced[:,:,2])
+    def row(i,prediction):
+        return dict(reference="кот",prediction=prediction,writer="private",condition="scan",sample_index=i)
+    first=[row(0,"том"),row(1,"кот"),row(2,"кот")]
+    second=[row(0,"кот"),row(1,"том"),row(2,"кот")]
+    paired=compare_pages(first,second)["all"]
+    assert paired["char_improved"]==1 and paired["char_regressed"]==1 and paired["char_unchanged"]==1
+    assert paired["delta_cer"]==0 and paired["delta_wer"]==0
+    assert "private" not in json.dumps(paired)
+    try:compare_pages(first,second[::-1])
+    except ValueError:pass
+    else:raise AssertionError("Mismatched pages accepted")
+    for n in range(1,101):
+        a=[row(i,"кот") for i in range(n)]
+        b=[row(i,"" if i%2 else "кот") for i in range(n)]
+        p=compare_pages(a,b)["all"]
+        assert p["char_regressed"]==n//2 and p["char_unchanged"]==n-n//2
+        assert p["empty_after"]==n//2 and p["delta_cer"]==(n//2)/n
+    print("PASS: fixed contrast profile and 100 paired page accounting scenarios")
     print("PASS: HWR200 page order, normalization, CER/WER and capped page metrics")
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--selftest",action="store_true")
     p.add_argument("--dataset-root",type=Path);p.add_argument("--det-model",type=Path)
     p.add_argument("--rec-model",type=Path);p.add_argument("--output",type=Path);a=p.parse_args()
-    if a.selftest:selftest();return
+    if a.selftest:selftest();integrity_selftest();return
     if not all((a.dataset_root,a.det_model,a.rec_model,a.output)):p.error("Supply all dataset/model/output paths")
     if not a.det_model.is_file() or not a.rec_model.is_file():raise FileNotFoundError("ONNX model missing")
     dsha=sha256(a.det_model);rsha=sha256(a.rec_model)
     if dsha!=DET_SHA256 or rsha!=REC_SHA256:raise ValueError("PP-OCRv6 checksum mismatch")
-    rows,conditions=load_rows(a.dataset_root);result=evaluate(rows,build_ocr(a.det_model,a.rec_model))
+    rows,conditions=load_rows(a.dataset_root);integrity=corpus_integrity(rows)
+    result=evaluate(rows,build_ocr(a.det_model,a.rec_model))
     report=dict(dataset=dict(name="Omar-2002/ru_benchmark_data handwritten subset",
         revision=DATASET_REVISION,license="CC-BY-4.0 annotations; HWR200 images Apache-2.0",
-        pages=len(rows),writers=30,conditions=conditions),
+        pages=len(rows),writers=30,conditions=conditions,integrity=integrity),
         model=dict(name="PP-OCRv6 Tiny Cyrillic",revision=REC_REVISION,recognition_sha256=rsha,
         detector_runtime="RapidOCR 3.10.0 PP-OCRv6 det tiny",detector_sha256=dsha,license="Apache-2.0"),
         evaluation=dict(language="Russian",scope="Full-page stress test; possible HWR200 training overlap unknown",

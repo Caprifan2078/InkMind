@@ -26,6 +26,27 @@ def interval(k,n):
     half=z*math.sqrt(p*(1-p)/n+z*z/(4*n*n))/den
     return [max(0.,center-half),min(1.,center+half)]
 
+def review_policy(groups, accepted_labels):
+    # A hypothetical review queue, not a threshold calibrated for deployment.
+    # "Accepted" only means not flagged by this particular policy.
+    buckets=[(name,c) for name,c in groups.items() if name!="all" and not name.startswith("writer/")]
+    accepted=[c for name,c in buckets if name in accepted_labels]
+    total=groups["all"]["samples"]
+    errors=total-groups["all"]["correct"]
+    accepted_n=sum(c["samples"] for c in accepted)
+    missed=sum(c["samples"]-c["correct"] for c in accepted)
+    flagged=total-accepted_n
+    caught=errors-missed
+    def ratio(a,b):return a/b if b else None
+    return dict(total=total,flagged=flagged,unflagged=accepted_n,
+                total_errors=errors,flagged_errors=caught,unflagged_errors=missed,
+                flagged_correct=flagged-caught,
+                review_fraction=ratio(flagged,total),
+                error_recall=ratio(caught,errors),
+                flagged_error_fraction=ratio(caught,flagged),
+                unflagged_error_fraction=ratio(missed,accepted_n))
+
+
 def audit(rows,predictions):
     rows,integrity=deduplicate([r for r in rows.values() if r.get("kind")=="human" and r.get("language","ru")=="ru"])
     groups=collections.defaultdict(collections.Counter)
@@ -56,7 +77,11 @@ def audit(rows,predictions):
                          descriptive_wilson_95=interval(k,n))
     return dict(scope="Repeated exploratory Russian word corpus. Normalized exact baseline output; descriptive intervals ignore writer clustering and are not calibrated per-item probabilities. No candidate promotion.",
                 samples=len(rows),writers=len({r["writer_id"] for r in rows}),geometry_integrity=integrity,
-                groups=result)
+                groups=result,
+                review_policies={
+                    "flag_unless_both_alternates_agree":review_policy(groups,{"all_available_agree_2"}),
+                    "flag_unless_available_alternates_agree":review_policy(groups,{"all_available_agree_1","all_available_agree_2"})
+                })
 
 def selftest():
     rows={str(i):dict(id=str(i),kind="human",writer_id="w"+str(i%3),text="слово",strokes=[[[0,0,0],[i+1,2,1]]]) for i in range(7)}
@@ -76,8 +101,27 @@ def selftest():
     assert g["mixed_agreement"]["correct"]==1 and g["disagreement"]["correct"]==0
     assert g["missing_baseline"]["samples"]==1 and g["no_alternate"]["samples"]==1
     assert g["all_available_agree_2"]["descriptive_wilson_95"][0]<.5<g["all_available_agree_2"]["descriptive_wilson_95"][1]
+    strict=result["review_policies"]["flag_unless_both_alternates_agree"]
+    broad=result["review_policies"]["flag_unless_available_alternates_agree"]
+    assert strict["flagged"]==5 and strict["flagged_errors"]==2
+    assert strict["unflagged_errors"]==1 and strict["flagged_correct"]==3
+    assert strict["error_recall"]==2/3 and strict["unflagged_error_fraction"]==1/2
+    assert broad["flagged"]==4 and broad["flagged_errors"]==2
+    assert broad["unflagged_error_fraction"]==1/3
+    empty=review_policy({"all":dict(samples=0,correct=0)},set())
+    assert empty["error_recall"] is None and empty["review_fraction"] is None
+    for n in range(1,1001):
+        for errors in (0,n//2,n):
+            groups={"all":dict(samples=2*n,correct=2*n-errors),
+                    "all_available_agree_2":dict(samples=n,correct=n-errors),
+                    "disagreement":dict(samples=n,correct=n)}
+            p=review_policy(groups,{"all_available_agree_2"})
+            assert p["flagged"]+p["unflagged"]==2*n
+            assert p["flagged_errors"]+p["unflagged_errors"]==errors
+            assert p["unflagged_error_fraction"]==errors/n
+            assert p["error_recall"]==(0 if errors else None)
     assert interval(0,0) is None
-    print("PASS: missing results, wrong consensus, agreement buckets, denominators and descriptive intervals")
+    print("PASS: missing results, wrong consensus, agreement buckets, denominators, descriptive intervals and review-policy tradeoffs")
 
 def main():
     p=argparse.ArgumentParser()

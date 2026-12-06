@@ -576,7 +576,7 @@ function cancelActiveInk(){if(!drawing)return;drawing=null;invalidate()}
 function finish(e,cancel=false){if(drawing?.id!==e.pointerId)return;let d=drawing;if(!cancel&&!d.selection&&!d.shape&&isEraser(tool))erase(coords(e));drawing=null;if(cancel){invalidate();draw();return}let p=curPage();if(d.selection){completeSelection(d,coords(e));draw();return}if(d.shape){let o=shapeAt(d.start,coords(e),shapePlacement);if(shapeCanCommit(d.start,coords(e),shapePlacement)&&canAddObject(p)){p.objects=[...objects(p),o];pushHistory(d.before);changed();status('Фигура добавлена.')}else status(canAddObject(p)?'Фигура слишком мала.':'Достигнут предел 500 объектов на листе.');shapePlacement=null;$('placementHint').classList.add('hidden')}else if(!isEraser(tool)){d.s.points.push(coords(e));appendPen(p,d.s);extendAtInkEdge(p,d.s.points);followWrittenInk(p,d.s);pushHistory(d.before);changed()}else if(d.erasedStrokes&&d.erasedStrokes.length!==p.strokes.length){replacePageInk(p,d.erasedStrokes);pushHistory(d.before);changed()}draw()}
 canvas.onpointerup=e=>finish(e);canvas.onpointercancel=e=>finish(e,true);canvas.onlostpointercapture=e=>{if(drawing?.id===e.pointerId)finish(e,true)};
 function counts(){let s=$('transcript').value;$('counts').textContent=`${s.trim()?s.trim().split(/\s+/).length:0} слов · ${s.length} символов`}function renderAudio(){const area=$('audios'),p=curPage(),n=current();area.replaceChildren();if(!p)return;for(const [i,v] of p.audio.entries()){let row=el('div'),au=el('audio');au.controls=true;au.preload='none';au.src=v.data;let info='Запись '+(i+1);if(Number.isFinite(v.durationMs)&&v.durationMs>=0){let seconds=Math.floor(v.durationMs/1000);info+=' · '+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')}if(v.partial)info+=' · неполная';row.append(el('div',info,'muted'),au,btn('Удалить аудио',()=>{if(confirm('Удалить запись?')&&state.notes.includes(n)&&n.pages.includes(p)){let at=p.audio.indexOf(v);if(at<0)return;p.audio.splice(at,1);markNoteChanged(n);save();if(curPage()===p)renderAudio()}}));area.append(row)}}
-function ask(title,content,handler,ok='Сохранить'){let d=$('modal');$('modalTitle').textContent=title;$('modalContent').replaceChildren(content);$('modalOk').textContent=ok;$('modalOk').classList.remove('hidden');modalHandler=handler;d.showModal()}$('modalForm').onsubmit=e=>{e.preventDefault();if(!exportBusy&&modalHandler?.()!==false)$('modal').close()};$('cancelModal').onclick=()=>{if(!exportBusy)$('modal').close()};function askName(title,value,handler,parents=false){let div=el('div'),input=el('input');input.value=value;input.required=true;input.maxLength=180;div.append(el('label','Название'),input);let select;if(parents){select=el('select');select.append(new Option('Корень библиотеки',''));state.folders.forEach(f=>select.append(new Option(path(f),f.id)));select.value=fi||'';div.append(el('label','Родительская папка'),select)}ask(title,div,()=>{let name=input.value.trim();if(!name){input.focus();return false}handler(name,select?.value||null)});input.focus()}
+function ask(title,content,handler,ok='Сохранить'){let d=$('modal');releaseReviewOriginal();$('modalTitle').textContent=title;$('modalContent').replaceChildren(content);$('modalOk').textContent=ok;$('modalOk').classList.remove('hidden');modalHandler=handler;d.showModal()}$('modalForm').onsubmit=e=>{e.preventDefault();if(!exportBusy&&modalHandler?.()!==false)$('modal').close()};$('cancelModal').onclick=()=>{if(!exportBusy)$('modal').close()};function askName(title,value,handler,parents=false){let div=el('div'),input=el('input');input.value=value;input.required=true;input.maxLength=180;div.append(el('label','Название'),input);let select;if(parents){select=el('select');select.append(new Option('Корень библиотеки',''));state.folders.forEach(f=>select.append(new Option(path(f),f.id)));select.value=fi||'';div.append(el('label','Родительская папка'),select)}ask(title,div,()=>{let name=input.value.trim();if(!name){input.focus();return false}handler(name,select?.value||null)});input.focus()}
 $('addFolder').onclick=()=>askName('Новая папка','',(name,parent)=>{let f=folder(name,parent);state.folders.push(f);selectFolder(f.id);changed()},true);$('renameFolder').onclick=()=>{let f=currentFolder();if(f)askName('Название папки',f.name,name=>{f.name=name;render();changed()})};$('deleteFolder').onclick=()=>{if(audioCapture.busy()){status('Сначала завершите аудиозапись.');return;}let f=currentFolder();if(!f)return;let ids=descend(f.id),n=state.notes.filter(x=>ids.has(x.folderId)).length;if(!confirm(`Удалить папку «${f.name}», вложенные папки и ${n} лекций?`))return;cancelActiveInk();if(lastDeletedPage&&ids.has(lastDeletedPage.note.folderId))lastDeletedPage=null;state.folders=state.folders.filter(x=>!ids.has(x.id));state.notes=state.notes.filter(x=>!ids.has(x.folderId));selectFolder(state.folders[0]?.id);changed()};
  
 // BEGIN INK PROFILES
@@ -764,7 +764,7 @@ function splitInkGaps(line){
 function segmentInk(strokes,mode='lines',writingWidth=800){
  if(mode==='gaps'){
   const lines=segmentInk(strokes,'careful',writingWidth);
-  const pieces=lines.flatMap((line,i)=>splitInkGaps(line).map(part=>({...part,gapLine:i})));
+  const pieces=lines.flatMap((line,i)=>splitInkGaps(line).map((part,j)=>({...part,gapLine:i,contextBreak:j===0&&!!line.contextBreak})));
   return pieces.length<=600?pieces:lines.map((line,i)=>({...line,gapLine:i}));
  }
  let items=strokes.filter(s=>s.tool==='pen'&&s.points.length).map((s,i)=>({s,i,...inkBounds(s)}));if(!items.length)return [];
@@ -791,7 +791,7 @@ function segmentInk(strokes,mode='lines',writingWidth=800){
  if(mode==='careful')for(let i=0;i+1<groups.length;){let a=groups[i],b=groups[i+1],gap=Math.max(b.x0-a.x1,a.x0-b.x1);if(gap>=0&&gap<=typical*.8&&Math.abs(a.cy-b.cy)<=typical*1.6){a.items.push(...b.items);a.cy=median(a.items.map(x=>x.cy));a.x0=Math.min(a.x0,b.x0);a.x1=Math.max(a.x1,b.x1);groups.splice(i+1,1)}else i++}
  // Detached dots and diacritics should stay near their host line, not form a new one.
  for(let item of small){let lo=0,hi=groups.length;while(lo<hi){let mid=(lo+hi)>>1;if(groups[mid].cy<item.cy)lo=mid+1;else hi=mid}let best=null,score=Infinity;for(let i=Math.max(0,lo-2);i<Math.min(groups.length,lo+2);i++){let g=groups[i],dy=Math.abs(g.cy-item.cy),dx=Math.max(0,g.x0-item.x1,item.x0-g.x1);if(dy<=typical*1.6&&dx<=typical*1.5&&dy+dx<score){best=g;score=dy+dx}}if(best)best.items.push(item);else groups.splice(lo,0,{cy:item.cy,x0:item.x0,x1:item.x1,items:[item]})}
- return groups.map(g=>({strokes:g.items.sort((a,b)=>a.i-b.i).map(x=>x.s),width,height:Math.max(18,typical*1.6)}));
+ return groups.map((g,i)=>({strokes:g.items.sort((a,b)=>a.i-b.i).map(x=>x.s),width,height:Math.max(18,typical*1.6),...(i>0&&g.cy-groups[i-1].cy>typical*3.5?{contextBreak:true}:{})}));
 }
 // Deliberately conservative: exact user-defined word/phrase replacements, no hallucinated rewrites.
 function parseDictionary(input){let map=new Map();for(let line of input.split(/\r?\n/)){let idx=line.indexOf('=>');if(idx<0)continue;let from=line.slice(0,idx).trim(),to=line.slice(idx+2).trim();if(from&&to&&from.length<=120&&to.length<=300&&map.size<1000)map.set(from,to)}return [...map]}
@@ -913,11 +913,22 @@ function inkCriticalSignature(text){
  const raw=String(text).normalize('NFC').toLowerCase().replace(/’/g,"'").replace(/−/g,'-');
  const numbers=Array.from(raw.matchAll(/[-+]?\p{Nd}+(?:[.,:/-]\p{Nd}+)*(?:\s?%)?|[₀₁₂₃₄₅₆₇₈₉]+/gu),m=>m[0].replace(/\s+/g,''));
  const relations=raw.match(/<=|>=|!=|==|[<>≤≥≠=±]/g)||[];
- const negations=(raw.match(/[\p{L}]+(?:'[\p{L}]+)?/gu)||[]).filter(w=>['не','нет','ни','нельзя','никогда','без','запрещено','отсутствует','кроме','no','not','never','none','nothing','neither','nor','without','cannot','except'].includes(w)||w.endsWith("n't"));
+ const words=raw.match(/[\p{L}]+(?:'[\p{L}]+)?/gu)||[];
+ const isNegation=w=>['не','нет','ни','нельзя','никогда','без','запрещено','отсутствует','кроме','no','not','never','none','nothing','neither','nor','without','cannot','except'].includes(w)||w.endsWith("n't");
+ const negations=[],negationPositions=[],otherWords=[];
+ for(const w of words){if(isNegation(w)){negations.push(w);negationPositions.push(otherWords.length)}else otherWords.push(w)}
+ // Only compare simple operand reversals; this is a review signal, not algebra.
+ const relationBindings=Array.from(raw.matchAll(/([\p{L}\p{N}_]+)\s*(<=|>=|!=|==|[<>≤≥≠=])\s*([\p{L}\p{N}_]+)/gu),m=>[m[1],m[2],m[3]]);
  // Explicit mathematical notation, exponents, currencies and temperature units.
- const math=(raw.match(/°\s*[cfсф]|[²³⁰¹⁴⁵⁶⁷⁸⁹⁺⁻×÷√^∑∫$€₽£]|(?<=[\p{L}\d)])\s*[+-](?=\s*\d)/gu)||[]).map(x=>x.replace(/\s+/gu,''));
+ const math=(raw.match(/°\s*[cfсф]|[²³⁰¹⁴⁵⁶⁷⁸⁹⁺⁻×÷√^∑∫$€₽£]|(?<=[\p{L}\d)])\s*[+-](?=\s*\d)|(?<=[\p{L}\p{N})])\s*[*/]\s*(?=[\p{L}\p{N}(])/gu)||[]).map(x=>x.replace(/\s+/gu,''));
  const identifiers=inkReviewTokens(String(text).normalize('NFC')).filter(t=>t.protected&&/[\p{L}_]/u.test(t.word)).map(t=>t.word);
- return {numbers,relations,negations,math,identifiers};
+ // A number followed by a known unit is a separate critical feature.
+ // Preserve SI case (mW and MW differ); do not infer units from ordinary words.
+ const unitPattern=/(?<![\p{L}\p{N}_])\p{Nd}+(?:[.,]\p{Nd}+)?[ \t\u00a0]*(мкг|мг|кг|г|мкл|мл|л|мм|см|км|м|мкс|мс|мин|с|ч|кВт|МВт|мВт|Вт|мкА|мА|А|мВ|кВ|В|МГц|кГц|Гц|кПа|МПа|Па|моль|µg|μg|mcg|mg|kg|g|µL|μL|mL|ml|L|mm|cm|km|m|µs|μs|ms|min|s|h|kW|MW|mW|W|µA|μA|mA|A|mV|kV|V|MHz|kHz|Hz|kPa|MPa|Pa|mol)(?![\p{L}\p{M}\p{N}_])/gu;
+ const unitMatches=Array.from(String(text).normalize('NFC').matchAll(unitPattern));
+ const units=unitMatches.map(m=>m[1].replace(/μ/g,'µ'));
+ const unitBindings=unitMatches.map((m,i)=>[m[0].slice(0,-m[1].length).trim(),units[i]]);
+ return {numbers,relations,negations,math,identifiers,units,unitBindings,negationPositions,otherWords,relationBindings};
 }
 function inkReviewIssues(text,lines){
  const issues=[];
@@ -933,7 +944,11 @@ function inkReviewIssues(text,lines){
    if(candidate===chosen)continue;
    const alt=inkReviewTokens(candidate),signature=inkCriticalSignature(candidate),kinds=[];
    if(ref.length!==alt.length)kinds.push('word_count');
-   for(const k of ['numbers','relations','negations','math','identifiers'])if(JSON.stringify(base[k])!==JSON.stringify(signature[k]))kinds.push(k);
+   for(const k of ['numbers','relations','negations','math','identifiers','units'])if(JSON.stringify(base[k])!==JSON.stringify(signature[k]))kinds.push(k);
+   // Identical number and unit sequences can still attach a unit to the wrong quantity.
+   if(!kinds.includes('numbers')&&!kinds.includes('units')&&JSON.stringify(base.unitBindings)!==JSON.stringify(signature.unitBindings))kinds.push('units');
+   if(!kinds.includes('negations')&&base.negations.length&&JSON.stringify(base.otherWords)===JSON.stringify(signature.otherWords)&&JSON.stringify(base.negationPositions)!==JSON.stringify(signature.negationPositions))kinds.push('negations');
+   if(!kinds.includes('relations')&&base.relationBindings.length===signature.relationBindings.length&&base.relationBindings.some(([l,op,r],j)=>l!==r&&['<','>','<=','>=','≤','≥'].includes(op)&&signature.relationBindings[j][0]===r&&signature.relationBindings[j][1]===op&&signature.relationBindings[j][2]===l))kinds.push('relations');
    if(kinds.length)issues.push({line:i,alternative:candidate,kinds});
   }
  }
@@ -1026,34 +1041,58 @@ function applyReviewedLine(area,lines,index,alternative){
  area.value=result.text;area.dataset.edited='1';area.focus();area.setSelectionRange(result.start,result.end);return true;
 }
 function renderInkWordReview(container,area,lines,rules,onEdit){
+ const session={};container.inkReviewSession=session;
  container.replaceChildren();
  const text=area.value,marks=inkReviewMarks(text,lines,rules),issues=inkReviewIssues(text,lines);
  const structureChanged=lines.length!==1&&text.split('\n').length!==lines.length;
  if(structureChanged)container.append(el('p','Количество строк изменено. Подсказки по исходным строкам отключены; словарные исправления доступны.','muted'));
  const REVIEW_VISIBLE_LIMIT=40;
- if(issues.length){const warning=el('details',undefined,'reviewcard');warning.append(el('summary','Смысловые расхождения: '+issues.length+' вариантов требуют сверки'));const labels={word_count:'пропущенные или лишние слова',numbers:'числа',relations:'знаки сравнения',negations:'отрицания',math:'формулы, степени или единицы',identifiers:'коды и обозначения'};let shown=0;const more=btn('Показать ещё',()=>appendIssues());function appendIssues(){const end=Math.min(issues.length,shown+REVIEW_VISIBLE_LIMIT);for(const issue of issues.slice(shown,end)){const row=el('div');row.append(el('p',(lines.length===1?'Распознанный блок':'Строка '+(issue.line+1))+': '+issue.kinds.map(k=>labels[k]).join(', '),'muted'),el('p',issue.alternative),btn(lines.length===1?'Выбрать вариант блока':'Выбрать вариант строки',()=>{if(area.value!==text)return;if(!applyReviewedLine(area,lines,issue.line,issue.alternative))return;const line=lines[issue.line],index=line.candidates.indexOf(issue.alternative);if(index>=0){line.choice=index;const select=container.closest('.reviewcard')?.querySelector('select[data-ink-review-line="'+issue.line+'"]');if(select)select.value=String(index)}onEdit()}));warning.append(row)}shown=end;more.remove();if(shown<issues.length){more.textContent='Показать ещё ('+(issues.length-shown)+')';warning.append(more)}}appendIssues();container.append(warning)}
+ if(issues.length){const warning=el('details',undefined,'reviewcard');warning.append(el('summary','Смысловые расхождения: '+issues.length+' вариантов требуют сверки'));const labels={word_count:'пропущенные или лишние слова',numbers:'числа',relations:'знаки сравнения',negations:'отрицания',math:'формулы, степени или единицы',identifiers:'коды и обозначения',units:'единицы измерения'};let shown=0;const more=btn('Показать ещё',()=>appendIssues());function appendIssues(){const end=Math.min(issues.length,shown+REVIEW_VISIBLE_LIMIT);for(const issue of issues.slice(shown,end)){const row=el('div');row.append(el('p',(lines.length===1?'Распознанный блок':'Строка '+(issue.line+1))+': '+issue.kinds.map(k=>labels[k]).join(', '),'muted'),el('p',issue.alternative),btn(lines.length===1?'Выбрать вариант блока':'Выбрать вариант строки',()=>{if(container.inkReviewSession!==session||area.value!==text)return;if(!applyReviewedLine(area,lines,issue.line,issue.alternative))return;const line=lines[issue.line],index=line.candidates.indexOf(issue.alternative);if(index>=0){line.choice=index;const select=container.closest('.reviewcard')?.querySelector('select[data-ink-review-line="'+issue.line+'"]');if(select)select.value=String(index)}onEdit()}));warning.append(row)}shown=end;more.remove();if(shown<issues.length){more.textContent='Показать ещё ('+(issues.length-shown)+')';warning.append(more)}}appendIssues();container.append(warning)}
  if(!marks.length){container.append(el('p',issues.length?'Проверьте указанные расхождения целых строк.':structureChanged?'Проверьте изменённую структуру по оригиналу.':'Явных подозрительных слов не найдено. Это не гарантия правильности текста.','muted'));return}
  const legend=el('p', 'Красное — известное словарное исправление; жёлтое — расхождение вариантов. Нажмите на слово.','muted');
- const preview=el('div',undefined,'ink-review-preview'),choice=el('div',undefined,'bar ink-visible-suggestions');let firstWord=null;
- let cursor=0;
- for(const mark of marks){
-  preview.append(document.createTextNode(text.slice(cursor,mark.start)));
-  const word=el('button',mark.word,'ink-review-word '+mark.kind);
-  word.type='button';word.title=mark.kind==='spelling'?'Возможная орфографическая ошибка':'Неоднозначное распознавание';
-  word.onclick=()=>{
-   choice.replaceChildren(el('span','Заменить «'+mark.word+'» на:'));
-   for(const option of mark.options)choice.append(btn(option,()=>{
-    if(area.value!==text)return;
-    area.value=text.slice(0,mark.start)+option+text.slice(mark.end);
-    area.focus();area.setSelectionRange(mark.start,mark.start+option.length);onEdit();
-   }));
-   choice.append(btn('Оставить как есть',()=>{choice.replaceChildren();area.focus();area.setSelectionRange(mark.start,mark.end)}));
+ const preview=el('div',undefined,'ink-review-preview'),choice=el('div',undefined,'bar ink-visible-suggestions');
+ const nav=el('div',undefined,'bar ink-review-pages'),position=el('span','','muted');
+ const pageSize=REVIEW_VISIBLE_LIMIT,pageCount=Math.ceil(marks.length/pageSize);
+ let page=0,revision=0;
+ const previous=btn('Предыдущие слова',()=>renderPage(page-1)),next=btn('Следующие слова',()=>renderPage(page+1));
+ position.setAttribute('aria-live','polite');nav.append(previous,position,next);
+ function renderPage(requested){
+  if(container.inkReviewSession!==session||area.value!==text||requested<0||requested>=pageCount)return;
+  page=requested;container.inkReviewPage=page;const currentRevision=++revision,visible=marks.slice(page*pageSize,(page+1)*pageSize);
+  preview.replaceChildren();choice.replaceChildren();
+  previous.disabled=page===0;next.disabled=page===pageCount-1;
+  position.textContent=(page*pageSize+1)+'–'+(page*pageSize+visible.length)+' из '+marks.length;
+  const compact=pageCount>1||text.length>8000;
+  let cursor=compact?Math.max(0,visible[0].start-100):0,firstWord=null;
+  const last=compact?Math.min(text.length,visible.at(-1).end+100):text.length;
+  const appendGap=(a,b)=>{
+   const gap=text.slice(a,b);
+   if(compact&&gap.length>240)preview.append(document.createTextNode(gap.slice(0,100)+' … '+gap.slice(-100)));
+   else if(gap)preview.append(document.createTextNode(gap));
   };
-  if(!firstWord)firstWord=word;preview.append(word);cursor=mark.end;
+  if(cursor>0)preview.append(document.createTextNode('… '));
+  for(const mark of visible){
+   appendGap(cursor,mark.start);
+   const word=el('button',mark.word,'ink-review-word '+mark.kind);
+   word.type='button';word.title=mark.kind==='spelling'?'Возможная орфографическая ошибка':'Неоднозначное распознавание';
+   word.onclick=()=>{
+    if(container.inkReviewSession!==session||area.value!==text||revision!==currentRevision)return;
+    choice.replaceChildren(el('span','Заменить «'+mark.word+'» на:'));
+    for(const option of mark.options)choice.append(btn(option,()=>{
+     if(container.inkReviewSession!==session||area.value!==text||revision!==currentRevision)return;
+     area.value=text.slice(0,mark.start)+option+text.slice(mark.end);
+     area.focus();area.setSelectionRange(mark.start,mark.start+option.length);onEdit();
+    }));
+    choice.append(btn('Оставить как есть',()=>{if(container.inkReviewSession!==session||area.value!==text||revision!==currentRevision)return;choice.replaceChildren();area.focus();area.setSelectionRange(mark.start,mark.end)}));
+   };
+   if(!firstWord)firstWord=word;preview.append(word);cursor=mark.end;
+  }
+  appendGap(cursor,last);if(last<text.length)preview.append(document.createTextNode(' …'));
+  if(firstWord)firstWord.onclick();
  }
- preview.append(document.createTextNode(text.slice(cursor)));
- container.append(legend,preview,choice);
- if(firstWord)firstWord.onclick();
+ container.append(legend);
+ if(pageCount>1)container.append(nav);
+ container.append(preview,choice);renderPage(Math.min(pageCount-1,Math.max(0,Number.isInteger(container.inkReviewPage)?container.inkReviewPage:0)));
 }
 // BEGIN VERIFIED INK EXPORT
 function verifiedInkSample(line,text,language,style,writer,id){
@@ -1476,11 +1515,11 @@ function openInkPractice(){
 $('inkPractice').onclick=openInkPractice;
 // BEGIN TRAINING REVIEW GUARD
 function trainingPreviewGate(){
- let active=null;
+ let active=null,disposed=false;
  return {
-  open(owner,release){if(active?.owner===owner)return;const previous=active;active={owner,release};previous?.release()},
+  open(owner,release){if(disposed)return false;if(active?.owner===owner)return true;const previous=active;active={owner,release};previous?.release();return !disposed&&active?.owner===owner},
   close(owner){if(active?.owner===owner)active=null},
-  dispose(){const previous=active;active=null;previous?.release()}
+  dispose(){disposed=true;const previous=active;active=null;previous?.release()}
  };
 }
 function bindTrainingVerification(entries,settings,consent,progress){
@@ -1519,7 +1558,7 @@ function openTrainingExport(){
   show.ontoggle=()=>{
    if(!show.open){release();return}
    if(preview)return;
-   previewGate.open(show,release);
+   if(!previewGate.open(show,release)){release();return}
    try{
     const row=verifiedInkSample(line,'sample','en','unknown','preview','preview');
     preview=el('canvas');const scale=Math.min(2,900/row.width,280/row.height);preview.width=Math.max(1,Math.ceil(row.width*scale));preview.height=Math.max(1,Math.ceil(row.height*scale));preview.style.width='100%';preview.style.height='auto';preview.style.background='#fffef9';
@@ -1547,7 +1586,7 @@ function openTrainingExport(){
   try{
    if(!consent.checked)throw Error('Подтвердите сверку текста и локальный экспорт.');
    const rows=entries.filter(e=>e.input.value.trim()).map(e=>verifiedInkSample(e.line,e.input.value,language.value,style.value,writer.value.trim(),uid()));
-   const archive=zip(visualInkEntries(rows,renderVisualInk));download(archive,'inkmind-visual-'+language.value+'-'+Date.now()+'.zip');
+   const archive=zip(visualInkEntries(rows,renderVisualInk));if(!download(archive,'inkmind-visual-'+language.value+'-'+Date.now()+'.zip'))return;
    status('Подготовлены PNG, штрихи и эталонные строки: '+rows.length+'. Это растровые копии штрихов, не фотографии.');
   }catch(e){status(e.message);alert(e.message)}
  }));
@@ -1558,8 +1597,8 @@ function openTrainingExport(){
    if(!rows.length)throw Error('Введите хотя бы одну проверенную строку.');
    const blob=new Blob([rows.map(r=>JSON.stringify(r)).join('\n')+'\n'],{type:'application/x-ndjson'});
    if(blob.size>8*1024*1024)throw Error('Файл больше 8 МБ. Экспортируйте меньше строк.');
+   if(!download(blob,'inkmind-verified-'+language.value+'-'+Date.now()+'.jsonl'))return false;
    try{localStorage.setItem('inkmind-training-writer',writer.value.trim())}catch{}
-   download(blob,'inkmind-verified-'+language.value+'-'+Date.now()+'.jsonl');
    status('Подготовлено проверенных строк: '+rows.length+'. Обучение ещё не выполнялось.');
    return true;
   }catch(e){status(e.message);return false}
@@ -1567,15 +1606,23 @@ function openTrainingExport(){
  $('modal').addEventListener('close',()=>previewGate.dispose(),{once:true});
 }
 $('trainingExport').onclick=openTrainingExport;
+// BEGIN ORIGINAL REVIEW PREVIEW
+let activeReviewOriginal=null;
+function releaseReviewOriginal(){const old=activeReviewOriginal;activeReviewOriginal=null;old?.close()}
+$('modal').addEventListener('close',()=>{if(!$('modal').open)releaseReviewOriginal()});
 function reviewOriginalLine(line,number){
  const details=el('details');details.dataset.inkOriginal='1';details.append(el('summary','Оригинальный почерк · строка '+number));
  let canvas=null,notice=null;
- const release=()=>{if(canvas){canvas.width=1;canvas.height=1;canvas.remove();canvas=null}};
+ const release=()=>{if(canvas){canvas.width=1;canvas.height=1;canvas.remove();canvas=null}if(activeReviewOriginal?.owner===details)activeReviewOriginal=null};
+ const close=()=>{release();details.open=false};
  const fail=message=>{release();if(!notice){notice=el('p',message,'muted');notice.setAttribute('role','status');details.append(notice)}else notice.textContent=message};
  details.ontoggle=()=>{
-  if(!details.open){release();return}
+  const host=details.closest('#modalContent');
+  if(!details.open||!$('modal').open||host!==$('modalContent')){close();return}
   if(canvas)return;
-  for(const other of details.closest('#modalContent')?.querySelectorAll('details[data-ink-original][open]')||[])if(other!==details)other.open=false;
+  releaseReviewOriginal();
+  for(const other of host.querySelectorAll('details[data-ink-original][open]'))if(other!==details)other.open=false;
+  activeReviewOriginal={owner:details,close};
   try{
    const local=localLineInk(line);if(!local){fail('Нет доступных штрихов.');return}
    const scale=Math.min(2,1200/local.width,260/local.height);
@@ -1588,6 +1635,7 @@ function reviewOriginalLine(line,number){
  };
  return details;
 }
+// END ORIGINAL REVIEW PREVIEW
 // BEGIN REVIEW SAVE PLAN
 // Compare exactly the coordinates and timestamps passed to the recognition
 // engine. Marker strokes and appearance-only edits do not affect a transcript.
@@ -1866,7 +1914,7 @@ function inkReviewNavigation(lines,onOpen){
 function showReview(done){let div=el('div',undefined,'ink-transcript-review'),fields=[];const validation=el('p',undefined,'review-save-error');validation.setAttribute('role','alert');validation.hidden=true;const reviewError=message=>{validation.textContent=message;validation.hidden=false;status(message);return false};div.append(validation);const complete=done.items.reduce((sum,item)=>sum+item.lines.filter(l=>l.candidates?.length).length,0);div.append(el('p',`Распознано строк: ${complete} из ${done.total} · ${((performance.now()-done.started)/1000).toFixed(1)} с. Исходная рукопись сохранена.`,'muted review-summary'));if(!complete){const errors=[...new Set(done.items.flatMap(item=>item.lines.map(l=>l.error).filter(Boolean)))];if(errors.length){const e=el('p',errors.join(' · '),'recognition-failure');e.setAttribute('role','alert');div.append(e)}else div.append(el('p','Движок не вернул текст. Попробуйте другой режим или язык.','recognition-failure'));}for(let item of done.items){let card=el('div',undefined,'reviewcard');const head=el('div',undefined,'review-card-head');head.append(el('strong','Страница '+item.number));if(item.lines.some(x=>x.layoutWarning))card.append(el('p','Колонки не удалось надёжно разделить: обработано по обычным строкам. Проверьте порядок текста.','muted'));else if(item.lines.some(x=>x.column))card.append(el('p','Порядок чтения: левая колонка, затем правая.','muted'));const hasResults=item.lines.some(x=>x.candidates?.length);const enabled=el('input');enabled.type='checkbox';enabled.checked=hasResults;const pageLabel=el('label',undefined,'review-check');pageLabel.append(enabled,document.createTextNode('Сохранить страницу'));head.append(pageLabel);card.append(head);if(!hasResults)card.append(el('p','Текст не получен. Рукопись сохранена. Можно повторить распознавание или ввести текст вручную.','muted'));let area=el('textarea');area.setAttribute('aria-label','Расшифровка страницы '+item.number);area.dir='auto';area.lang=done.lang;area.spellcheck=true;let original=()=>item.lines.map(x=>x.candidates?.[0]||'').join('\n'),selected=()=>item.lines.map(x=>x.candidates?.[x.choice||0]||'[не распознано]').join('\n');let wordReview=el('div'),wordTimer;const refreshWords=()=>renderInkWordReview(wordReview,area,item.lines,done.rules||[],()=>{area.dataset.edited='1';refreshWords()});let sync=()=>{area.value=selected();info.textContent='Исправления — только по вашему выбору.';refreshWords()};let info=el('p','','muted review-hint');let details=el('details');details.append(el('summary','Альтернативы по строкам и исходный результат'),el('p','Выбор варианта изменяет только соответствующую строку. Остальные ручные правки сохраняются. Числа рядом с вариантами показывают поддержку проходов, а не вероятность правильности.','muted'));const originalViews=[];const originalView=(line,i)=>{const view=reviewOriginalLine(line,i+1);originalViews[i]=view;return view};item.lines.forEach((line,i)=>{if(!line.candidates?.length){details.append(el('p',`Строка ${i+1}: ${line.error||'нет результата'}`,'muted'),originalView(line,i),personalInkReview(line,done.lang,word=>{if(!applyReviewedLine(area,item.lines,i,word))return false;validation.hidden=true;refreshWords();return true}));return}let sel=el('select');sel.setAttribute('aria-label','Вариант распознавания · страница '+item.number+', строка '+(i+1));sel.dataset.inkReviewLine=String(i);line.candidates.forEach((c,j)=>sel.append(new Option(inkCandidateEvidenceLabel(c,line.consensus,j),j)));if(line.consensus?.emptyPasses>0)details.append(el('p','Строка '+(i+1)+': один или несколько проходов не вернули текст. Сверьте оригинал.','muted'));else if(line.consensus?.passes>=2)details.append(el('p',line.consensus.agreement?'Строка '+(i+1)+': первые варианты совпали (это не гарантия точности).':'Строка '+(i+1)+': варианты расходятся. Сверьте оригинал.','muted'));sel.onchange=()=>{const index=Number(sel.value);if(!Number.isInteger(index)||!line.candidates[index]||!applyReviewedLine(area,item.lines,i,line.candidates[index])){sel.value=String(line.choice||0);return}line.choice=index;refreshWords()};details.append(el('label',(line.column?'Колонка '+line.column+' · ':'')+'Строка '+(i+1)),sel,originalView(line,i),personalInkReview(line,done.lang,word=>{if(!applyReviewedLine(area,item.lines,i,word))return false;validation.hidden=true;refreshWords();return true}))});details.append(el('pre',original()));enabled.onchange=()=>{validation.hidden=true};area.oninput=()=>{validation.hidden=true;area.dataset.edited='1';clearTimeout(wordTimer);wordTimer=setTimeout(refreshWords,180)};sync();const actions=el('div',undefined,'review-actions');const omitted=btn('Пропустить нераспознанные',()=>{const result=omitUnrecognizedLines(area.value);if(!result.removed)return;if(!confirm('Пропустить '+result.removed+' нераспознанных строк? Рукопись останется на листе.'))return;area.value=result.text;area.dataset.edited='1';validation.hidden=true;enabled.checked=!!result.text.trim();omitted.disabled=true;omitted.hidden=true;refreshWords();});omitted.disabled=!item.lines.some(l=>!l.candidates?.length);omitted.hidden=omitted.disabled;const copy=btn('Копировать текст',async()=>{try{await navigator.clipboard.writeText(area.value);status('Текст скопирован.')}catch{area.focus();area.select();status('Выделен текст для копирования.')}});actions.append(omitted,copy);const priority=inkReviewNavigation(item.lines,index=>{const view=originalViews[index];if(!view)return;details.open=true;view.open=true;view.scrollIntoView({block:'nearest'});});card.append(area,actions,priority,details,info,wordReview);div.append(card);fields.push({item,area,enabled,raw:original(),dispose:()=>clearTimeout(wordTimer)})}if(!fields.length){status('Распознавание не удалось: проверьте модель и язык.');return}div.style.maxHeight='none';div.style.overflow='visible';let replace=el('input');replace.type='checkbox';let label=el('label',undefined,'review-check');label.append(replace,document.createTextNode('Заменить существующий текст (иначе добавить)'));div.append(el('p','Исправьте пропуски или явно пропустите нераспознанные строки. Неотмеченные страницы и исходная рукопись останутся неизменными.','muted'),label,btn('Запомнить мои исправления',()=>{let existing=parseDictionary(state.dictionary||''),known=new Map(existing);let pairs=learnedInkBatchPairs(fields.filter(f=>f.enabled.checked).map(f=>({raw:f.raw,accepted:f.area.value,edited:!!f.area.dataset.edited})),known,1000-existing.length);if(!pairs.length){status('Нет безопасных новых правил. Исправьте текст вручную или откройте личный словарь.');return}if(!confirm('Сохранить эти точные правила в локальный словарь?\n'+pairs.map(([x,y])=>x+' → '+y).join('\n')))return;let addition=pairs.map(([x,y])=>x+' => '+y).join('\n'),old=String(state.dictionary||'').trimEnd(),next=old+(old?'\n':'')+addition;if(next.length>150000){status('Личный словарь заполнен.');return}state.dictionary=next;markNoteChanged(null);save();status('Запомнено правил: '+pairs.length+'. Исходная рукопись не изменена.')}));const show=()=>{ask('Проверка расшифровки',div,()=>{let n=state.notes.find(n=>n.id===done.note);if(!n)return reviewError('Лекция удалена.');const plan=planReviewedSave(n.pages,fields.map(f=>({...f,enabled:f.enabled.checked,text:f.area.value})),replace.checked);if(!plan.ok){const reasons={none:'Выберите хотя бы одну страницу.',stale:'Страница была заменена или удалена. Не применяю изменения.',ink_changed:'Штрихи изменились после запуска распознавания. Скопируйте нужный текст вручную или повторите распознавание.',empty:'Пустая расшифровка. Снимите отметку или введите текст.',unresolved:'Есть пометки [не распознано]. Исправьте их или снимите отметку страницы.'};return reviewError((plan.page?'Страница '+plan.page+': ':'')+reasons[plan.reason])}if(!plan.patches.length){status('Расшифровка уже сохранена. Повторный текст не добавлен.');return true}if(plan.conflicts.length&&!confirm('Текст изменился во время распознавания на страницах '+plan.conflicts.join(', ')+'. Всё равно заменить?'))return false;for(let {p,item,raw,text,previous,next} of plan.patches){p.recognitionHistory=Array.isArray(p.recognitionHistory)?p.recognitionHistory:[];p.recognitionHistory.push({at:now(),lang:done.lang,raw,accepted:text,previousText:previous,alternatives:item.lines.map(l=>l.candidates||[]),failedLines:item.lines.filter(l=>!l.candidates?.length).length,totalLines:item.lines.length,rawSchema:2});if(p.recognitionHistory.length>20)p.recognitionHistory.shift();p.text=next}markNoteChanged(n);save();if(current()===n)render();status('Сохранено страниц: '+plan.patches.length+(plan.duplicates.length?' · без изменений: '+plan.duplicates.length:'')+'. Оригинальные штрихи не изменены.')},'Применить');$('modal').addEventListener('close',()=>{for(const f of fields)f.dispose();for(const d of div.querySelectorAll('details[data-ink-original][open]'))d.open=false},{once:true})};if($('modal').open){$('modal').addEventListener('close',show,{once:true});status('Закройте текущее окно для проверки')}else show()}
 // Only the last 20 UTF-16 units are sent to the SDK; avoid joining all earlier lines.
 // Failed lines must break the context chain; never join text across an unknown gap.
-function recognitionContext(lines,end){let tail='';const column=lines[end]?.column;for(let i=end-1;i>=0&&tail.length<20;i--){if(lines[i].column!==column)break;const part=String(lines[i].candidates?.[0]||'').trim();if(!part||lines[i].error||lines[i].layoutWarning||(lines[i].consensus?.emptyPasses>0||(lines[i].consensus?.passes>=2&&!lines[i].consensus.agreement)))break;const sameGapLine=Number.isInteger(lines[i].gapLine)&&lines[i].gapLine===lines[i+1]?.gapLine;tail=(part+(tail?(sameGapLine?' ':'\n'):'')+tail).slice(-20)}return /^[\uDC00-\uDFFF]/u.test(tail)?tail.slice(1):tail}
+function recognitionContext(lines,end){let tail='';const column=lines[end]?.column;for(let i=end-1;i>=0&&tail.length<20;i--){if(lines[i].column!==column||lines[i+1]?.contextBreak)break;const part=String(lines[i].candidates?.[0]||'').trim();if(!part||lines[i].error||lines[i].layoutWarning||(lines[i].consensus?.emptyPasses>0||(lines[i].consensus?.passes>=2&&!lines[i].consensus.agreement)))break;const sameGapLine=Number.isInteger(lines[i].gapLine)&&lines[i].gapLine===lines[i+1]?.gapLine;tail=(part+(tail?(sameGapLine?' ':'\n'):'')+tail).slice(-20)}return /^[\uDC00-\uDFFF]/u.test(tail)?tail.slice(1):tail}
 function mergeInkCandidates(primary,secondary){
  const seen=new Set(),out=[];
  for(const list of [primary,secondary])for(const value of list){
@@ -1989,13 +2037,29 @@ function recognitionInput(line,mode){
 // Avoid repeating exactly the same geometry without context. Use an
 // independently resampled copy when the ordinary retry adds no information.
 function sameInkInput(a,b){
- if(!a||!b||a.width!==b.width||a.height!==b.height||a.strokes.length!==b.strokes.length)return false;
- return a.strokes.every((s,i)=>s.points.length===b.strokes[i].points.length&&s.points.every((p,j)=>p.length===b.strokes[i].points[j].length&&p.every((v,k)=>v===b.strokes[i].points[j][k])));
+ // Compare the values actually consumed by MainActivity.recognizeV2:
+ // float coordinates and writing area, monotonic relative integer times.
+ // Pressure and absolute epoch offsets are not inputs to ML Kit.
+ if(!a||!b||Math.fround(a.width)!==Math.fround(b.width)||Math.fround(a.height)!==Math.fround(b.height)||a.strokes.length!==b.strokes.length)return false;
+ let baseA=null,baseB=null,lastA=0,lastB=0;
+ for(let i=0;i<a.strokes.length;i++){
+  const p=a.strokes[i].points,q=b.strokes[i].points;if(p.length!==q.length)return false;
+  for(let j=0;j<p.length;j++){
+   const x=p[j],y=q[j];if(!x.slice(0,3).every(Number.isFinite)||!y.slice(0,3).every(Number.isFinite)||x.length<3||y.length<3)return false;
+   if(Math.fround(x[0])!==Math.fround(y[0])||Math.fround(x[1])!==Math.fround(y[1]))return false;
+   const ta=Math.max(0,Math.trunc(x[2])),tb=Math.max(0,Math.trunc(y[2]));
+   if(baseA===null){baseA=ta;baseB=tb}
+   lastA=Math.max(lastA,ta);lastB=Math.max(lastB,tb);
+   if(lastA-baseA!==lastB-baseB)return false;
+  }
+ }
+ return true;
 }
 function denseRetryInput(base){
  if(!base)return null;
  const strokes=densifyInk(base.strokes,Math.max(2,Math.min(8,base.height/12)));
- return strokes?{...base,strokes}:null;
+ const dense=strokes?{...base,strokes}:null;
+ return dense&&!sameInkInput(base,dense)?dense:null;
 }
 function chooseInkRetry(line,mode,lang,hasContext,empty){
  const primary=primaryInkInput(line,mode);
@@ -2168,7 +2232,7 @@ $('typesetSelection').onclick=selectedTypeset;
 $('typesetClear').onclick=()=>{const p=curPage();if(!p||drawing||batch)return;const blocks=p.typesetBlocks??[];if(!validTypesetBlocks(blocks)){status('Повреждённые печатные фрагменты не применяются.');return}const div=el('div'),hint=el('p','Выделите текст на листе и выберите «В печатный вид». Исходные штрихи не удаляются.','muted'),fields=[];div.append(hint);for(const [i,b] of blocks.entries()){const section=el('section',undefined,'reviewcard'),area=el('textarea'),keep=el('input');area.value=b.text;area.maxLength=4000;area.setAttribute('aria-label','Печатный фрагмент '+(i+1));keep.type='checkbox';keep.checked=true;const label=el('label','Сохранить фрагмент ');label.append(keep);section.append(el('strong','Фрагмент '+(i+1)),el('p',typesetMatches(p,b)?'Соответствует исходным штрихам':'Штрихи изменены. В просмотре остался оригинал. Текст доступен здесь.','muted'),area,label);fields.push({b,area,keep});div.append(section)}ask('Печатные фрагменты',div,()=>{if(curPage()!==p||p.typesetBlocks!==blocks&&p.typesetBlocks!==undefined){hint.textContent='Страница изменилась. Откройте окно заново.';return false}const next=fields.filter(f=>f.keep.checked).map(f=>({...f.b,text:f.area.value.trim()}));if(!validTypesetBlocks(next)){hint.textContent='Проверьте текст фрагментов.';return false}if(next.length<blocks.length&&!confirm('Убрать отмеченные к удалению печатные фрагменты? Рукопись останется.'))return false;pushHistory(snapshot(p));p.typesetBlocks=next;changed();return true},'Сохранить')};
 
 function startRecognition(all,options={}){if(batch||!native()||drawing)return;let n=current();if(!n)return;const index=n.pages.indexOf(curPage()),[first,last]=options.range||(all?[0,n.pages.length-1]:[index,index]);const plan=recognitionRange(n.pages,first,last,options.mode||$('recognitionMode').value,p=>pageSize(p).w);if(!plan.ok){if(all&&!options.onDone)chooseRecognitionRange(n,options,plan);else status('Рукопись слишком большая для одного запроса. Разделите страницу или выберите режим по строкам.');return}if(!plan.items.length){status('Нет рукописных штрихов.');return}let items;try{items=snapshotRecognitionItems(plan.items,clone)}catch(e){status(e.message);return}batch={note:n.id,lang:$('lang').value,mode:options.mode||$('recognitionMode').value,items,onDone:options.onDone,started:performance.now(),index:0,line:0,total:items.reduce((a,x)=>a+x.lines.length,0),completed:0,correct:$('autoCorrect').checked||$('commonCorrect').checked,rules:dictionaryRules($('lang').value,$('autoCorrect').checked,$('commonCorrect').checked)};recognitionButtons(true);prepareRecognitionModel()}
-window.inkRecognitionV2Result=(ok,msg)=>{let r;try{r=JSON.parse(msg)}catch(e){return}if(!batch||r.id!==recognitionTarget)return;clearTimeout(recognitionTimer);let line=batch.items[batch.index].lines[batch.line];const candidates=ok&&Array.isArray(r.candidates)?mergeInkCandidates([],r.candidates):[];recognitionTarget=null;const canRetry=ok&&!line.retryWithoutContext&&(!candidates.length||batch.mode==='careful'||batch.mode==='columns');const recovery=canRetry?chooseInkRetry(line,batch.mode,batch.lang,!!line.sentContext,!candidates.length):null;if(recovery){line.variant=recovery.input;line.denseRetried=recovery.dense;line.emptyRetried=!candidates.length;line.inkPasses=[candidates];line.firstCandidates=candidates;line.candidates=candidates;line.retryWithoutContext=true;nextRecognition();return}if(line.inkPasses){line.inkPasses.push(candidates);line.consensus=inkPassConsensus(line.inkPasses);line.candidates=line.consensus.candidates;if(ok&&!line.denseRetried&&shouldThirdInkPass(line.inkPasses,batch.mode==='columns'?'careful':batch.mode)){const dense=denseRetryInput(line.variant||localLineInk(line));if(dense){line.variant=dense;line.denseRetried=true;nextRecognition();return}}delete line.inkPasses}else line.candidates=mergeInkCandidates(line.firstCandidates||[],candidates);delete line.payload;delete line.firstCandidates;delete line.variant;line.error=line.candidates.length?null:(r.error||'Движок не вернул ни одного варианта текста.');if(!ok&&String(r.error).startsWith('Движок занят:')&&!line.candidates.length){let done=batch;batch=null;recognitionTarget=null;recognitionButtons(false);for(let item of done.items)for(let l of item.lines)if(!l.candidates?.length)l.error=r.error;status(r.error);if(done.onDone)done.onDone(done);else showReview(done);return}if(!ok&&String(r.error).startsWith('Превышено время ожидания.')){let done=batch;batch=null;recognitionButtons(false);for(let item of done.items)for(let l of item.lines)if(!l.candidates)l.error=r.error;status(r.error);if(done.onDone)done.onDone(done);else showReview(done);return}if(!ok&&String(r.error).startsWith('Сначала загрузите модель')){let done=batch;batch=null;recognitionTarget=null;recognitionButtons(false);status(r.error);for(let item of done.items)for(let l of item.lines)if(!l.candidates?.length)l.error=r.error;if(done.onDone)done.onDone(done);else showReview(done);return}batch.line++;batch.completed++;nextRecognition()};
+window.inkRecognitionV2Result=(ok,msg)=>{let r;try{r=JSON.parse(msg)}catch(e){return}if(!batch||!r||typeof r.id!=='string'||r.id!==recognitionTarget)return;clearTimeout(recognitionTimer);let line=batch.items[batch.index].lines[batch.line];const candidates=ok&&Array.isArray(r.candidates)?mergeInkCandidates([],r.candidates):[];recognitionTarget=null;const canRetry=ok&&!line.retryWithoutContext&&(!candidates.length||batch.mode==='careful'||batch.mode==='columns');const recovery=canRetry?chooseInkRetry(line,batch.mode,batch.lang,!!line.sentContext,!candidates.length):null;if(recovery){line.variant=recovery.input;line.denseRetried=recovery.dense;line.emptyRetried=!candidates.length;line.inkPasses=[candidates];line.firstCandidates=candidates;line.candidates=candidates;line.retryWithoutContext=true;nextRecognition();return}if(line.inkPasses){line.inkPasses.push(candidates);line.consensus=inkPassConsensus(line.inkPasses);line.candidates=line.consensus.candidates;if(ok&&!line.denseRetried&&shouldThirdInkPass(line.inkPasses,batch.mode==='columns'?'careful':batch.mode)){const dense=denseRetryInput(line.variant||localLineInk(line));if(dense){line.variant=dense;line.denseRetried=true;nextRecognition();return}}delete line.inkPasses}else line.candidates=mergeInkCandidates(line.firstCandidates||[],candidates);delete line.payload;delete line.firstCandidates;delete line.variant;line.error=line.candidates.length?null:(r.error||'Движок не вернул ни одного варианта текста.');if(!ok&&String(r.error).startsWith('Движок занят:')){let done=batch;batch=null;recognitionTarget=null;recognitionButtons(false);for(let item of done.items)for(let l of item.lines)if(!l.candidates?.length)l.error=r.error;status(r.error);if(done.onDone)done.onDone(done);else showReview(done);return}if(!ok&&String(r.error).startsWith('Превышено время ожидания.')){let done=batch;batch=null;recognitionButtons(false);for(let item of done.items)for(let l of item.lines)if(!l.candidates)l.error=r.error;status(r.error);if(done.onDone)done.onDone(done);else showReview(done);return}if(!ok&&String(r.error).startsWith('Сначала загрузите модель')){let done=batch;batch=null;recognitionTarget=null;recognitionButtons(false);status(r.error);for(let item of done.items)for(let l of item.lines)if(!l.candidates?.length)l.error=r.error;if(done.onDone)done.onDone(done);else showReview(done);return}batch.line++;batch.completed++;nextRecognition()};
 $('model').onclick=()=>{try{window.InkNative.download($('lang').value);status('Загрузка языковой модели…')}catch(e){status(e.message)}};window.inkModelResult=(ok,msg)=>status(msg);$('modelStatus').onclick=()=>{try{window.InkNative.modelStatus($('lang').value)}catch(e){status(e.message)}};$('modelDelete').onclick=()=>{if(confirm('Удалить локальную модель? Рукописи останутся.'))try{window.InkNative.deleteModel($('lang').value)}catch(e){status(e.message)}};$('recognize').onclick=()=>startRecognition(false);$('recognizeAll').onclick=()=>startRecognition(true);
 // A dictation segment is inserted at the original cursor only while the
 // source text is unchanged. Concurrent edits are never overwritten.

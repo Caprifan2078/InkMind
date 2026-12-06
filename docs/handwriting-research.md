@@ -48,3 +48,19 @@ Source: https://huggingface.co/datasets/Omar-2002/ru_benchmark_data
 - CI uses the PP-OCRv6 Tiny Cyrillic recognizer plus the pinned PP-OCRv6 Tiny detector. It stores only aggregate CER/WER, per-condition and writer-range metrics, latency and error counts. It does not store transcripts, filenames, page images or writer IDs.
 - This is a stress test, not a clean independent validation: the PP-OCRv6 model's possible overlap with HWR200 training data is unknown. Do not treat its score as an unbiased generalization estimate.
 - Scoring uses NFC, casefold and collapsed whitespace while retaining punctuation. It reports corpus CER/WER and page-mean rates capped at 100%, with runaway pages counted separately.
+
+
+## Agreement is not confidence: observed review-queue tradeoff
+
+Evidence: Android handwriting benchmark run [47656127418](https://github.com/Caprifan2078/InkMind/actions/runs/47656127418), agreement audit on 318 deduplicated Russian human samples. Baseline normalized exact matches: 243/318 (76.4%). Both geometry alternatives agreed with the baseline on 288 samples, of which 236 were correct. Mixed agreement: 25 samples, 5 correct. Total disagreement: 5 samples, 2 correct.
+
+A hypothetical policy flagging everything except agreement of both variants would send 30/318 samples (9.4%) for review, catch 23/75 baseline errors (30.7% recall), and leave 52 errors unflagged (52/288 = 18.1% residual risk). These are retrospective descriptive counts, not calibrated confidence or generalization. The weaker rule accepting agreement with any available variant has identical counts in this run because no rows had only one variant available.
+
+The separate paired raster-vs-digital evaluation reports 238/318 exact digital matches under its own scoring contract; do not merge these scores. The new review-policy audit records flagged and unflagged errors, review fraction, and error recall, including null denominators. No automatic acceptance or candidate replacement is enabled. Prioritize a wider independent Russian corpus, including varied words, unseen writers and line-length handwriting, before tuning the review rules.
+
+
+## Full-page baseline result and dataset integrity gate
+
+The completed run [47668762935](https://github.com/Caprifan2078/InkMind/actions/runs/47668762935) measured the pinned PP-OCRv6 pipeline on all 199 pages: 101,548 character edits / 185,260 reference characters (CER 54.81%), 23,991 word edits / 26,751 reference words (WER 89.68%), and 0 exact pages. Scan CER 38.34%, dark-photo CER 60.11%, light-photo CER 66.77%. These are aggregate edit rates, not percentages of wholly correct words or pages. The visual recognizer is not ready to replace the digital-ink recognizer.
+
+The page benchmark now hashes actual image bytes and groups NFC/casefold/whitespace-normalized full references. It reports duplicate copies, groups across writers and capture conditions, conflicting labels for identical images, and the number and size of connected writer groups. Any later split must keep linked writers together. This detects exact full-page overlap, not shared passages, near-duplicate images or unknown overlap with model pretraining. It does not create or certify a train/test split, download new training data, or retrain a model. Only aggregate counts are exported.
