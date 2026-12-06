@@ -107,14 +107,75 @@ def audit(data):
                 scope='Metadata only; no OCR, model training, image deduplication or independence claim')
 
 
-def probe(path):
+VAL_SHA256 = '58906cc9cdad2514597a20ec9dfb2ff9663f14e65f67f7c2af6b8706ccd398e7'
+
+def split_overlap(test, val):
+    """Compare publisher test/validation metadata without exporting labels or paths."""
+    def collect(data):
+        names = set()
+        missing = 0
+        for image in data['images']:
+            name = image.get('file_name')
+            if not isinstance(name, str) or not name.strip():
+                missing += 1
+                continue
+            names.add(name.replace('\\', '/').strip())
+        texts = set()
+        for ann in data['annotations']:
+            attrs = ann.get('attributes')
+            raw = attrs.get('translation') if isinstance(attrs, dict) else None
+            if isinstance(raw, str):
+                text = ' '.join(unicodedata.normalize('NFC', raw).casefold().split())
+                if re.search(r'[а-яё]', text):
+                    texts.add(text)
+        return names, missing, texts
+    tn, tm, tt = collect(test)
+    vn, vm, vt = collect(val)
+    shared = tt & vt
+    return dict(test_unique_file_names=len(tn), validation_unique_file_names=len(vn),
+                test_missing_file_names=tm, validation_missing_file_names=vm,
+                shared_file_names=len(tn & vn), test_unique_texts=len(tt),
+                validation_unique_texts=len(vt), shared_normalized_texts=len(shared),
+                shared_multiword_texts=sum(len(t.split()) >= 2 for t in shared),
+                shared_five_word_texts=sum(len(t.split()) >= 5 for t in shared),
+                scope='Exact file names and annotation text only; no image byte or writer independence claim')
+
+def split_selftest():
+    def fixture(names, texts):
+        return dict(images=[dict(file_name=x) for x in names],
+                    annotations=[dict(attributes={'translation': x}) for x in texts])
+    secret = 'Очень длинная строка секретного текста'
+    for n in range(1,201):
+        a = fixture(['folder/'+str(i) for i in range(n)], [secret, 'слово', 'другой текст'])
+        b = fixture(['folder\\'+str(i) for i in range(n//2,n+1)], [secret.upper(), 'СЛОВО', 'новый текст'])
+        r = split_overlap(a,b)
+        assert r['shared_file_names'] == n-n//2
+        assert r['shared_normalized_texts'] == 2 and r['shared_multiword_texts'] == 1
+        assert r['shared_five_word_texts'] == 1
+        assert secret not in json.dumps(r,ensure_ascii=False) and 'folder' not in json.dumps(r)
+    print('PASS: 200 split overlap scenarios and aggregate-only output')
+
+def read_pinned(path, checksum, expected_size=None):
     path = Path(path)
-    if path.stat().st_size != SIZE:
+    size = path.stat().st_size
+    if not 0 < size <= 15000000 or (expected_size is not None and size != expected_size):
         raise ValueError('Pinned annotation size mismatch')
     raw = path.read_bytes()
-    if hashlib.sha256(raw).hexdigest() != SHA256:
+    if hashlib.sha256(raw).hexdigest() != checksum:
         raise ValueError('Pinned annotation SHA256 mismatch')
-    result = audit(json.loads(raw))
+    return json.loads(raw)
+
+def probe(path, validation=None):
+    test = read_pinned(path, SHA256, SIZE)
+    result = audit(test)
+    if validation is not None:
+        val = read_pinned(validation, VAL_SHA256)
+        val_report = audit(val)
+        if not val_report['pages_with_russian_text']:
+            raise ValueError('Validation annotation schema yields no Russian text')
+        result['validation_sha256'] = VAL_SHA256
+        result['validation_metadata'] = val_report
+        result['test_validation_overlap'] = split_overlap(test, val)
     if not result['pages_with_russian_text']:
         raise ValueError('No Russian text annotations recognized; schema requires inspection')
     return dict(source='ai-forever/school_notebooks_RU', revision=REVISION,
@@ -184,13 +245,15 @@ if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--selftest', action='store_true')
     p.add_argument('--annotations', type=Path)
+    p.add_argument('--validation', type=Path)
     p.add_argument('--output', type=Path)
     a = p.parse_args()
     if a.selftest:
         selftest()
+        split_selftest()
     else:
         if not a.annotations or not a.output:
             p.error('Supply --annotations and --output; download the pinned JSON separately: ' + URL)
-        result = probe(a.annotations)
+        result = probe(a.annotations, a.validation)
         a.output.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding='utf-8')
         print(json.dumps(result, ensure_ascii=False))
