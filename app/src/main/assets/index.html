@@ -1041,12 +1041,13 @@ function applyReviewedLine(area,lines,index,alternative){
  area.value=result.text;area.dataset.edited='1';area.focus();area.setSelectionRange(result.start,result.end);return true;
 }
 function renderInkWordReview(container,area,lines,rules,onEdit){
+ const session={};container.inkReviewSession=session;
  container.replaceChildren();
  const text=area.value,marks=inkReviewMarks(text,lines,rules),issues=inkReviewIssues(text,lines);
  const structureChanged=lines.length!==1&&text.split('\n').length!==lines.length;
  if(structureChanged)container.append(el('p','Количество строк изменено. Подсказки по исходным строкам отключены; словарные исправления доступны.','muted'));
  const REVIEW_VISIBLE_LIMIT=40;
- if(issues.length){const warning=el('details',undefined,'reviewcard');warning.append(el('summary','Смысловые расхождения: '+issues.length+' вариантов требуют сверки'));const labels={word_count:'пропущенные или лишние слова',numbers:'числа',relations:'знаки сравнения',negations:'отрицания',math:'формулы, степени или единицы',identifiers:'коды и обозначения',units:'единицы измерения'};let shown=0;const more=btn('Показать ещё',()=>appendIssues());function appendIssues(){const end=Math.min(issues.length,shown+REVIEW_VISIBLE_LIMIT);for(const issue of issues.slice(shown,end)){const row=el('div');row.append(el('p',(lines.length===1?'Распознанный блок':'Строка '+(issue.line+1))+': '+issue.kinds.map(k=>labels[k]).join(', '),'muted'),el('p',issue.alternative),btn(lines.length===1?'Выбрать вариант блока':'Выбрать вариант строки',()=>{if(area.value!==text)return;if(!applyReviewedLine(area,lines,issue.line,issue.alternative))return;const line=lines[issue.line],index=line.candidates.indexOf(issue.alternative);if(index>=0){line.choice=index;const select=container.closest('.reviewcard')?.querySelector('select[data-ink-review-line="'+issue.line+'"]');if(select)select.value=String(index)}onEdit()}));warning.append(row)}shown=end;more.remove();if(shown<issues.length){more.textContent='Показать ещё ('+(issues.length-shown)+')';warning.append(more)}}appendIssues();container.append(warning)}
+ if(issues.length){const warning=el('details',undefined,'reviewcard');warning.append(el('summary','Смысловые расхождения: '+issues.length+' вариантов требуют сверки'));const labels={word_count:'пропущенные или лишние слова',numbers:'числа',relations:'знаки сравнения',negations:'отрицания',math:'формулы, степени или единицы',identifiers:'коды и обозначения',units:'единицы измерения'};let shown=0;const more=btn('Показать ещё',()=>appendIssues());function appendIssues(){const end=Math.min(issues.length,shown+REVIEW_VISIBLE_LIMIT);for(const issue of issues.slice(shown,end)){const row=el('div');row.append(el('p',(lines.length===1?'Распознанный блок':'Строка '+(issue.line+1))+': '+issue.kinds.map(k=>labels[k]).join(', '),'muted'),el('p',issue.alternative),btn(lines.length===1?'Выбрать вариант блока':'Выбрать вариант строки',()=>{if(container.inkReviewSession!==session||area.value!==text)return;if(!applyReviewedLine(area,lines,issue.line,issue.alternative))return;const line=lines[issue.line],index=line.candidates.indexOf(issue.alternative);if(index>=0){line.choice=index;const select=container.closest('.reviewcard')?.querySelector('select[data-ink-review-line="'+issue.line+'"]');if(select)select.value=String(index)}onEdit()}));warning.append(row)}shown=end;more.remove();if(shown<issues.length){more.textContent='Показать ещё ('+(issues.length-shown)+')';warning.append(more)}}appendIssues();container.append(warning)}
  if(!marks.length){container.append(el('p',issues.length?'Проверьте указанные расхождения целых строк.':structureChanged?'Проверьте изменённую структуру по оригиналу.':'Явных подозрительных слов не найдено. Это не гарантия правильности текста.','muted'));return}
  const legend=el('p', 'Красное — известное словарное исправление; жёлтое — расхождение вариантов. Нажмите на слово.','muted');
  const preview=el('div',undefined,'ink-review-preview'),choice=el('div',undefined,'bar ink-visible-suggestions');
@@ -1056,8 +1057,8 @@ function renderInkWordReview(container,area,lines,rules,onEdit){
  const previous=btn('Предыдущие слова',()=>renderPage(page-1)),next=btn('Следующие слова',()=>renderPage(page+1));
  position.setAttribute('aria-live','polite');nav.append(previous,position,next);
  function renderPage(requested){
-  if(area.value!==text||requested<0||requested>=pageCount)return;
-  page=requested;const currentRevision=++revision,visible=marks.slice(page*pageSize,(page+1)*pageSize);
+  if(container.inkReviewSession!==session||area.value!==text||requested<0||requested>=pageCount)return;
+  page=requested;container.inkReviewPage=page;const currentRevision=++revision,visible=marks.slice(page*pageSize,(page+1)*pageSize);
   preview.replaceChildren();choice.replaceChildren();
   previous.disabled=page===0;next.disabled=page===pageCount-1;
   position.textContent=(page*pageSize+1)+'–'+(page*pageSize+visible.length)+' из '+marks.length;
@@ -1075,14 +1076,14 @@ function renderInkWordReview(container,area,lines,rules,onEdit){
    const word=el('button',mark.word,'ink-review-word '+mark.kind);
    word.type='button';word.title=mark.kind==='spelling'?'Возможная орфографическая ошибка':'Неоднозначное распознавание';
    word.onclick=()=>{
-    if(area.value!==text||revision!==currentRevision)return;
+    if(container.inkReviewSession!==session||area.value!==text||revision!==currentRevision)return;
     choice.replaceChildren(el('span','Заменить «'+mark.word+'» на:'));
     for(const option of mark.options)choice.append(btn(option,()=>{
-     if(area.value!==text||revision!==currentRevision)return;
+     if(container.inkReviewSession!==session||area.value!==text||revision!==currentRevision)return;
      area.value=text.slice(0,mark.start)+option+text.slice(mark.end);
      area.focus();area.setSelectionRange(mark.start,mark.start+option.length);onEdit();
     }));
-    choice.append(btn('Оставить как есть',()=>{if(area.value!==text||revision!==currentRevision)return;choice.replaceChildren();area.focus();area.setSelectionRange(mark.start,mark.end)}));
+    choice.append(btn('Оставить как есть',()=>{if(container.inkReviewSession!==session||area.value!==text||revision!==currentRevision)return;choice.replaceChildren();area.focus();area.setSelectionRange(mark.start,mark.end)}));
    };
    if(!firstWord)firstWord=word;preview.append(word);cursor=mark.end;
   }
@@ -1091,7 +1092,7 @@ function renderInkWordReview(container,area,lines,rules,onEdit){
  }
  container.append(legend);
  if(pageCount>1)container.append(nav);
- container.append(preview,choice);renderPage(0);
+ container.append(preview,choice);renderPage(Math.min(pageCount-1,Math.max(0,Number.isInteger(container.inkReviewPage)?container.inkReviewPage:0)));
 }
 // BEGIN VERIFIED INK EXPORT
 function verifiedInkSample(line,text,language,style,writer,id){
