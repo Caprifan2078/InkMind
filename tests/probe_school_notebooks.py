@@ -26,10 +26,24 @@ def audit(data):
                 raise ValueError('Invalid or duplicate ID')
             out[row['id']] = row
         return out
-    image_ids, cat_ids, ann_ids = index(images), index(cats), index(anns)
+    image_ids, cat_ids = index(images), index(cats)
     pages = collections.defaultdict(list)
     stats = collections.Counter()
-    for ann in ann_ids.values():
+    # The publisher requires image_id and category_id, not a polygon id.
+    # Preserve every annotation row; never silently collapse duplicate IDs.
+    seen_ann_ids = set()
+    for ann in anns:
+        if not isinstance(ann, dict):
+            raise ValueError('Invalid annotation object')
+        ident = ann.get('id')
+        if ident is None:
+            stats['missing_annotation_id'] += 1
+        elif type(ident) not in (int, str) or ident == '':
+            stats['invalid_annotation_id'] += 1
+        else:
+            if ident in seen_ann_ids:
+                stats['repeated_annotation_id'] += 1
+            seen_ann_ids.add(ident)
         if type(ann.get('image_id')) is not int or ann['image_id'] not in image_ids or type(ann.get('category_id')) is not int or ann['category_id'] not in cat_ids:
             raise ValueError('Orphan annotation')
         attrs = ann.get('attributes')
@@ -52,7 +66,7 @@ def audit(data):
         for text in texts:
             groups[text].add(page)
     long_groups = [p for t, p in groups.items() if len(t.split()) >= 5 and len(p) > 1]
-    return dict(images=len(image_ids), annotations=len(ann_ids), categories=len(cat_ids),
+    return dict(images=len(image_ids), annotations=len(anns), categories=len(cat_ids),
                 pages_with_russian_text=len(pages), counts=dict(stats),
                 unique_normalized_russian_texts=len(groups),
                 repeated_texts_across_pages=sum(len(p) > 1 for p in groups.values()),
@@ -101,6 +115,22 @@ def selftest():
             pass
         else:
             raise AssertionError('Malformed metadata accepted')
+    # Optional polygon IDs, unlike required image/category IDs, cannot be
+    # used as keys: duplicate IDs must not cause lost annotation rows.
+    optional = dict(data, annotations=[dict(id=7, image_id=1, category_id=1, attributes={'translation': secret}),
+        dict(id=7, image_id=2, category_id=1, attributes={'translation': secret}),
+        dict(image_id=2, category_id=1, attributes={'translation': secret}),
+        dict(id=[], image_id=1, category_id=1, attributes={'translation': secret})])
+    r = audit(optional)
+    assert r['annotations'] == 4 and r['counts']['russian_text_annotations'] == 4
+    assert r['counts']['repeated_annotation_id'] == 1
+    assert r['counts']['missing_annotation_id'] == 1 and r['counts']['invalid_annotation_id'] == 1
+    for n in range(1, 201):
+        rows = [dict(id=1, image_id=1 + i % 2, category_id=1, attributes={'translation': secret}) for i in range(n)]
+        r = audit(dict(data, annotations=rows))
+        assert r['annotations'] == n and r['counts']['russian_text_annotations'] == n
+        assert r['counts'].get('repeated_annotation_id', 0) == n - 1
+    print('PASS: 200 repeated polygon ID scenarios; all annotation rows preserved')
     print('PASS: 200 metadata scale scenarios, privacy and invalid reference guards')
 
 
