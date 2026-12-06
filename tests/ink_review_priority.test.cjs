@@ -12,12 +12,12 @@ function run(source){
  const opened=[],nav=api.inkReviewNavigation(lines,i=>opened.push(i)),button=nav.children.find(x=>x.tag==='button'),label=nav.children.find(x=>x.tag==='span');
  eq(opened.length,0);eq(label.attrs['aria-live'],'polite');
  for(let i=0;i<4;i++)button.onclick();eq(opened.join(','),'2,3,1,2');
- eq(label.textContent,'Фрагмент 3 · 1 из 3 · пропуск');eq(JSON.stringify(lines),raw);
+ eq(label.textContent,'Фрагмент 3 · 1 из 3 · пропуск');const previous=nav.children.filter(x=>x.tag==='button')[1];previous.onclick();eq(opened.at(-1),1);previous.onclick();eq(opened.at(-1),3);button.onclick();eq(opened.at(-1),1);eq(JSON.stringify(lines),raw);
  const quiet=api.inkReviewNavigation([{candidates:['correct']}],()=>{throw Error('Must not open')});eq(quiet.children.some(x=>x.tag==='button'),false);eq(quiet.children[0].textContent.includes('не гарантирует'),true);
  const mixed=[{candidates:['текст'],layoutWarning:true,consensus:{passes:2,agreement:true}},{candidates:['слово'],error:'retry failed'},{candidates:['150','15'],layoutWarning:true},{candidates:[],layoutWarning:true}];
  const result=api.inkReviewPriority(mixed);eq(JSON.stringify(result.items),JSON.stringify([{index:3,reason:'missing'},{index:2,reason:'critical'},{index:0,reason:'layout'},{index:1,reason:'disputed'}]));
  eq(JSON.stringify(result.counts),JSON.stringify({missing:1,critical:1,layout:1,disputed:1}));
- const visited=[],layoutNav=api.inkReviewNavigation([mixed[0]],i=>visited.push(i));layoutNav.children.find(x=>x.tag==='button').onclick();eq(visited.join(','),'0');eq(layoutNav.children.find(x=>x.tag==='span').textContent,'Фрагмент 1 · 1 из 1 · порядок чтения');
+ const visited=[],layoutNav=api.inkReviewNavigation([mixed[0]],i=>visited.push(i));layoutNav.children.find(x=>x.tag==='button').onclick();eq(visited.join(','),'0');eq(layoutNav.children.find(x=>x.tag==='span').textContent,'Фрагмент 1 · 1 из 1 · порядок чтения');eq(layoutNav.children.filter(x=>x.tag==='button')[1].disabled,true);
  for(let k=1;k<=2000;k++){
   const rows=Array.from({length:1+k%40},(_,i)=>({...mixed[(i+k)%4]})),before=JSON.stringify(rows),actual=api.inkReviewPriority(rows);
   eq(actual.items.length,rows.length);eq(Object.values(actual.counts).reduce((a,b)=>a+b,0),rows.length);eq(JSON.stringify(rows),before);
