@@ -20,3 +20,35 @@ function run(source){
  return checks;
 }
 console.log('PASS: '+run(fs.readFileSync('app/src/main/assets/index.html','utf8'))+' training preview and verification checks');
+
+function originalPreviewRegression(source){
+ const start=source.indexOf('// BEGIN ORIGINAL REVIEW PREVIEW'),end=source.indexOf('// END ORIGINAL REVIEW PREVIEW',start);
+ if(start<0||end<=start)throw Error('Missing original preview module');
+ let checks=0,allocated=0,peak=0;const eq=(a,b)=>{if(a!==b)throw Error(JSON.stringify({actual:a,expected:b}));checks++};
+ const details=[],canvases=[],listeners=[];
+ const host={querySelectorAll:()=>details.filter(d=>d.attached&&d.open)};
+ const modal={open:true,addEventListener:(event,fn)=>listeners.push(fn)};
+ const $=id=>id==='modal'?modal:host;
+ function el(tag){
+  const n={tag,dataset:{},style:{},children:[],open:false,attached:true,append(...x){for(const v of x){v.parent=this;this.children.push(v)}},remove(){if(this.parent)this.parent.children=this.parent.children.filter(x=>x!==this)},setAttribute(){},closest(){return this.attached?host:null}};
+  if(tag==='details')details.push(n);
+  if(tag==='canvas'){canvases.push(n);n.getContext=()=>({setTransform(){},fillRect(){}});allocated++;peak=Math.max(peak,canvases.filter(c=>c.width!==1||c.height!==1).length)}
+  return n;
+ }
+ const api=Function('$','el','localLineInk','stroke',source.slice(start,end)+';return {reviewOriginalLine,releaseReviewOriginal}')($,el,()=>({width:200,height:40,strokes:[]}),()=>{});
+ const views=Array.from({length:100},(_,i)=>api.reviewOriginalLine({},i+1));
+ const live=()=>canvases.filter(c=>c.width!==1||c.height!==1).length;
+ for(const v of views){v.open=true;v.ontoggle();eq(live(),1)}
+ eq(allocated,100);eq(peak,1);
+ modal.open=false;listeners.forEach(f=>f());eq(live(),0);
+ for(let i=0;i<1000;i++){const v=views[i%100];v.open=true;v.ontoggle();eq(v.open,false)}
+ eq(allocated,100);
+ modal.open=true;for(const v of views)v.attached=false;
+ for(const v of views){v.open=true;v.ontoggle();eq(v.open,false)}
+ eq(allocated,100);
+ const fresh=api.reviewOriginalLine({},101);fresh.open=true;fresh.ontoggle();eq(live(),1);
+ api.releaseReviewOriginal();eq(live(),0);eq(fresh.open,false);
+ eq(source.includes("let d=$('modal');releaseReviewOriginal();"),true);
+ return checks;
+}
+console.log('PASS: '+originalPreviewRegression(fs.readFileSync('app/src/main/assets/index.html','utf8'))+' original review canvas lifecycle checks');
