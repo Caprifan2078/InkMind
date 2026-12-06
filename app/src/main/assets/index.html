@@ -913,7 +913,12 @@ function inkCriticalSignature(text){
  const raw=String(text).normalize('NFC').toLowerCase().replace(/’/g,"'").replace(/−/g,'-');
  const numbers=Array.from(raw.matchAll(/[-+]?\p{Nd}+(?:[.,:/-]\p{Nd}+)*(?:\s?%)?|[₀₁₂₃₄₅₆₇₈₉]+/gu),m=>m[0].replace(/\s+/g,''));
  const relations=raw.match(/<=|>=|!=|==|[<>≤≥≠=±]/g)||[];
- const negations=(raw.match(/[\p{L}]+(?:'[\p{L}]+)?/gu)||[]).filter(w=>['не','нет','ни','нельзя','никогда','без','запрещено','отсутствует','кроме','no','not','never','none','nothing','neither','nor','without','cannot','except'].includes(w)||w.endsWith("n't"));
+ const words=raw.match(/[\p{L}]+(?:'[\p{L}]+)?/gu)||[];
+ const isNegation=w=>['не','нет','ни','нельзя','никогда','без','запрещено','отсутствует','кроме','no','not','never','none','nothing','neither','nor','without','cannot','except'].includes(w)||w.endsWith("n't");
+ const negations=[],negationPositions=[],otherWords=[];
+ for(const w of words){if(isNegation(w)){negations.push(w);negationPositions.push(otherWords.length)}else otherWords.push(w)}
+ // Only compare simple operand reversals; this is a review signal, not algebra.
+ const relationBindings=Array.from(raw.matchAll(/([\p{L}\p{N}_]+)\s*(<=|>=|!=|==|[<>≤≥≠=])\s*([\p{L}\p{N}_]+)/gu),m=>[m[1],m[2],m[3]]);
  // Explicit mathematical notation, exponents, currencies and temperature units.
  const math=(raw.match(/°\s*[cfсф]|[²³⁰¹⁴⁵⁶⁷⁸⁹⁺⁻×÷√^∑∫$€₽£]|(?<=[\p{L}\d)])\s*[+-](?=\s*\d)|(?<=[\p{L}\p{N})])\s*[*/]\s*(?=[\p{L}\p{N}(])/gu)||[]).map(x=>x.replace(/\s+/gu,''));
  const identifiers=inkReviewTokens(String(text).normalize('NFC')).filter(t=>t.protected&&/[\p{L}_]/u.test(t.word)).map(t=>t.word);
@@ -923,7 +928,7 @@ function inkCriticalSignature(text){
  const unitMatches=Array.from(String(text).normalize('NFC').matchAll(unitPattern));
  const units=unitMatches.map(m=>m[1].replace(/μ/g,'µ'));
  const unitBindings=unitMatches.map((m,i)=>[m[0].slice(0,-m[1].length).trim(),units[i]]);
- return {numbers,relations,negations,math,identifiers,units,unitBindings};
+ return {numbers,relations,negations,math,identifiers,units,unitBindings,negationPositions,otherWords,relationBindings};
 }
 function inkReviewIssues(text,lines){
  const issues=[];
@@ -942,6 +947,8 @@ function inkReviewIssues(text,lines){
    for(const k of ['numbers','relations','negations','math','identifiers','units'])if(JSON.stringify(base[k])!==JSON.stringify(signature[k]))kinds.push(k);
    // Identical number and unit sequences can still attach a unit to the wrong quantity.
    if(!kinds.includes('numbers')&&!kinds.includes('units')&&JSON.stringify(base.unitBindings)!==JSON.stringify(signature.unitBindings))kinds.push('units');
+   if(!kinds.includes('negations')&&base.negations.length&&JSON.stringify(base.otherWords)===JSON.stringify(signature.otherWords)&&JSON.stringify(base.negationPositions)!==JSON.stringify(signature.negationPositions))kinds.push('negations');
+   if(!kinds.includes('relations')&&base.relationBindings.length===signature.relationBindings.length&&base.relationBindings.some(([l,op,r],j)=>l!==r&&['<','>','<=','>=','≤','≥'].includes(op)&&signature.relationBindings[j][0]===r&&signature.relationBindings[j][1]===op&&signature.relationBindings[j][2]===l))kinds.push('relations');
    if(kinds.length)issues.push({line:i,alternative:candidate,kinds});
   }
  }
