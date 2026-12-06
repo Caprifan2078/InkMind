@@ -15,6 +15,28 @@ def normalize(text):
     return " ".join(unicodedata.normalize("NFC",str(text)).casefold().split())
 
 def edit_distance(a,b):
+    """Exact unit-cost Levenshtein, bit-parallel DP for characters or word tokens."""
+    if a==b:return 0
+    if len(a)>len(b):a,b=b,a
+    m=len(a)
+    if not m:return len(b)
+    masks={}
+    for i,token in enumerate(a):masks[token]=masks.get(token,0)|(1<<i)
+    mask=(1<<m)-1;high=1<<(m-1)
+    positive=mask;negative=0;score=m
+    for token in b:
+        equal=masks.get(token,0)
+        xv=equal|negative
+        xh=(((equal&positive)+positive)^positive)|equal
+        ph=negative|~(xh|positive)
+        mh=positive&xh
+        score+=int(bool(ph&high))-int(bool(mh&high))
+        ph=(ph<<1)|1;mh<<=1
+        positive=(mh|~(xv|ph))&mask
+        negative=(ph&xv)&mask
+    return score
+
+def _reference_edit_distance(a,b):
     if a==b:return 0
     while a and b and a[0]==b[0]:a=a[1:];b=b[1:]
     while a and b and a[-1]==b[-1]:a=a[:-1];b=b[:-1]
@@ -28,6 +50,21 @@ def edit_distance(a,b):
             cur.append(min(cur[-1]+1,prev[i]+1,prev[i-1]+(x!=y)))
         prev=cur
     return prev[-1]
+
+def distance_selftest():
+    import itertools,random
+    values=[''.join(t) for n in range(6) for t in itertools.product('аб',repeat=n)]
+    for a in values:
+        for b in values:assert edit_distance(a,b)==_reference_edit_distance(a,b),(a,b)
+    rng=random.Random(20261206)
+    for _ in range(1000):
+        a=[rng.choice(['слово','ёж','🙂','12','-']) for _ in range(rng.randrange(65))]
+        b=[rng.choice(['слово','ёж','🙂','12','-']) for _ in range(rng.randrange(65))]
+        assert edit_distance(a,b)==_reference_edit_distance(a,b),(a,b)
+    for n in (31,32,63,64,65,127,128,129,1024,4096):
+        assert edit_distance('а'*n,'б'*n)==n
+        assert edit_distance('а'*n,'а'*(n+3))==3
+    print('PASS: 4969 exhaustive and randomized distance pairs, 20 boundary assertions')
 
 def sha256(path):
     h=hashlib.sha256()
@@ -346,7 +383,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--selftest",action="store_true")
     p.add_argument("--dataset-root",type=Path);p.add_argument("--det-model",type=Path)
     p.add_argument("--rec-model",type=Path);p.add_argument("--output",type=Path);a=p.parse_args()
-    if a.selftest:selftest();integrity_selftest();passage_selftest();return
+    if a.selftest:selftest();integrity_selftest();passage_selftest();distance_selftest();return
     if not all((a.dataset_root,a.det_model,a.rec_model,a.output)):p.error("Supply all dataset/model/output paths")
     if not a.det_model.is_file() or not a.rec_model.is_file():raise FileNotFoundError("ONNX model missing")
     dsha=sha256(a.det_model);rsha=sha256(a.rec_model)
