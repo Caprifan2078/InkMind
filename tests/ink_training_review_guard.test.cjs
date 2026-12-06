@@ -52,3 +52,19 @@ function originalPreviewRegression(source){
  return checks;
 }
 console.log('PASS: '+originalPreviewRegression(fs.readFileSync('app/src/main/assets/index.html','utf8'))+' original review canvas lifecycle checks');
+
+function trainingExportResultRegression(source){
+ const a=source.indexOf(" div.append(btn('Экспорт PNG + штрихи + эталон (ZIP)'"),b=source.indexOf(" $('modal').addEventListener('close',()=>previewGate.dispose()",a);
+ if(a<0||b<=a)throw Error('Missing production export callbacks');
+ let checks=0,accepted=false,zipClick,save,statuses=[],writes=0,downloads=0,alerts=0;
+ const eq=(x,y)=>{if(x!==y)throw Error(JSON.stringify({actual:x,expected:y}));checks++};
+ const consent={checked:true},entries=[{input:{value:' образец '},line:{}}],language={value:'ru'},style={value:'print'},writer={value:' author '};
+ const download=()=>{downloads++;if(!accepted)statuses.push('download refused');return accepted};
+ const status=x=>statuses.push(x),localStorage={setItem(){writes++}},div={append(){}},btn=(label,fn)=>{zipClick=fn;return {}},ask=(title,d,fn)=>{save=fn};
+ Function('div','btn','ask','consent','entries','language','style','writer','verifiedInkSample','uid','zip','visualInkEntries','renderVisualInk','download','status','alert','localStorage','Blob',source.slice(a,b))(div,btn,ask,consent,entries,language,style,writer,()=>({text:'образец'}),()=>1,()=>({}),()=>[],()=>{},download,status,()=>alerts++,localStorage,class{constructor(){this.size=10}});
+ for(let i=0;i<100;i++){statuses=[];accepted=false;zipClick();eq(statuses.join(','),'download refused');statuses=[];eq(save(),false);eq(statuses.join(','),'download refused');eq(writes,0)}
+ accepted=true;statuses=[];zipClick();eq(statuses.length,1);eq(statuses[0].startsWith('Подготовлены PNG'),true);statuses=[];eq(save(),true);eq(writes,1);eq(statuses[0].startsWith('Подготовлено проверенных строк'),true);
+ consent.checked=false;const before=downloads;zipClick();eq(save(),false);eq(downloads,before);eq(alerts,1);
+ return checks;
+}
+console.log('PASS: '+trainingExportResultRegression(fs.readFileSync('app/src/main/assets/index.html','utf8'))+' training export result checks');
