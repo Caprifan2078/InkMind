@@ -50,6 +50,23 @@ function run(source){
  const sparse={value:'brown '+'x'.repeat(100000)+' brown'},sparseHolder=el('div');
  api.renderInkWordReview(sparseHolder,sparse,[],[['brown','black']],()=>{});
  const excerpt=sparseHolder.children.find(x=>x.cls==='ink-review-preview');eq(excerpt.children.filter(x=>x.tag==='button').length,2);eq(excerpt.children.filter(x=>x.tag==='#text').map(x=>x.textContent).join('').length<300,true);eq(sparse.value.length,100012);
+
+ const two={value:'brown fox',focus(){},setSelectionRange(a,b){this.selection=[a,b]}},twoHolder=el('div');let edits=0;
+ for(let i=0;i<1000;i++){
+  two.value='brown fox';
+  api.renderInkWordReview(twoHolder,two,[],[['brown','black'],['fox','wolf']],()=>edits++);
+  const words=twoHolder.children.find(x=>x.cls==='ink-review-preview').children.filter(x=>x.tag==='button');
+  const controls=twoHolder.children.find(x=>x.cls==='bar ink-visible-suggestions');
+  const firstOption=controls.children.find(x=>x.textContent==='black');
+  eq(words[0]['aria-pressed'],'true');eq(words[1]['aria-pressed'],'false');eq(words[0]['aria-label'].includes('brown'),true);
+  words[1].onclick();eq(words[0]['aria-pressed'],'false');eq(words[1]['aria-pressed'],'true');
+  firstOption.onclick();eq(two.value,'brown fox');eq(edits,i);
+  const oldOption=controls.children.find(x=>x.textContent==='wolf');
+  controls.children.find(x=>x.textContent==='Оставить как есть').onclick();oldOption.onclick();
+  eq(two.value,'brown fox');eq(words[1]['aria-pressed'],'false');eq(edits,i);
+  words[1].onclick();controls.children.find(x=>x.textContent==='wolf').onclick();
+  eq(two.value,'brown wolf');eq(edits,i+1);eq(two.selection.join(','),'6,10');
+ }
  return checks;
 }
 console.log('PASS: '+run(fs.readFileSync('app/src/main/assets/index.html','utf8'))+' review scale and structure checks');
