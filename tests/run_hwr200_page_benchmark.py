@@ -1,7 +1,7 @@
 """Full-page PP-OCRv6 stress benchmark on the handwritten-only Russian page set.
 Artifacts contain aggregate metrics only: no images, text, file names or writer IDs.
 """
-import argparse,csv,hashlib,json,re,statistics,time,unicodedata
+import argparse,collections,csv,hashlib,json,re,statistics,time,unicodedata
 from pathlib import Path,PurePosixPath
 import numpy as np
 from PIL import Image
@@ -34,6 +34,57 @@ def sha256(path):
     with Path(path).open("rb") as f:
         for chunk in iter(lambda:f.read(1024*1024),b""):h.update(chunk)
     return h.hexdigest()
+
+def corpus_integrity(rows):
+    """Aggregate duplicate evidence; never export hashes, labels or writer IDs."""
+    images=collections.defaultdict(list)
+    texts=collections.defaultdict(list)
+    parents={row['writer']:row['writer'] for row in rows}
+    def root(w):
+        while parents[w]!=w:
+            parents[w]=parents[parents[w]];w=parents[w]
+        return w
+    for row in rows:
+        images[sha256(row['image'])].append(row)
+        texts[normalize(row['reference'])].append(row)
+    for group in list(images.values())+list(texts.values()):
+        first=root(group[0]['writer'])
+        for row in group[1:]:parents[root(row['writer'])]=first
+    def counts(groups):
+        repeated=[g for g in groups.values() if len(g)>1]
+        return dict(unique=len(groups),duplicate_groups=len(repeated),
+            duplicate_copies=sum(len(g)-1 for g in repeated),
+            cross_writer_groups=sum(len({r['writer'] for r in g})>1 for g in repeated),
+            cross_condition_groups=sum(len({r['condition'] for r in g})>1 for g in repeated))
+    components=collections.Counter(root(w) for w in parents)
+    return dict(image_bytes=counts(images),normalized_reference=counts(texts),
+        conflicting_image_labels=sum(len({normalize(r['reference']) for r in g})>1 for g in images.values()),
+        writer_components=len(components),largest_writer_component=max(components.values(),default=0),
+        scope='Exact image bytes and normalized full-page references only; shared passages, near duplicates and model training overlap remain unverified.')
+
+def integrity_selftest():
+    import tempfile,json
+    with tempfile.TemporaryDirectory() as tmp:
+        paths=[Path(tmp)/str(i) for i in range(5)]
+        for i,p in enumerate(paths):p.write_bytes(bytes([i if i!=1 else 0]))
+        rows=[dict(image=p,writer=w,reference=t,condition=c) for p,w,t,c in zip(paths,
+            ['private-a','private-a','private-b','private-c','private-d'],
+            [' Секрет ','секрет','СЕКРЕТ','другой','другой'],
+            ['scan','light','dark','scan','dark'])]
+        r=corpus_integrity(rows)
+        assert r['image_bytes']==dict(unique=4,duplicate_groups=1,duplicate_copies=1,cross_writer_groups=0,cross_condition_groups=1)
+        assert r['normalized_reference']==dict(unique=2,duplicate_groups=2,duplicate_copies=3,cross_writer_groups=2,cross_condition_groups=2)
+        assert r['writer_components']==2 and r['largest_writer_component']==2
+        assert r['conflicting_image_labels']==0
+        assert 'private-' not in json.dumps(r) and 'секрет' not in json.dumps(r,ensure_ascii=False)
+        rows[1]['reference']='иная метка'
+        assert corpus_integrity(rows)['conflicting_image_labels']==1
+        for i in range(1,101):
+            sample=[dict(image=paths[j%5],writer=str(j),reference='shared',condition='scan') for j in range(i)]
+            v=corpus_integrity(sample)
+            assert v['writer_components']==1 and v['largest_writer_component']==i
+            assert v['normalized_reference']['duplicate_copies']==i-1
+    print('PASS: duplicate image/reference evidence, connected writers, conflicting labels, privacy and 100 stress scenarios')
 
 def ordered_text(texts,boxes):
     if not isinstance(texts,(tuple,list)) or not texts:return ""
@@ -156,15 +207,16 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--selftest",action="store_true")
     p.add_argument("--dataset-root",type=Path);p.add_argument("--det-model",type=Path)
     p.add_argument("--rec-model",type=Path);p.add_argument("--output",type=Path);a=p.parse_args()
-    if a.selftest:selftest();return
+    if a.selftest:selftest();integrity_selftest();return
     if not all((a.dataset_root,a.det_model,a.rec_model,a.output)):p.error("Supply all dataset/model/output paths")
     if not a.det_model.is_file() or not a.rec_model.is_file():raise FileNotFoundError("ONNX model missing")
     dsha=sha256(a.det_model);rsha=sha256(a.rec_model)
     if dsha!=DET_SHA256 or rsha!=REC_SHA256:raise ValueError("PP-OCRv6 checksum mismatch")
-    rows,conditions=load_rows(a.dataset_root);result=evaluate(rows,build_ocr(a.det_model,a.rec_model))
+    rows,conditions=load_rows(a.dataset_root);integrity=corpus_integrity(rows)
+    result=evaluate(rows,build_ocr(a.det_model,a.rec_model))
     report=dict(dataset=dict(name="Omar-2002/ru_benchmark_data handwritten subset",
         revision=DATASET_REVISION,license="CC-BY-4.0 annotations; HWR200 images Apache-2.0",
-        pages=len(rows),writers=30,conditions=conditions),
+        pages=len(rows),writers=30,conditions=conditions,integrity=integrity),
         model=dict(name="PP-OCRv6 Tiny Cyrillic",revision=REC_REVISION,recognition_sha256=rsha,
         detector_runtime="RapidOCR 3.10.0 PP-OCRv6 det tiny",detector_sha256=dsha,license="Apache-2.0"),
         evaluation=dict(language="Russian",scope="Full-page stress test; possible HWR200 training overlap unknown",
