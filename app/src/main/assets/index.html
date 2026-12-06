@@ -1547,7 +1547,7 @@ function openTrainingExport(){
   try{
    if(!consent.checked)throw Error('Подтвердите сверку текста и локальный экспорт.');
    const rows=entries.filter(e=>e.input.value.trim()).map(e=>verifiedInkSample(e.line,e.input.value,language.value,style.value,writer.value.trim(),uid()));
-   const archive=zip(visualInkEntries(rows,renderVisualInk));download(archive,'inkmind-visual-'+language.value+'-'+Date.now()+'.zip');
+   const archive=zip(visualInkEntries(rows,renderVisualInk));if(!download(archive,'inkmind-visual-'+language.value+'-'+Date.now()+'.zip'))return;
    status('Подготовлены PNG, штрихи и эталонные строки: '+rows.length+'. Это растровые копии штрихов, не фотографии.');
   }catch(e){status(e.message);alert(e.message)}
  }));
@@ -1558,8 +1558,8 @@ function openTrainingExport(){
    if(!rows.length)throw Error('Введите хотя бы одну проверенную строку.');
    const blob=new Blob([rows.map(r=>JSON.stringify(r)).join('\n')+'\n'],{type:'application/x-ndjson'});
    if(blob.size>8*1024*1024)throw Error('Файл больше 8 МБ. Экспортируйте меньше строк.');
+   if(!download(blob,'inkmind-verified-'+language.value+'-'+Date.now()+'.jsonl'))return false;
    try{localStorage.setItem('inkmind-training-writer',writer.value.trim())}catch{}
-   download(blob,'inkmind-verified-'+language.value+'-'+Date.now()+'.jsonl');
    status('Подготовлено проверенных строк: '+rows.length+'. Обучение ещё не выполнялось.');
    return true;
   }catch(e){status(e.message);return false}
