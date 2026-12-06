@@ -483,3 +483,22 @@ function responsiveToolbarOverflowRegression(source){
  console.log('PASS: mobile work tabs and ink tools keep full labels, scroll horizontally, and expose toolbar semantics');
 }
 responsiveToolbarOverflowRegression(html);
+
+function previewLifecycleRegression(source){
+ const a=source.indexOf('function reviewOriginalLine('),b=source.indexOf('// BEGIN REVIEW SAVE PLAN',a);
+ let ctxMode='ok',local=null;
+ function el(tag,text='',cls=''){return {tag,textContent:text,cls,children:[],dataset:{},style:{},attrs:{},append(...items){for(const x of items){x.parent=this;this.children.push(x)}},remove(){if(this.parent)this.parent.children=this.parent.children.filter(x=>x!==this)},setAttribute(k,v){this.attrs[k]=v},closest(){return null},getContext(){if(ctxMode==='null')return null;if(ctxMode==='throw')throw Error('Canvas');return {setTransform(){},fillRect(){}}}}}
+ const review=Function('el','localLineInk','stroke',source.slice(a,b)+';return reviewOriginalLine')(el,()=>local,()=>{});
+ for(let i=0;i<2000;i++){
+  const d=review({},i+1),open=()=>{d.open=true;d.ontoggle()},close=()=>{d.open=false;d.ontoggle()};
+  local=null;open();close();open();assert.equal(d.children.filter(x=>x.tag==='p').length,1);close();
+  local={width:8000,height:8000,strokes:[]};ctxMode='null';open();assert.equal(d.children.filter(x=>x.tag==='canvas').length,0);assert.equal(d.children.filter(x=>x.tag==='p').length,1);close();
+  ctxMode='throw';open();assert.equal(d.children.filter(x=>x.tag==='p').length,1);close();
+  ctxMode='ok';open();const c=d.children.find(x=>x.tag==='canvas');assert.ok(c);assert.ok(c.width<=1200&&c.height<=260);assert.equal(d.children.filter(x=>x.tag==='p').length,0);
+  open();assert.equal(d.children.filter(x=>x.tag==='canvas').length,1);close();assert.equal(c.width,1);assert.equal(c.height,1);assert.equal(d.children.filter(x=>x.tag==='canvas').length,0);
+ }
+ assert.ok(source.includes("area.setAttribute('aria-label','Расшифровка страницы "));
+ assert.ok(source.includes("sel.setAttribute('aria-label','Вариант распознавания"));
+ console.log('PASS: 2000 preview lifecycle cases, no duplicate fallback, allocation failure, recovery, bounded canvas and cleanup');
+}
+previewLifecycleRegression(html);
