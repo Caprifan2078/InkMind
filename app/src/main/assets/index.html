@@ -915,16 +915,15 @@ function inkCriticalSignature(text){
  const relations=raw.match(/<=|>=|!=|==|[<>≤≥≠=±]/g)||[];
  const negations=(raw.match(/[\p{L}]+(?:'[\p{L}]+)?/gu)||[]).filter(w=>['не','нет','ни','нельзя','никогда','без','запрещено','отсутствует','кроме','no','not','never','none','nothing','neither','nor','without','cannot','except'].includes(w)||w.endsWith("n't"));
  // Explicit mathematical notation, exponents, currencies and temperature units.
- const math=(raw.match(/°\s*[cfсф]|[²³⁰¹⁴⁵⁶⁷⁸⁹⁺⁻×÷√^∑∫$€₽£]|(?<=[\p{L}\d)])\s*[+-](?=\s*\d)/gu)||[]).map(x=>x.replace(/\s+/gu,''));
+ const math=(raw.match(/°\s*[cfсф]|[²³⁰¹⁴⁵⁶⁷⁸⁹⁺⁻×÷√^∑∫$€₽£]|(?<=[\p{L}\d)])\s*[+-](?=\s*\d)|(?<=[\p{L}\p{N})])\s*[*/]\s*(?=[\p{L}\p{N}(])/gu)||[]).map(x=>x.replace(/\s+/gu,''));
  const identifiers=inkReviewTokens(String(text).normalize('NFC')).filter(t=>t.protected&&/[\p{L}_]/u.test(t.word)).map(t=>t.word);
  // A number followed by a known unit is a separate critical feature.
  // Preserve SI case (mW and MW differ); do not infer units from ordinary words.
  const unitPattern=/(?<![\p{L}\p{N}_])\p{Nd}+(?:[.,]\p{Nd}+)?[ \t\u00a0]*(мкг|мг|кг|г|мкл|мл|л|мм|см|км|м|мкс|мс|мин|с|ч|кВт|МВт|мВт|Вт|мкА|мА|А|мВ|кВ|В|МГц|кГц|Гц|кПа|МПа|Па|моль|µg|μg|mcg|mg|kg|g|µL|μL|mL|ml|L|mm|cm|km|m|µs|μs|ms|min|s|h|kW|MW|mW|W|µA|μA|mA|A|mV|kV|V|MHz|kHz|Hz|kPa|MPa|Pa|mol)(?![\p{L}\p{M}\p{N}_])/gu;
- const units=Array.from(String(text).normalize('NFC').matchAll(unitPattern),m=>m[1].replace(/μ/g,'µ'));
- // Explicit ASCII operators inside expressions, excluding hyphens in prose.
- const asciiOperators=raw.match(/(?<=[\p{L}\p{N})])\s*[*/]\s*(?=[\p{L}\p{N}(])/gu)||[];
- math.push(...asciiOperators.map(x=>x.trim()));
- return {numbers,relations,negations,math,identifiers,units};
+ const unitMatches=Array.from(String(text).normalize('NFC').matchAll(unitPattern));
+ const units=unitMatches.map(m=>m[1].replace(/μ/g,'µ'));
+ const unitBindings=unitMatches.map((m,i)=>[m[0].slice(0,-m[1].length).trim(),units[i]]);
+ return {numbers,relations,negations,math,identifiers,units,unitBindings};
 }
 function inkReviewIssues(text,lines){
  const issues=[];
@@ -941,6 +940,8 @@ function inkReviewIssues(text,lines){
    const alt=inkReviewTokens(candidate),signature=inkCriticalSignature(candidate),kinds=[];
    if(ref.length!==alt.length)kinds.push('word_count');
    for(const k of ['numbers','relations','negations','math','identifiers','units'])if(JSON.stringify(base[k])!==JSON.stringify(signature[k]))kinds.push(k);
+   // Identical number and unit sequences can still attach a unit to the wrong quantity.
+   if(!kinds.includes('numbers')&&!kinds.includes('units')&&JSON.stringify(base.unitBindings)!==JSON.stringify(signature.unitBindings))kinds.push('units');
    if(kinds.length)issues.push({line:i,alternative:candidate,kinds});
   }
  }
