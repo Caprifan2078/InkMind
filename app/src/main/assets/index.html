@@ -2037,13 +2037,29 @@ function recognitionInput(line,mode){
 // Avoid repeating exactly the same geometry without context. Use an
 // independently resampled copy when the ordinary retry adds no information.
 function sameInkInput(a,b){
- if(!a||!b||a.width!==b.width||a.height!==b.height||a.strokes.length!==b.strokes.length)return false;
- return a.strokes.every((s,i)=>s.points.length===b.strokes[i].points.length&&s.points.every((p,j)=>p.length===b.strokes[i].points[j].length&&p.every((v,k)=>v===b.strokes[i].points[j][k])));
+ // Compare the values actually consumed by MainActivity.recognizeV2:
+ // float coordinates and writing area, monotonic relative integer times.
+ // Pressure and absolute epoch offsets are not inputs to ML Kit.
+ if(!a||!b||Math.fround(a.width)!==Math.fround(b.width)||Math.fround(a.height)!==Math.fround(b.height)||a.strokes.length!==b.strokes.length)return false;
+ let baseA=null,baseB=null,lastA=0,lastB=0;
+ for(let i=0;i<a.strokes.length;i++){
+  const p=a.strokes[i].points,q=b.strokes[i].points;if(p.length!==q.length)return false;
+  for(let j=0;j<p.length;j++){
+   const x=p[j],y=q[j];if(!x.slice(0,3).every(Number.isFinite)||!y.slice(0,3).every(Number.isFinite)||x.length<3||y.length<3)return false;
+   if(Math.fround(x[0])!==Math.fround(y[0])||Math.fround(x[1])!==Math.fround(y[1]))return false;
+   const ta=Math.max(0,Math.trunc(x[2])),tb=Math.max(0,Math.trunc(y[2]));
+   if(baseA===null){baseA=ta;baseB=tb}
+   lastA=Math.max(lastA,ta);lastB=Math.max(lastB,tb);
+   if(lastA-baseA!==lastB-baseB)return false;
+  }
+ }
+ return true;
 }
 function denseRetryInput(base){
  if(!base)return null;
  const strokes=densifyInk(base.strokes,Math.max(2,Math.min(8,base.height/12)));
- return strokes?{...base,strokes}:null;
+ const dense=strokes?{...base,strokes}:null;
+ return dense&&!sameInkInput(base,dense)?dense:null;
 }
 function chooseInkRetry(line,mode,lang,hasContext,empty){
  const primary=primaryInkInput(line,mode);
