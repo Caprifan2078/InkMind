@@ -82,6 +82,21 @@ function run(source){
   words[1].onclick();controls.children.find(x=>x.textContent==='wolf').onclick();
   eq(two.value,'brown wolf');eq(edits,i+1);eq(two.selection.join(','),'6,10');
  }
+
+ const refreshApi=Function(range('function inkReviewRefresh(','function renderInkWordReview(')+';return inkReviewRefresh')();
+ for(let i=0;i<1000;i++){
+  const target={inkReviewSession:{}},pending=new Map(),callbacks=[];let seq=0,renders=0;
+  const gate=refreshApi(target,()=>{renders++;target.inkReviewSession={}},fn=>{pending.set(++seq,fn);callbacks.push(fn);return seq},id=>pending.delete(id));
+  gate.refresh();eq(renders,1);eq(!!target.inkReviewSession,true);
+  gate.defer();eq(target.inkReviewSession,null);eq(pending.size,1);
+  gate.defer();eq(pending.size,1);callbacks[0]();eq(renders,1);
+  gate.refresh();eq(pending.size,0);eq(renders,2);callbacks[1]();eq(renders,2);
+  gate.defer();const live=callbacks.at(-1);pending.clear();live();eq(renders,3);eq(!!target.inkReviewSession,true);
+  gate.defer();const late=callbacks.at(-1);gate.dispose();eq(target.inkReviewSession,null);eq(pending.size,0);
+  late();gate.refresh();gate.defer();gate.dispose();eq(renders,3);eq(pending.size,0);
+ }
+ eq(source.includes('dispose:wordRefresh.dispose'),true);
+ eq(source.includes('wordRefresh.defer()'),true);
  return checks;
 }
 console.log('PASS: '+run(fs.readFileSync('app/src/main/assets/index.html','utf8'))+' review scale and structure checks');
