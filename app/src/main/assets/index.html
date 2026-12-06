@@ -56,7 +56,7 @@
 /* BEGIN STUDY CSS */
 .review-dialog{max-width:min(620px,calc(100vw - 24px));overflow:auto}.review-dialog label{display:block;margin:10px 0 4px}.review-dialog select,.review-dialog input,.review-dialog textarea{width:100%;box-sizing:border-box}.review-paper{border:1px solid var(--line,#d5dbd3);border-radius:8px;padding:clamp(12px,4vw,25px);margin:14px 0;overflow-wrap:anywhere}.review-paper h3{font-family:Georgia,serif;font-size:clamp(19px,4vw,26px);white-space:pre-wrap;line-height:1.4;margin:16px 0}.review-paper #reviewAnswer{white-space:pre-wrap;line-height:1.55;border-top:1px solid var(--line,#d5dbd3);padding:16px 0}.review-ratings{display:flex;flex-wrap:wrap;gap:6px}.review-ratings button{flex:1}.review-dialog details{margin-top:16px}.review-dialog details summary{cursor:pointer;font-weight:600}.review-dialog [hidden]{display:none!important}.review-dialog button{min-height:40px}.review-dialog .bar{margin-top:12px;flex-wrap:wrap}
 /* END STUDY CSS */
-.ref-row{display:flex;gap:8px;margin:6px 0}.ref-row button:first-child{flex:1;min-width:0;overflow-wrap:anywhere}.ref-result{display:block;width:100%;text-align:left;margin:5px 0;overflow-wrap:anywhere}#calcExpression,#referenceQuery{width:100%;margin:8px 0}#calcResult{font-size:20px;overflow-wrap:anywhere}#referenceResults{max-height:30vh;overflow:auto}#referenceSaved{max-height:30vh;overflow:auto}.ink-review-preview{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.75;padding:10px 0}.ink-review-word{display:inline;padding:0;margin:0;border:0;border-radius:0;background:transparent;color:inherit;font:inherit;min-height:0;box-shadow:none;text-decoration:underline wavy #b98216;text-underline-offset:3px;cursor:pointer}.ink-review-word.spelling{text-decoration-color:#dc4545}.ink-review-word:focus-visible{outline:2px solid currentColor}.ink-review-word.uncertain{text-decoration-color:#c69124}#inkReader{padding:0;width:min(1100px,100%);max-width:100%;height:min(900px,100dvh);max-height:100dvh;border-radius:16px;overflow:hidden}#inkReader[open]{display:flex;flex-direction:column}#inkReader::backdrop{background:rgba(15,20,30,.76)}.ink-reader-head{position:static;display:flex;align-items:center;gap:12px;padding:12px 16px}.ink-reader-title{flex:1;min-width:0}.ink-reader-title h2{margin:4px 0;font-size:1.05rem;overflow-wrap:anywhere}.ink-reader-title small{font-size:.68rem;letter-spacing:.08em}.ink-reader-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 12px}.ink-reader-controls button{min-width:38px;min-height:40px}.ink-reader-controls select{max-width:130px}#inkReaderStatus{margin:0 12px;font-size:.8rem}#inkReaderScroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;background:#646a73;padding:10px;touch-action:pan-x pan-y;box-sizing:border-box}#inkReaderCanvas{display:block;max-width:none;max-height:none;min-width:0;margin:0 auto;background:#fffef9;touch-action:pan-x pan-y;box-shadow:0 3px 14px #0005} @media(max-width:600px){#inkReader{width:100%;height:100dvh;border-radius:0}.ink-reader-head{padding:8px 10px}.ink-reader-controls{padding:4px 8px;gap:4px}}
+.ref-row{display:flex;gap:8px;margin:6px 0}.ref-row button:first-child{flex:1;min-width:0;overflow-wrap:anywhere}.ref-result{display:block;width:100%;text-align:left;margin:5px 0;overflow-wrap:anywhere}#calcExpression,#referenceQuery{width:100%;margin:8px 0}#calcResult{font-size:20px;overflow-wrap:anywhere}#referenceResults{max-height:30vh;overflow:auto}#referenceSaved{max-height:30vh;overflow:auto}.ink-review-preview{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.75;padding:10px 0}.ink-review-word{display:inline;padding:0;margin:0;border:0;border-radius:0;background:transparent;color:inherit;font:inherit;min-height:0;box-shadow:none;text-decoration:underline wavy #b98216;text-underline-offset:3px;cursor:pointer}.ink-review-word.spelling{text-decoration-color:#dc4545}.ink-review-word:focus-visible{outline:2px solid currentColor}.ink-review-word[aria-pressed=true]{background:var(--soft);outline:1px solid currentColor;border-radius:3px}.ink-review-word.uncertain{text-decoration-color:#c69124}#inkReader{padding:0;width:min(1100px,100%);max-width:100%;height:min(900px,100dvh);max-height:100dvh;border-radius:16px;overflow:hidden}#inkReader[open]{display:flex;flex-direction:column}#inkReader::backdrop{background:rgba(15,20,30,.76)}.ink-reader-head{position:static;display:flex;align-items:center;gap:12px;padding:12px 16px}.ink-reader-title{flex:1;min-width:0}.ink-reader-title h2{margin:4px 0;font-size:1.05rem;overflow-wrap:anywhere}.ink-reader-title small{font-size:.68rem;letter-spacing:.08em}.ink-reader-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 12px}.ink-reader-controls button{min-width:38px;min-height:40px}.ink-reader-controls select{max-width:130px}#inkReaderStatus{margin:0 12px;font-size:.8rem}#inkReaderScroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;background:#646a73;padding:10px;touch-action:pan-x pan-y;box-sizing:border-box}#inkReaderCanvas{display:block;max-width:none;max-height:none;min-width:0;margin:0 auto;background:#fffef9;touch-action:pan-x pan-y;box-shadow:0 3px 14px #0005} @media(max-width:600px){#inkReader{width:100%;height:100dvh;border-radius:0}.ink-reader-head{padding:8px 10px}.ink-reader-controls{padding:4px 8px;gap:4px}}
 /* Compact writing workspace, single contrast system and vector tool buttons. */
 :root{--bg:#f4f5f7;--panel:#fff;--ink:#202733;--muted:#667080;--line:#dce1e8;--accent:#315fc2;--soft:#eaf0fc;--shadow:none}
 body.dark{--bg:#131821;--panel:#1b222e;--ink:#e7edf7;--muted:#abb6c6;--line:#354052;--accent:#a7c3ff;--soft:#26344c}
@@ -813,17 +813,26 @@ function learnedInkBatchPairs(records,known=new Map(),limit=30){
  const words=t=>t.match(/[\p{L}\p{M}\p{N}_]+(?:['’\-\u2010\u2011][\p{L}\p{M}\p{N}_]+)*/gu)||[];
  const valid=t=>/^[а-яё]{4,40}$/iu.test(t)||/^[a-z]{4,40}$/i.test(t);
  const close=(x,y)=>{if(Math.abs(x.length-y.length)>2)return false;let prev=Array.from({length:y.length+1},(_,i)=>i);for(let i=1;i<=x.length;i++){let cur=[i];for(let j=1;j<=y.length;j++)cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(x[i-1]===y[j-1]?0:1));prev=cur}return prev[y.length]<=2};
+ // Existing personal rules are authoritative across case variants. Never
+ // introduce a new folded conflict or waste a slot on an existing variant.
+ const fold=x=>String(x).normalize('NFC').toLowerCase();
+ const knownKeys=new Set([...known.keys()].map(fold)),knownTargets=new Set([...known.values()].map(fold));
  const candidates=new Map(),observed=new Map(),conflicts=new Set();
  for(const record of records){
  const a=String(record.raw).split('\n'),b=String(record.accepted).split('\n');
- if(a.length!==b.length){for(const line of a)for(const x of words(line))conflicts.add(x.toLowerCase());continue;}
- for(let i=0;i<a.length;i++){let from=words(a[i]),to=words(b[i]);if(from.length!==to.length){for(const x of from)conflicts.add(x.toLowerCase());continue;}for(let j=0;j<from.length;j++){
-  const x=from[j],y=to[j],key=x.toLowerCase(),target=y.toLowerCase();
+ if(a.length!==b.length){for(const line of a)for(const x of words(line))conflicts.add(fold(x));continue;}
+ for(let i=0;i<a.length;i++){let from=words(a[i]),to=words(b[i]);if(from.length!==to.length){for(const x of from)conflicts.add(fold(x));continue;}for(let j=0;j<from.length;j++){
+  const x=from[j],y=to[j],key=fold(x),target=fold(y);
   if(observed.has(key)&&observed.get(key)!==target)conflicts.add(key);else observed.set(key,target);
   if(!record.edited||x===y||x.toLowerCase()===y.toLowerCase()||!valid(x)||!valid(y)||(/[а-яё]/iu.test(x)!==/[а-яё]/iu.test(y))||!close(x.toLowerCase(),y.toLowerCase()))continue;
   if(candidates.has(x)&&candidates.get(x)!==y)conflicts.add(key);else candidates.set(x,y);
  }}}
- return [...candidates].filter(([x])=>!conflicts.has(x.toLowerCase())&&!known.has(x)).slice(0,limit)
+ // Reject newly learned chains and cycles. Applying the dictionary twice
+ // must not silently change a newly corrected word into a third word.
+ // Existing explicitly entered rules remain untouched.
+ const eligible=[...candidates].filter(([x])=>!conflicts.has(fold(x))&&!knownKeys.has(fold(x)));
+ const sources=new Set(eligible.map(([x])=>fold(x))),targets=new Set(eligible.map(([,y])=>fold(y)));
+ return eligible.filter(([x,y])=>!knownTargets.has(fold(x))&&!knownKeys.has(fold(y))&&!targets.has(fold(x))&&!sources.has(fold(y))).slice(0,limit)
 }
 const commonRules={ru:[['здраствуйте','здравствуйте'],['извените','извините'],['пожалуста','пожалуйста'],['учавствовать','участвовать'],['агенство','агентство'],['расчётт','расчёт'],['будующий','будущий'],['следущий','следующий'],['следущая','следующая'],['превет','привет'],['эканомика','экономика'],['сегодя','сегодня'],['проблемма','проблема'],['ситуацыя','ситуация'],['теретория','территория'],['интирес','интерес']],en:[['teh','the'],['recieve','receive'],['seperate','separate'],['definately','definitely'],['occured','occurred'],['acheive','achieve'],['adress','address'],['wierd','weird'],['becuase','because'],['thier','their'],['tommorow','tomorrow'],['sucess','success'],['enviroment','environment'],['neccessary','necessary'],['goverment','government'],['relevent','relevant']]};
 function dictionaryRules(lang,personal=true,common=false){let base=common?(commonRules[lang.toLowerCase().split('-')[0]]||[]):[];return [...new Map([...base,...(personal?parseDictionary(typeof state?.dictionary==='string'?state.dictionary:''):[])])]}
@@ -1042,12 +1051,42 @@ function applyReviewedLine(area,lines,index,alternative){
 }
 function renderInkWordReview(container,area,lines,rules,onEdit){
  const session={};container.inkReviewSession=session;
+ const issuesOpen=!!container.inkIssueDetails?.open;container.inkIssueDetails=null;
  container.replaceChildren();
  const text=area.value,marks=inkReviewMarks(text,lines,rules),issues=inkReviewIssues(text,lines);
  const structureChanged=lines.length!==1&&text.split('\n').length!==lines.length;
  if(structureChanged)container.append(el('p','Количество строк изменено. Подсказки по исходным строкам отключены; словарные исправления доступны.','muted'));
  const REVIEW_VISIBLE_LIMIT=40;
- if(issues.length){const warning=el('details',undefined,'reviewcard');warning.append(el('summary','Смысловые расхождения: '+issues.length+' вариантов требуют сверки'));const labels={word_count:'пропущенные или лишние слова',numbers:'числа',relations:'знаки сравнения',negations:'отрицания',math:'формулы, степени или единицы',identifiers:'коды и обозначения',units:'единицы измерения'};let shown=0;const more=btn('Показать ещё',()=>appendIssues());function appendIssues(){const end=Math.min(issues.length,shown+REVIEW_VISIBLE_LIMIT);for(const issue of issues.slice(shown,end)){const row=el('div');row.append(el('p',(lines.length===1?'Распознанный блок':'Строка '+(issue.line+1))+': '+issue.kinds.map(k=>labels[k]).join(', '),'muted'),el('p',issue.alternative),btn(lines.length===1?'Выбрать вариант блока':'Выбрать вариант строки',()=>{if(container.inkReviewSession!==session||area.value!==text)return;if(!applyReviewedLine(area,lines,issue.line,issue.alternative))return;const line=lines[issue.line],index=line.candidates.indexOf(issue.alternative);if(index>=0){line.choice=index;const select=container.closest('.reviewcard')?.querySelector('select[data-ink-review-line="'+issue.line+'"]');if(select)select.value=String(index)}onEdit()}));warning.append(row)}shown=end;more.remove();if(shown<issues.length){more.textContent='Показать ещё ('+(issues.length-shown)+')';warning.append(more)}}appendIssues();container.append(warning)}
+
+ if(issues.length){
+  const warning=el('details',undefined,'reviewcard');warning.open=issuesOpen;container.inkIssueDetails=warning;
+  warning.append(el('summary','Смысловые расхождения: '+issues.length+' вариантов требуют сверки'));
+  const labels={word_count:'пропущенные или лишние слова',numbers:'числа',relations:'знаки сравнения',negations:'отрицания',math:'формулы, степени или единицы',identifiers:'коды и обозначения',units:'единицы измерения'};
+  const issueList=el('div',undefined,'ink-review-issue-list'),nav=el('div',undefined,'bar ink-review-issue-pages'),position=el('span','','muted');
+  const pages=Math.ceil(issues.length/REVIEW_VISIBLE_LIMIT);let page=0,issueRevision=0;
+  const previous=btn('Предыдущие расхождения',()=>renderIssues(page-1)),next=btn('Следующие расхождения',()=>renderIssues(page+1));
+  position.setAttribute('aria-live','polite');nav.append(previous,position,next);
+  function renderIssues(requested){
+   if(container.inkReviewSession!==session||area.value!==text||requested<0||requested>=pages)return;
+   page=requested;container.inkIssuePage=page;const currentRevision=++issueRevision;
+   const start=page*REVIEW_VISIBLE_LIMIT,end=Math.min(issues.length,start+REVIEW_VISIBLE_LIMIT);
+   issueList.replaceChildren();previous.disabled=page===0;next.disabled=page===pages-1;
+   position.textContent=(start+1)+'–'+end+' из '+issues.length;
+   for(const issue of issues.slice(start,end)){
+    const row=el('div');row.append(el('p',(lines.length===1?'Распознанный блок':'Строка '+(issue.line+1))+': '+issue.kinds.map(k=>labels[k]).join(', '),'muted'),el('p',issue.alternative),btn(lines.length===1?'Выбрать вариант блока':'Выбрать вариант строки',()=>{
+     if(container.inkReviewSession!==session||area.value!==text||issueRevision!==currentRevision||!warning.open)return;
+     if(!applyReviewedLine(area,lines,issue.line,issue.alternative))return;
+     issueRevision++;
+     const line=lines[issue.line],index=line.candidates.indexOf(issue.alternative);
+     if(index>=0){line.choice=index;const select=container.closest('.reviewcard')?.querySelector('select[data-ink-review-line="'+issue.line+'"]');if(select)select.value=String(index)}
+     onEdit()
+    }));issueList.append(row)
+   }
+  }
+  if(pages>1)warning.append(nav);
+  warning.append(issueList);container.append(warning);
+  renderIssues(Math.min(pages-1,Math.max(0,Number.isInteger(container.inkIssuePage)?container.inkIssuePage:0)));
+ }else container.inkIssuePage=0;
  if(!marks.length){container.append(el('p',issues.length?'Проверьте указанные расхождения целых строк.':structureChanged?'Проверьте изменённую структуру по оригиналу.':'Явных подозрительных слов не найдено. Это не гарантия правильности текста.','muted'));return}
  const legend=el('p', 'Красное — известное словарное исправление; жёлтое — расхождение вариантов. Нажмите на слово.','muted');
  const preview=el('div',undefined,'ink-review-preview'),choice=el('div',undefined,'bar ink-visible-suggestions');
@@ -1063,7 +1102,7 @@ function renderInkWordReview(container,area,lines,rules,onEdit){
   previous.disabled=page===0;next.disabled=page===pageCount-1;
   position.textContent=(page*pageSize+1)+'–'+(page*pageSize+visible.length)+' из '+marks.length;
   const compact=pageCount>1||text.length>8000;
-  let cursor=compact?Math.max(0,visible[0].start-100):0,firstWord=null;
+  let cursor=compact?Math.max(0,visible[0].start-100):0,firstWord=null,selectedWord=null,selectionRevision=0;
   const last=compact?Math.min(text.length,visible.at(-1).end+100):text.length;
   const appendGap=(a,b)=>{
    const gap=text.slice(a,b);
@@ -1075,15 +1114,19 @@ function renderInkWordReview(container,area,lines,rules,onEdit){
    appendGap(cursor,mark.start);
    const word=el('button',mark.word,'ink-review-word '+mark.kind);
    word.type='button';word.title=mark.kind==='spelling'?'Возможная орфографическая ошибка':'Неоднозначное распознавание';
+   word.setAttribute('aria-pressed','false');word.setAttribute('aria-label',mark.word+' — '+word.title);
    word.onclick=()=>{
     if(container.inkReviewSession!==session||area.value!==text||revision!==currentRevision)return;
+    if(selectedWord)selectedWord.setAttribute('aria-pressed','false');selectedWord=word;word.setAttribute('aria-pressed','true');
+    const selectedRevision=++selectionRevision;
     choice.replaceChildren(el('span','Заменить «'+mark.word+'» на:'));
     for(const option of mark.options)choice.append(btn(option,()=>{
-     if(container.inkReviewSession!==session||area.value!==text||revision!==currentRevision)return;
+     if(container.inkReviewSession!==session||area.value!==text||revision!==currentRevision||selectionRevision!==selectedRevision)return;
+     selectionRevision++;word.setAttribute('aria-pressed','false');selectedWord=null;
      area.value=text.slice(0,mark.start)+option+text.slice(mark.end);
      area.focus();area.setSelectionRange(mark.start,mark.start+option.length);onEdit();
     }));
-    choice.append(btn('Оставить как есть',()=>{if(container.inkReviewSession!==session||area.value!==text||revision!==currentRevision)return;choice.replaceChildren();area.focus();area.setSelectionRange(mark.start,mark.end)}));
+    choice.append(btn('Оставить как есть',()=>{if(container.inkReviewSession!==session||area.value!==text||revision!==currentRevision||selectionRevision!==selectedRevision)return;selectionRevision++;word.setAttribute('aria-pressed','false');selectedWord=null;choice.replaceChildren();area.focus();area.setSelectionRange(mark.start,mark.end)}));
    };
    if(!firstWord)firstWord=word;preview.append(word);cursor=mark.end;
   }
@@ -2179,7 +2222,7 @@ function suggestTypesetPage(){
    area.value=line.candidates?.[0]||'';area.lang=lang;area.spellcheck=true;area.maxLength=4000;area.rows=2;area.setAttribute('aria-label','Печатный текст строки '+(i+1));
    const original=reviewOriginalLine(entry.line,i+1);card.append(label,original,area);
    if(line.candidates?.length>1){const select=el('select');select.setAttribute('aria-label','Другой вариант распознавания строки');select.append(new Option('Другой вариант…',''));for(const [j,c] of line.candidates.slice(0,10).entries())select.append(new Option(inkCandidateEvidenceLabel(c,line.consensus,j),String(j)));select.onchange=()=>{if(select.value==='')return;if(area.value!==(line.candidates[line.choice||0]||'')&&!confirm('Заменить ручную правку этой строки?')){select.value='';return}line.choice=Number(select.value);area.value=line.candidates[line.choice];if(review.open)refresh()};card.append(select)}
-   const review=el('details',undefined,'reviewcard'),suggestions=el('div');review.append(el('summary','Исправления слов и смысловые расхождения'),suggestions);const refresh=()=>renderInkWordReview(suggestions,area,[line],rules,refresh);review.ontoggle=()=>{if(review.open)refresh();else suggestions.replaceChildren()};area.oninput=()=>{if(review.open)refresh()};card.append(review);
+   const review=el('details',undefined,'reviewcard'),suggestions=el('div');review.append(el('summary','Исправления слов и смысловые расхождения'),suggestions);const refresh=()=>renderInkWordReview(suggestions,area,[line],rules,refresh);review.ontoggle=()=>{if(review.open)refresh();else{suggestions.inkReviewSession=null;suggestions.replaceChildren()}};area.oninput=()=>{if(review.open)refresh()};card.append(review);
    if(line.error)card.append(el('p',line.error,'muted'));
    fields.push({entry,check,area});div.append(card)
   }

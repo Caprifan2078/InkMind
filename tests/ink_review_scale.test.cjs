@@ -5,7 +5,7 @@ function run(source){
  function el(tag,text='',cls=''){return {tag,textContent:text,cls,children:[],append(...items){for(const item of items){if(typeof item==='object'){item.parent=this;}this.children.push(item)}},replaceChildren(...items){this.children=[];this.append(...items)},remove(){if(this.parent)this.parent.children=this.parent.children.filter(x=>x!==this)},closest(){return null},setAttribute(k,v){this[k]=v}}}
  const btn=(text,fn)=>({...el('button',text),onclick:fn});
  const document={createTextNode:text=>({tag:'#text',textContent:text})};
- const api=Function('el','btn','document',range('// BEGIN INK WORD REVIEW','// END INK WORD REVIEW')+range('function renderInkWordReview(','// BEGIN VERIFIED INK EXPORT')+';return {inkReviewMarks,inkReviewIssues,renderInkWordReview}')(el,btn,document);
+ const api=Function('el','btn','document',range('// BEGIN INK WORD REVIEW','// END INK WORD REVIEW')+range('function replaceReviewedLine(','function renderInkWordReview(')+range('function renderInkWordReview(','// BEGIN VERIFIED INK EXPORT')+';return {inkReviewMarks,inkReviewIssues,renderInkWordReview}')(el,btn,document);
  const original='Цена 150 рублей', lines=[{candidates:[original,'Цена 15 рублей']},{candidates:['итог','вывод']}];
  eq(api.inkReviewIssues(original+'\nитог',lines).length,1);
  eq(api.inkReviewIssues(original,lines).length,0);
@@ -15,13 +15,28 @@ function run(source){
  eq(api.inkReviewMarks('brown fox',english,[]).length,0);
  eq(api.inkReviewMarks('brown fox',english,[['brown','green']]).length,1);
  const many=Array.from({length:600},()=>({candidates:[original,'Цена 15 рублей']}));
- const area={value:many.map(()=>original).join('\n')},holder=el('div');
- api.renderInkWordReview(holder,area,many,[],()=>{});
- const warning=holder.children.find(x=>x.tag==='details');
- eq(warning.children.filter(x=>x.tag==='div').length,40);
- for(let i=1;i<15;i++){const more=warning.children.find(x=>x.tag==='button');eq(!!more,true);more.onclick();eq(warning.children.filter(x=>x.tag==='div').length,40*(i+1))}
- eq(warning.children.some(x=>x.tag==='button'),false);
- eq(area.value.split('\n').length,600);
+ const area={value:many.map(()=>original).join('\n'),dataset:{},focus(){},setSelectionRange(a,b){this.selection=[a,b]}},holder=el('div');let issueEdits=0;
+ const refreshIssues=()=>api.renderInkWordReview(holder,area,many,[],()=>{issueEdits++;refreshIssues()});
+ refreshIssues();
+ let warning=holder.children.find(x=>x.tag==='details');warning.open=true;
+ let issueList=warning.children.find(x=>x.cls==='ink-review-issue-list'),issueNav=warning.children.find(x=>x.cls==='bar ink-review-issue-pages');
+ eq(!!issueList,true);eq(!!issueNav,true);
+ const [issuePrev,issuePos,issueNext]=issueNav.children;
+ eq(issuePrev.disabled,true);eq(issuePos['aria-live'],'polite');
+ const staleIssue=issueList.children[0].children.find(x=>x.tag==='button'),beforeIssues=area.value;
+ for(let i=0;i<15;i++){
+  eq(issueList.children.length,40);eq(issuePos.textContent,(i*40+1)+'–'+((i+1)*40)+' из 600');
+  if(i<14)issueNext.onclick()
+ }
+ eq(issueNext.disabled,true);staleIssue.onclick();eq(area.value,beforeIssues);eq(issueEdits,0);
+ issuePrev.onclick();eq(issuePos.textContent,'521–560 из 600');issueNext.onclick();
+ const finalIssue=issueList.children[39].children.find(x=>x.tag==='button');warning.open=false;finalIssue.onclick();eq(issueEdits,0);
+ warning.open=true;finalIssue.onclick();eq(issueEdits,1);eq(area.value.split('\n').length,600);
+ eq(area.value.split('\n').at(-1),'Цена 15 рублей');eq(many[599].choice,1);
+ eq(area.value.split('\n').slice(0,-1).every(x=>x===original),true);
+ warning=holder.children.find(x=>x.tag==='details');eq(warning.open,true);
+ issueNav=warning.children.find(x=>x.cls==='bar ink-review-issue-pages');eq(issueNav.children[1].textContent,'561–600 из 600');
+ finalIssue.onclick();eq(issueEdits,1);
  const changed=el('div');api.renderInkWordReview(changed,{value:original},lines,[],()=>{});
  eq(changed.children.some(x=>x.textContent.includes('Количество строк изменено')),true);
  eq(changed.children.some(x=>x.tag==='details'),false);
@@ -50,6 +65,23 @@ function run(source){
  const sparse={value:'brown '+'x'.repeat(100000)+' brown'},sparseHolder=el('div');
  api.renderInkWordReview(sparseHolder,sparse,[],[['brown','black']],()=>{});
  const excerpt=sparseHolder.children.find(x=>x.cls==='ink-review-preview');eq(excerpt.children.filter(x=>x.tag==='button').length,2);eq(excerpt.children.filter(x=>x.tag==='#text').map(x=>x.textContent).join('').length<300,true);eq(sparse.value.length,100012);
+
+ const two={value:'brown fox',focus(){},setSelectionRange(a,b){this.selection=[a,b]}},twoHolder=el('div');let edits=0;
+ for(let i=0;i<1000;i++){
+  two.value='brown fox';
+  api.renderInkWordReview(twoHolder,two,[],[['brown','black'],['fox','wolf']],()=>edits++);
+  const words=twoHolder.children.find(x=>x.cls==='ink-review-preview').children.filter(x=>x.tag==='button');
+  const controls=twoHolder.children.find(x=>x.cls==='bar ink-visible-suggestions');
+  const firstOption=controls.children.find(x=>x.textContent==='black');
+  eq(words[0]['aria-pressed'],'true');eq(words[1]['aria-pressed'],'false');eq(words[0]['aria-label'].includes('brown'),true);
+  words[1].onclick();eq(words[0]['aria-pressed'],'false');eq(words[1]['aria-pressed'],'true');
+  firstOption.onclick();eq(two.value,'brown fox');eq(edits,i);
+  const oldOption=controls.children.find(x=>x.textContent==='wolf');
+  controls.children.find(x=>x.textContent==='Оставить как есть').onclick();oldOption.onclick();
+  eq(two.value,'brown fox');eq(words[1]['aria-pressed'],'false');eq(edits,i);
+  words[1].onclick();controls.children.find(x=>x.textContent==='wolf').onclick();
+  eq(two.value,'brown wolf');eq(edits,i+1);eq(two.selection.join(','),'6,10');
+ }
  return checks;
 }
 console.log('PASS: '+run(fs.readFileSync('app/src/main/assets/index.html','utf8'))+' review scale and structure checks');

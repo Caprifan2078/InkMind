@@ -89,6 +89,47 @@ assert.ok(!remainingLearning.some(([x])=>x===learningConflict[30].raw));
 assert.ok(source.includes('edited:!!f.area.dataset.edited})),known,1000-existing.length)'));
 console.log('PASS: 1000 correction capacity scenarios and conflict preservation');
 
+const foldedCases=[
+ ['Мама','Рама','мама','дама'],
+ ['мама','рама','МАМА','ДАМА'],
+ ['МАМА','РАМА','Мама','Рама'],
+ ['cafe','case','CAFE','CAVE'],
+ ['cafe','case','Cafe','Case']
+];
+for(const [raw,accepted,existing,target] of foldedCases){
+ assert.deepEqual(JSON.parse(JSON.stringify(api.learnedInkBatchPairs([{raw,accepted,edited:true}],new Map([[existing,target]])))),[]);
+}
+for(let i=0;i<1000;i++){
+ const records=learningRecords(40),known=new Map(records.slice(0,10).map(r=>[r.raw.toUpperCase(),r.accepted.toUpperCase()]));
+ const input=records.map((r,j)=>j%2?{raw:r.raw[0].toUpperCase()+r.raw.slice(1),accepted:r.accepted[0].toUpperCase()+r.accepted.slice(1),edited:true}:r);
+ const got=JSON.parse(JSON.stringify(api.learnedInkBatchPairs(input,known,30)));
+ assert.deepEqual(got,input.slice(10).map(r=>[r.raw,r.accepted]));
+}
+console.log('PASS: 1005 existing dictionary case-variant scenarios');
+
+const chain=(raw,accepted)=>({raw,accepted,edited:true});
+const chainCases=[
+ [[chain('рама','дама')],new Map([['мама','рама']]),[]],
+ [[chain('мама','рама')],new Map([['рама','дама']]),[]],
+ [[chain('мама','рама'),chain('рама','мама')],new Map(),[]],
+ [[chain('мама','рама'),chain('рама','дама')],new Map(),[]],
+ [[chain('Мама','Рама'),chain('рама','дама')],new Map(),[]],
+ [[chain('ёлка','палка'),chain('е\u0308лка','е\u0308лка')],new Map(),[]],
+ [[chain('мама','рама'),chain('эканомика','экономика')],new Map(),[['мама','рама'],['эканомика','экономика']]],
+ [[chain('мама','рама'),chain('дама','рама')],new Map(),[['мама','рама'],['дама','рама']]],
+ [[chain('рама','дама'),chain('эканомика','экономика')],new Map([['мама','рама']]),[['эканомика','экономика']]]
+];
+for(const [records,known,expected] of chainCases)assert.deepEqual(JSON.parse(JSON.stringify(api.learnedInkBatchPairs(records,known))),expected);
+for(let i=0;i<1000;i++){
+ const records=learningRecords(40),known=new Map([['мама','рама']]);
+ const unsafe=[chain('рама','дама'),chain('cafe','case'),chain('case','cave')];
+ const mixed=i%2?[...unsafe,...records]:[...records,...unsafe];
+ assert.deepEqual(JSON.parse(JSON.stringify(api.learnedInkBatchPairs(mixed,known,30))),records.slice(0,30).map(r=>[r.raw,r.accepted]));
+}
+console.log('PASS: 1009 dictionary chain, cycle and normalized evidence scenarios');
+
+
+
 
 
 assert.deepEqual(pairs('mama','мама'),[]);
