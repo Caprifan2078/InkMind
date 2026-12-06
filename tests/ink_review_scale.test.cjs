@@ -42,6 +42,11 @@ function run(source){
  const lastWord=preview.children.filter(x=>x.tag==='button').at(-1);lastWord.onclick();suggestions.children.find(x=>x.tag==='button'&&x.textContent==='black').onclick();
  eq(largeEdits,1);const expected=largeOriginal.lastIndexOf('brown');eq(hugeArea.selection.join(','),expected+','+(expected+5));eq(hugeArea.value,largeOriginal.slice(0,expected)+'black'+largeOriginal.slice(expected+5));
  prev.onclick();eq(pos.textContent,'561–600 из 600');
+ const staleWord=lastWord,staleText=hugeArea.value;
+ api.renderInkWordReview(hugeHolder,hugeArea,[],[['brown','black']],()=>largeEdits++);
+ const newNav=hugeHolder.children.find(x=>x.cls==='bar ink-review-pages');eq(newNav.children[1].textContent,'561–599 из 599');
+ hugeArea.value=largeOriginal;staleWord.onclick();eq(largeEdits,1);eq(hugeArea.value,largeOriginal);hugeArea.value=staleText;
+
  const sparse={value:'brown '+'x'.repeat(100000)+' brown'},sparseHolder=el('div');
  api.renderInkWordReview(sparseHolder,sparse,[],[['brown','black']],()=>{});
  const excerpt=sparseHolder.children.find(x=>x.cls==='ink-review-preview');eq(excerpt.children.filter(x=>x.tag==='button').length,2);eq(excerpt.children.filter(x=>x.tag==='#text').map(x=>x.textContent).join('').length<300,true);eq(sparse.value.length,100012);
