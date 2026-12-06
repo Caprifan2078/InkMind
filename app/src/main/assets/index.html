@@ -813,6 +813,10 @@ function learnedInkBatchPairs(records,known=new Map(),limit=30){
  const words=t=>t.match(/[\p{L}\p{M}\p{N}_]+(?:['’\-\u2010\u2011][\p{L}\p{M}\p{N}_]+)*/gu)||[];
  const valid=t=>/^[а-яё]{4,40}$/iu.test(t)||/^[a-z]{4,40}$/i.test(t);
  const close=(x,y)=>{if(Math.abs(x.length-y.length)>2)return false;let prev=Array.from({length:y.length+1},(_,i)=>i);for(let i=1;i<=x.length;i++){let cur=[i];for(let j=1;j<=y.length;j++)cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(x[i-1]===y[j-1]?0:1));prev=cur}return prev[y.length]<=2};
+ // Existing personal rules are authoritative across case variants. Never
+ // introduce a new folded conflict or waste a slot on an existing variant.
+ const fold=x=>String(x).normalize('NFC').toLowerCase();
+ const knownKeys=new Set([...known.keys()].map(fold));
  const candidates=new Map(),observed=new Map(),conflicts=new Set();
  for(const record of records){
  const a=String(record.raw).split('\n'),b=String(record.accepted).split('\n');
@@ -823,7 +827,7 @@ function learnedInkBatchPairs(records,known=new Map(),limit=30){
   if(!record.edited||x===y||x.toLowerCase()===y.toLowerCase()||!valid(x)||!valid(y)||(/[а-яё]/iu.test(x)!==/[а-яё]/iu.test(y))||!close(x.toLowerCase(),y.toLowerCase()))continue;
   if(candidates.has(x)&&candidates.get(x)!==y)conflicts.add(key);else candidates.set(x,y);
  }}}
- return [...candidates].filter(([x])=>!conflicts.has(x.toLowerCase())&&!known.has(x)).slice(0,limit)
+ return [...candidates].filter(([x])=>!conflicts.has(x.toLowerCase())&&!knownKeys.has(fold(x))).slice(0,limit)
 }
 const commonRules={ru:[['здраствуйте','здравствуйте'],['извените','извините'],['пожалуста','пожалуйста'],['учавствовать','участвовать'],['агенство','агентство'],['расчётт','расчёт'],['будующий','будущий'],['следущий','следующий'],['следущая','следующая'],['превет','привет'],['эканомика','экономика'],['сегодя','сегодня'],['проблемма','проблема'],['ситуацыя','ситуация'],['теретория','территория'],['интирес','интерес']],en:[['teh','the'],['recieve','receive'],['seperate','separate'],['definately','definitely'],['occured','occurred'],['acheive','achieve'],['adress','address'],['wierd','weird'],['becuase','because'],['thier','their'],['tommorow','tomorrow'],['sucess','success'],['enviroment','environment'],['neccessary','necessary'],['goverment','government'],['relevent','relevant']]};
 function dictionaryRules(lang,personal=true,common=false){let base=common?(commonRules[lang.toLowerCase().split('-')[0]]||[]):[];return [...new Map([...base,...(personal?parseDictionary(typeof state?.dictionary==='string'?state.dictionary:''):[])])]}
