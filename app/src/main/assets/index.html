@@ -576,7 +576,7 @@ function cancelActiveInk(){if(!drawing)return;drawing=null;invalidate()}
 function finish(e,cancel=false){if(drawing?.id!==e.pointerId)return;let d=drawing;if(!cancel&&!d.selection&&!d.shape&&isEraser(tool))erase(coords(e));drawing=null;if(cancel){invalidate();draw();return}let p=curPage();if(d.selection){completeSelection(d,coords(e));draw();return}if(d.shape){let o=shapeAt(d.start,coords(e),shapePlacement);if(shapeCanCommit(d.start,coords(e),shapePlacement)&&canAddObject(p)){p.objects=[...objects(p),o];pushHistory(d.before);changed();status('Фигура добавлена.')}else status(canAddObject(p)?'Фигура слишком мала.':'Достигнут предел 500 объектов на листе.');shapePlacement=null;$('placementHint').classList.add('hidden')}else if(!isEraser(tool)){d.s.points.push(coords(e));appendPen(p,d.s);extendAtInkEdge(p,d.s.points);followWrittenInk(p,d.s);pushHistory(d.before);changed()}else if(d.erasedStrokes&&d.erasedStrokes.length!==p.strokes.length){replacePageInk(p,d.erasedStrokes);pushHistory(d.before);changed()}draw()}
 canvas.onpointerup=e=>finish(e);canvas.onpointercancel=e=>finish(e,true);canvas.onlostpointercapture=e=>{if(drawing?.id===e.pointerId)finish(e,true)};
 function counts(){let s=$('transcript').value;$('counts').textContent=`${s.trim()?s.trim().split(/\s+/).length:0} слов · ${s.length} символов`}function renderAudio(){const area=$('audios'),p=curPage(),n=current();area.replaceChildren();if(!p)return;for(const [i,v] of p.audio.entries()){let row=el('div'),au=el('audio');au.controls=true;au.preload='none';au.src=v.data;let info='Запись '+(i+1);if(Number.isFinite(v.durationMs)&&v.durationMs>=0){let seconds=Math.floor(v.durationMs/1000);info+=' · '+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')}if(v.partial)info+=' · неполная';row.append(el('div',info,'muted'),au,btn('Удалить аудио',()=>{if(confirm('Удалить запись?')&&state.notes.includes(n)&&n.pages.includes(p)){let at=p.audio.indexOf(v);if(at<0)return;p.audio.splice(at,1);markNoteChanged(n);save();if(curPage()===p)renderAudio()}}));area.append(row)}}
-function ask(title,content,handler,ok='Сохранить'){let d=$('modal');$('modalTitle').textContent=title;$('modalContent').replaceChildren(content);$('modalOk').textContent=ok;$('modalOk').classList.remove('hidden');modalHandler=handler;d.showModal()}$('modalForm').onsubmit=e=>{e.preventDefault();if(!exportBusy&&modalHandler?.()!==false)$('modal').close()};$('cancelModal').onclick=()=>{if(!exportBusy)$('modal').close()};function askName(title,value,handler,parents=false){let div=el('div'),input=el('input');input.value=value;input.required=true;input.maxLength=180;div.append(el('label','Название'),input);let select;if(parents){select=el('select');select.append(new Option('Корень библиотеки',''));state.folders.forEach(f=>select.append(new Option(path(f),f.id)));select.value=fi||'';div.append(el('label','Родительская папка'),select)}ask(title,div,()=>{let name=input.value.trim();if(!name){input.focus();return false}handler(name,select?.value||null)});input.focus()}
+function ask(title,content,handler,ok='Сохранить'){let d=$('modal');releaseReviewOriginal();$('modalTitle').textContent=title;$('modalContent').replaceChildren(content);$('modalOk').textContent=ok;$('modalOk').classList.remove('hidden');modalHandler=handler;d.showModal()}$('modalForm').onsubmit=e=>{e.preventDefault();if(!exportBusy&&modalHandler?.()!==false)$('modal').close()};$('cancelModal').onclick=()=>{if(!exportBusy)$('modal').close()};function askName(title,value,handler,parents=false){let div=el('div'),input=el('input');input.value=value;input.required=true;input.maxLength=180;div.append(el('label','Название'),input);let select;if(parents){select=el('select');select.append(new Option('Корень библиотеки',''));state.folders.forEach(f=>select.append(new Option(path(f),f.id)));select.value=fi||'';div.append(el('label','Родительская папка'),select)}ask(title,div,()=>{let name=input.value.trim();if(!name){input.focus();return false}handler(name,select?.value||null)});input.focus()}
 $('addFolder').onclick=()=>askName('Новая папка','',(name,parent)=>{let f=folder(name,parent);state.folders.push(f);selectFolder(f.id);changed()},true);$('renameFolder').onclick=()=>{let f=currentFolder();if(f)askName('Название папки',f.name,name=>{f.name=name;render();changed()})};$('deleteFolder').onclick=()=>{if(audioCapture.busy()){status('Сначала завершите аудиозапись.');return;}let f=currentFolder();if(!f)return;let ids=descend(f.id),n=state.notes.filter(x=>ids.has(x.folderId)).length;if(!confirm(`Удалить папку «${f.name}», вложенные папки и ${n} лекций?`))return;cancelActiveInk();if(lastDeletedPage&&ids.has(lastDeletedPage.note.folderId))lastDeletedPage=null;state.folders=state.folders.filter(x=>!ids.has(x.id));state.notes=state.notes.filter(x=>!ids.has(x.folderId));selectFolder(state.folders[0]?.id);changed()};
  
 // BEGIN INK PROFILES
@@ -1567,15 +1567,23 @@ function openTrainingExport(){
  $('modal').addEventListener('close',()=>previewGate.dispose(),{once:true});
 }
 $('trainingExport').onclick=openTrainingExport;
+// BEGIN ORIGINAL REVIEW PREVIEW
+let activeReviewOriginal=null;
+function releaseReviewOriginal(){const old=activeReviewOriginal;activeReviewOriginal=null;old?.close()}
+$('modal').addEventListener('close',()=>{if(!$('modal').open)releaseReviewOriginal()});
 function reviewOriginalLine(line,number){
  const details=el('details');details.dataset.inkOriginal='1';details.append(el('summary','Оригинальный почерк · строка '+number));
  let canvas=null,notice=null;
- const release=()=>{if(canvas){canvas.width=1;canvas.height=1;canvas.remove();canvas=null}};
+ const release=()=>{if(canvas){canvas.width=1;canvas.height=1;canvas.remove();canvas=null}if(activeReviewOriginal?.owner===details)activeReviewOriginal=null};
+ const close=()=>{release();details.open=false};
  const fail=message=>{release();if(!notice){notice=el('p',message,'muted');notice.setAttribute('role','status');details.append(notice)}else notice.textContent=message};
  details.ontoggle=()=>{
-  if(!details.open){release();return}
+  const host=details.closest('#modalContent');
+  if(!details.open||!$('modal').open||host!==$('modalContent')){close();return}
   if(canvas)return;
-  for(const other of details.closest('#modalContent')?.querySelectorAll('details[data-ink-original][open]')||[])if(other!==details)other.open=false;
+  releaseReviewOriginal();
+  for(const other of host.querySelectorAll('details[data-ink-original][open]'))if(other!==details)other.open=false;
+  activeReviewOriginal={owner:details,close};
   try{
    const local=localLineInk(line);if(!local){fail('Нет доступных штрихов.');return}
    const scale=Math.min(2,1200/local.width,260/local.height);
@@ -1588,6 +1596,7 @@ function reviewOriginalLine(line,number){
  };
  return details;
 }
+// END ORIGINAL REVIEW PREVIEW
 // BEGIN REVIEW SAVE PLAN
 // Compare exactly the coordinates and timestamps passed to the recognition
 // engine. Marker strokes and appearance-only edits do not affect a transcript.
