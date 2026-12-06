@@ -29,6 +29,24 @@ function run(source){
  const large=Array.from({length:10000},(_,i)=>stroke(i*2,0,1,20));
  eq(api.splitInkGaps({...line,strokes:large}).length,1);
  const separated=Array.from({length:65},(_,i)=>stroke(i*50,0));eq(api.splitInkGaps({...line,strokes:separated}).length,1);
+
+ // A large vertical gap starts an independent context, but horizontal pieces
+ // of the same line still receive their own preceding fragment.
+ for(const scale of [.1,1,10]){
+  const separated=[stroke(0,0),stroke(12,0),stroke(0,30),stroke(12,30),stroke(0,160),stroke(12,160),stroke(50,160),stroke(62,160)].map(s=>({...s,points:s.points.map(([x,y,t])=>[x*scale+10,y*scale+20,t])}));
+  const immutable=JSON.stringify(separated);
+  for(const mode of ['lines','careful','gaps']){
+   const rows=api.segmentInk(separated,mode);eq(rows.length,mode==='gaps'?4:3);eq(!!rows[1].contextBreak,false);eq(!!rows[2].contextBreak,true);
+   const recognized=rows.map((r,i)=>({...r,candidates:['row'+i]}));
+   eq(api.recognitionContext(recognized,1),'row0');eq(api.recognitionContext(recognized,2),'');
+   if(mode==='gaps'){eq(!!rows[3].contextBreak,false);eq(api.recognitionContext(recognized,3),'row2')}
+   eq(JSON.stringify(separated),immutable);eq(new Set(rows.flatMap(r=>r.strokes)).size,separated.length);
+  }
+ }
+ for(let i=0;i<1000;i++){
+  const rows=[{candidates:['old']},{contextBreak:true,candidates:['new']},{candidates:['next']},{}];
+  eq(api.recognitionContext(rows,1),'');eq(api.recognitionContext(rows,3),'new\nnext');
+ }
  return n;
 }
 console.log('PASS: '+run(fs.readFileSync('app/src/main/assets/index.html','utf8'))+' conservative gap segmentation and scoring checks');
