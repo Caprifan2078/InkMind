@@ -485,10 +485,12 @@ function responsiveToolbarOverflowRegression(source){
 responsiveToolbarOverflowRegression(html);
 
 function previewLifecycleRegression(source){
- const a=source.indexOf('function reviewOriginalLine('),b=source.indexOf('// BEGIN REVIEW SAVE PLAN',a);
+ const a=source.indexOf('// BEGIN ORIGINAL REVIEW PREVIEW'),b=source.indexOf('// END ORIGINAL REVIEW PREVIEW',a);
+ const host={querySelectorAll:()=>[]},modal={open:true,addEventListener(){}};
+ const $=id=>id==='modal'?modal:host;
  let ctxMode='ok',local=null;
- function el(tag,text='',cls=''){return {tag,textContent:text,cls,children:[],dataset:{},style:{},attrs:{},append(...items){for(const x of items){x.parent=this;this.children.push(x)}},remove(){if(this.parent)this.parent.children=this.parent.children.filter(x=>x!==this)},setAttribute(k,v){this.attrs[k]=v},closest(){return null},getContext(){if(ctxMode==='null')return null;if(ctxMode==='throw')throw Error('Canvas');return {setTransform(){},fillRect(){}}}}}
- const review=Function('el','localLineInk','stroke',source.slice(a,b)+';return reviewOriginalLine')(el,()=>local,()=>{});
+ function el(tag,text='',cls=''){return {tag,textContent:text,cls,children:[],dataset:{},style:{},attrs:{},append(...items){for(const x of items){x.parent=this;this.children.push(x)}},remove(){if(this.parent)this.parent.children=this.parent.children.filter(x=>x!==this)},setAttribute(k,v){this.attrs[k]=v},closest(){return host},getContext(){if(ctxMode==='null')return null;if(ctxMode==='throw')throw Error('Canvas');return {setTransform(){},fillRect(){}}}}}
+ const review=Function('$','el','localLineInk','stroke',source.slice(a,b)+';return reviewOriginalLine')($,el,()=>local,()=>{});
  for(let i=0;i<2000;i++){
   const d=review({},i+1),open=()=>{d.open=true;d.ontoggle()},close=()=>{d.open=false;d.ontoggle()};
   local=null;open();close();open();assert.equal(d.children.filter(x=>x.tag==='p').length,1);close();
