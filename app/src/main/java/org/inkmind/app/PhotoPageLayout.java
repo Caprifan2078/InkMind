@@ -70,6 +70,18 @@ public final class PhotoPageLayout {
             PhotoLineInput.resizedWidth(box.width(),box.height());
             result.add(box);
         }
+        // Check a second, weaker contrast band outside the proposed crops.
+        // Do not return an apparently complete page if a pale line or shadow was excluded.
+        int weakThreshold=background-20,uncovered=0,boxIndex=0;
+        for(int y=0;y<h;y++){
+            while(boxIndex<result.size()&&result.get(boxIndex).bottom()<=y)boxIndex++;
+            Box box=boxIndex<result.size()?result.get(boxIndex):null;
+            for(int x=0;x<w;x++){
+                if(box!=null&&y>=box.top()&&x>=box.left()&&x<box.right())continue;
+                if(gray(pixels[y*w+x])<=weakThreshold&&++uncovered>=8)
+                    throw new IllegalArgumentException("Uncovered low-contrast ink or shadow");
+            }
+        }
         return Collections.unmodifiableList(result);
     }
 }

@@ -37,8 +37,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/photo-java"
           javac -encoding UTF-8 -d "$RUNNER_TEMP/photo-java" app/src/main/java/org/inkmind/app/PhotoModelStore.java app/src/main/java/org/inkmind/app/PhotoLineInput.java tests/PhotoNativeCoreSelfTest.java
           java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoNativeCoreSelfTest
-          javac -encoding UTF-8 -cp "$RUNNER_TEMP/photo-java" -d "$RUNNER_TEMP/photo-java" app/src/main/java/org/inkmind/app/PhotoPageLayout.java tests/PhotoPageLayoutTest.java
+          javac -encoding UTF-8 -cp "$RUNNER_TEMP/photo-java" -d "$RUNNER_TEMP/photo-java" app/src/main/java/org/inkmind/app/PhotoPageLayout.java tests/PhotoPageLayoutTest.java tests/PhotoPageWeakInkTest.java
           java -Djava.awt.headless=true -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoPageLayoutTest
+          java -Djava.awt.headless=true -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoPageWeakInkTest
       - name: Prepare real crop fixtures and pinned model
         shell: bash
         run: |
