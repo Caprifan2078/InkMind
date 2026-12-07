@@ -1,0 +1,95 @@
+package org.inkmind.app;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import androidx.test.platform.app.InstrumentationRegistry;
+import org.json.*;
+import org.junit.Test;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Locale;
+import static org.junit.Assert.*;
+
+public class PhotoLineAndroidTest {
+    private static String normalize(String s){return Normalizer.normalize(s,Normalizer.Form.NFC).toLowerCase(Locale.ROOT).replaceAll("(?U)\\s+"," ").trim();}
+    private static int distance(String a,String b){
+        int[] x=a.codePoints().toArray(),y=b.codePoints().toArray(),v=new int[x.length+1];
+        for(int i=0;i<v.length;i++)v[i]=i;
+        for(int j=1;j<=y.length;j++){
+            int old=v[0];v[0]=j;
+            for(int i=1;i<=x.length;i++){int previous=v[i];v[i]=Math.min(Math.min(v[i]+1,v[i-1]+1),old+(x[i-1]==y[j-1]?0:1));old=previous;}
+        }
+        return v[x.length];
+    }
+    private static Button findButton(View view,String label){
+        if(view instanceof Button&&label.contentEquals(((Button)view).getText()))return (Button)view;
+        if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++){Button b=findButton(group.getChildAt(i),label);if(b!=null)return b;}}
+        return null;
+    }
+    @Test public void actualOfflineRecognitionAndNativeScreen()throws Exception{
+        Instrumentation inst=InstrumentationRegistry.getInstrumentation();
+        Context context=inst.getTargetContext();
+        File dir=new File(context.getFilesDir(),"photo-smoke");
+        File model=new File(context.getFilesDir(),"photo-medium-v1.onnx");
+        assertTrue("Pinned model missing",PhotoModelStore.valid(model,PhotoModelStore.MEDIUM_SIZE,PhotoModelStore.MEDIUM_SHA));
+        // Open the actual opt-in screen and verify available controls in Android.
+        Activity activity=inst.startActivitySync(new Intent(context,PhotoLineActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try{
+            inst.runOnMainSync(()->{
+                Button pick=findButton(activity.getWindow().getDecorView(),"Выбрать изображение строки");
+                assertNotNull(pick);assertTrue(pick.isEnabled());
+                assertNotNull(findButton(activity.getWindow().getDecorView(),"Копировать проверенный текст"));
+            });
+        }finally{inst.runOnMainSync(activity::finish);}
+        JSONArray rows=new JSONArray(new String(Files.readAllBytes(new File(dir,"manifest.json").toPath()),StandardCharsets.UTF_8));
+        assertEquals(24,rows.length());
+        int nativeExact=0,pythonExact=0,nativeErrors=0,pythonErrors=0,referenceChars=0,agreement=0,empty=0,improved=0,regressed=0;
+        ArrayList<Long> timings=new ArrayList<>();
+        long peakPss=0;
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.getJSONObject(i);
+            String filename=row.getString("file");
+            assertTrue(filename.matches("[0-9]{2}\\.png"));
+            Bitmap bitmap=BitmapFactory.decodeFile(new File(dir,filename).getAbsolutePath());
+            assertNotNull(bitmap);
+            String result;
+            long start=SystemClock.elapsedRealtime();
+            try{result=normalize(PhotoLineEngine.recognize(model,bitmap));}finally{bitmap.recycle();}
+            timings.add(SystemClock.elapsedRealtime()-start);
+            android.os.Debug.MemoryInfo memory=new android.os.Debug.MemoryInfo();android.os.Debug.getMemoryInfo(memory);
+            peakPss=Math.max(peakPss,memory.getTotalPss());
+            String reference=normalize(row.getString("reference")),python=normalize(row.getString("python"));
+            int a=distance(reference,result),b=distance(reference,python);
+            referenceChars+=reference.codePointCount(0,reference.length());nativeErrors+=a;pythonErrors+=b;
+            if(a==0)nativeExact++;if(b==0)pythonExact++;
+            if(result.equals(python))agreement++;if(result.isEmpty())empty++;
+            if(a<b)improved++;if(a>b)regressed++;
+        }
+        assertTrue("All mobile predictions empty",empty<rows.length());
+        assertTrue(referenceChars>0);
+        ArrayList<Long> sorted=new ArrayList<>(timings);Collections.sort(sorted);
+        JSONObject report=new JSONObject();
+        report.put("samples",rows.length());report.put("android_exact",nativeExact);report.put("python_exact",pythonExact);
+        report.put("android_character_errors",nativeErrors);report.put("python_character_errors",pythonErrors);report.put("reference_characters",referenceChars);
+        report.put("android_cer",(double)nativeErrors/referenceChars);report.put("python_cer",(double)pythonErrors/referenceChars);
+        report.put("agreement",agreement);report.put("android_empty",empty);report.put("android_improved",improved);report.put("android_regressed",regressed);
+        report.put("p50_ms",(sorted.get(11)+sorted.get(12))/2.0);report.put("p95_ms",sorted.get(22));
+        report.put("post_inference_max_sampled_pss_kib",peakPss);
+        report.put("latencies_ms",new JSONArray(timings));report.put("scope","Android emulator, per-crop model hash and session creation included; PSS sampled after inference, not peak memory; not physical device");
+        File output=new File(dir,"aggregate.json");
+        Files.write(output.toPath(),report.toString().getBytes(StandardCharsets.UTF_8));
+        android.util.Log.i("InkMindPhotoQA",report.toString());
+    }
+}
