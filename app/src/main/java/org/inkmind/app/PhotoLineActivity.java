@@ -22,7 +22,7 @@ import java.util.concurrent.Executors;
 
 /** Opt-in single-line OCR. Files are selected by the user; no photo is uploaded. */
 public final class PhotoLineActivity extends Activity {
-    private static final int PICK_MODEL=401, PICK_LINE=402;
+    private static final int PICK_MODEL=401, PICK_LINE=402, SAVE_DRAFT=403, LOAD_DRAFT=404;
     private static final long IMAGE_LIMIT=16L*1024*1024;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     // Shared across Activity instances: closing a screen does not cancel native inference.
@@ -42,7 +42,7 @@ public final class PhotoLineActivity extends Activity {
     private final Handler draftHandler=new Handler(Looper.getMainLooper());
     private final Runnable draftSave=this::saveDraft;
     private boolean draftDirty;
-    private Button modelButton, photoButton, copyButton, deleteButton, linkButton, clearButton, cancelButton;
+    private Button modelButton, photoButton, copyButton, deleteButton, linkButton, clearButton, cancelButton, backupButton, restoreButton;
     private PhotoOcrCancellation activeCancel;
     private TextView status;
     private EditText result;
@@ -84,6 +84,11 @@ public final class PhotoLineActivity extends Activity {
             public void afterTextChanged(Editable s){}
         });
         copyButton=button(layout,"Копировать проверенный текст",()->{String value=result.getText().toString().trim();if(value.isEmpty()){message("Нет текста.");return;}copy(value,"Текст скопирован. Вставьте его в конспект.");});
+        backupButton=button(layout,"Сохранить черновик в TXT",()->{
+            if(result.getText().toString().trim().isEmpty()){message("Нет текста для копии.");return;}
+            new android.app.AlertDialog.Builder(this).setMessage("Текст будет сохранён в выбранный файл без шифрования. Выберите безопасное место и сохраните файл отдельно от приложения.").setNegativeButton("Отмена",null).setPositiveButton("Выбрать файл",(d,w)->pick(SAVE_DRAFT,"text/plain")).show();
+        });
+        restoreButton=button(layout,"Восстановить черновик из TXT",()->new android.app.AlertDialog.Builder(this).setMessage("Корректный файл заменит текущий черновик. При ошибке черновик останется. Конспекты не изменятся.").setNegativeButton("Отмена",null).setPositiveButton("Выбрать файл",(d,w)->pick(LOAD_DRAFT,"text/plain")).show());
         clearButton=button(layout,"Очистить черновик",()->new android.app.AlertDialog.Builder(this).setMessage("Удалить только черновик Фото OCR? Конспекты не изменятся.").setNegativeButton("Отмена",null).setPositiveButton("Очистить",(d,w)->{if(!busy&&!closed){result.setText("");saveDraft();message("Черновик очищен.");}}).show());
         button(layout,"Вернуться к тетради",this::finish);
         TextView transfer=new TextView(this);transfer.setText("В тетради откройте «Импорт текста с фотографии» → «Взять черновик Photo Lab». Буфер обмена не нужен.");transfer.setTextSize(14);layout.addView(transfer);
@@ -98,7 +103,7 @@ public final class PhotoLineActivity extends Activity {
         busy=value;linkButton.setEnabled(!value);modelButton.setEnabled(!value);deleteButton.setEnabled(!value&&modelFile().isFile());
         cancelButton.setVisibility(value&&activeCancel!=null?android.view.View.VISIBLE:android.view.View.GONE);
         cancelButton.setEnabled(value&&activeCancel!=null&&!activeCancel.isCancelled());
-        photoButton.setEnabled(!value&&modelFile().isFile());copyButton.setEnabled(!value);clearButton.setEnabled(!value);result.setEnabled(!value);
+        photoButton.setEnabled(!value&&modelFile().isFile());copyButton.setEnabled(!value);clearButton.setEnabled(!value);backupButton.setEnabled(!value);restoreButton.setEnabled(!value);result.setEnabled(!value);
     }
     private void message(String text){status.setText(text);}
     private void copy(String text,String message){
@@ -109,7 +114,8 @@ public final class PhotoLineActivity extends Activity {
     private void pick(int request,String type){
         if(busy)return;
         try{
-            Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type);
+            Intent intent=new Intent(request==SAVE_DRAFT?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type);
+            if(request==SAVE_DRAFT)intent.putExtra(Intent.EXTRA_TITLE,"InkMind-Photo-Draft.txt");
             if(request==PICK_LINE)intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
             startActivityForResult(intent,request);
         }
@@ -130,12 +136,43 @@ public final class PhotoLineActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int code,Intent data){
         super.onActivityResult(request,code,data);
-        if(closed||busy||code!=RESULT_OK||(request!=PICK_MODEL&&request!=PICK_LINE))return;
+        if(closed||busy||code!=RESULT_OK||(request!=PICK_MODEL&&request!=PICK_LINE&&request!=SAVE_DRAFT&&request!=LOAD_DRAFT))return;
         final List<Uri> uris;
-        try{uris=selectedUris(data,request==PICK_LINE);}catch(IllegalArgumentException e){message(request==PICK_MODEL?"Выберите один файл модели.":"Выберите от 1 до 8 разных изображений через системное меню.");return;}
+        try{uris=selectedUris(data,request==PICK_LINE);}catch(IllegalArgumentException e){message(request==PICK_LINE?"Выберите от 1 до 8 разных изображений через системное меню.":"Выберите один файл через системное меню.");return;}
+        if(request==SAVE_DRAFT||request==LOAD_DRAFT){draftTransfer(request,uris.get(0));return;}
         if(request==PICK_LINE&&result.length()>0){
             new android.app.AlertDialog.Builder(this).setMessage("Заменить текущий текст новым результатом? При ошибке черновик останется.").setNegativeButton("Отмена",null).setPositiveButton("Распознать",(d,w)->startWork(request,uris)).show();
         }else startWork(request,uris);
+    }
+    private void draftTransfer(int request,Uri uri){
+        if(busy||closed)return;
+        final boolean export=request==SAVE_DRAFT;
+        final String snapshot=result.getText().toString();
+        controls(true);message(export?"Сохранение копии…":"Проверка файла…");
+        worker.execute(()->{
+            String restored=null;boolean success=false;
+            try{
+                if(export){
+                    byte[] bytes=PhotoDraftBackup.encode(snapshot);
+                    try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+                        if(out==null)throw new IOException("Missing output");
+                        out.write(bytes);out.flush();
+                    }
+                }else{
+                    try(InputStream in=getContentResolver().openInputStream(uri)){restored=PhotoDraftBackup.read(in);}
+                }
+                success=true;
+            }catch(IOException|RuntimeException|OutOfMemoryError ignored){}
+            final String loaded=restored;final boolean ok=success;
+            runOnUiThread(()->{
+                if(closed||isFinishing()||isDestroyed())return;
+                controls(false);
+                if(!ok){message(export?"Не удалось сохранить копию. Файл может быть неполным. Черновик сохранён.":"Не удалось прочитать TXT. Проверьте UTF-8 и размер. Черновик сохранён.");return;}
+                if(export){message("Копия TXT сохранена. Проверьте файл перед удалением приложения.");return;}
+                if(!snapshot.equals(result.getText().toString())){message("Черновик изменился. Повторите восстановление.");return;}
+                result.setText(loaded);saveDraft();message("Черновик восстановлен. Конспекты не изменены.");
+            });
+        });
     }
     private void startWork(int request,List<Uri> uris){
         if(busy||closed)return;

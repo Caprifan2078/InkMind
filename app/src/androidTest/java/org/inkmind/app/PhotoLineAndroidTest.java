@@ -282,6 +282,41 @@ public class PhotoLineAndroidTest {
             context.getContentResolver().delete(uri,null,null);
         }
     }
+    @Test public void portableDraftBackupUsesRealProviderAndRejectsBadUtf8()throws Exception{
+        Instrumentation inst=InstrumentationRegistry.getInstrumentation();Context context=inst.getTargetContext();
+        ContentResolver resolver=context.getContentResolver();
+        ContentValues values=new ContentValues();
+        values.put(MediaStore.Downloads.DISPLAY_NAME,"inkmind-draft-qa-"+System.nanoTime()+".txt");
+        values.put(MediaStore.Downloads.MIME_TYPE,"text/plain");
+        Uri uri=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values);assertNotNull(uri);
+        Activity activity=null;
+        String original="  Проверено 😀\nстрока 2  ";
+        try{
+            activity=inst.startActivitySync(new Intent(context,PhotoLineActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            PhotoLineActivity screen=(PhotoLineActivity)activity;
+            inst.runOnMainSync(()->{
+                EditText editor=findEditor(screen.getWindow().getDecorView());editor.setText(original);
+                screen.onActivityResult(403,Activity.RESULT_OK,new Intent().setData(uri));
+                assertFalse(editor.isEnabled());
+            });
+            waitReady(inst,screen);
+            try(InputStream in=resolver.openInputStream(uri)){assertEquals(original,PhotoDraftBackup.read(in));}
+            inst.runOnMainSync(()->{
+                findEditor(screen.getWindow().getDecorView()).setText("Другой черновик");
+                screen.onActivityResult(404,Activity.RESULT_OK,new Intent().setData(uri));
+            });
+            waitReady(inst,screen);
+            inst.runOnMainSync(()->assertEquals(original,findEditor(screen.getWindow().getDecorView()).getText().toString()));
+            try(OutputStream out=resolver.openOutputStream(uri,"wt")){assertNotNull(out);out.write(new byte[]{(byte)0xc3,0x28});}
+            inst.runOnMainSync(()->screen.onActivityResult(404,Activity.RESULT_OK,new Intent().setData(uri)));
+            waitReady(inst,screen);
+            inst.runOnMainSync(()->assertEquals(original,findEditor(screen.getWindow().getDecorView()).getText().toString()));
+            assertEquals(original,PhotoLineActivity.readReviewedDraft(context));
+        }finally{
+            if(activity!=null){Activity close=activity;inst.runOnMainSync(()->{EditText editor=findEditor(close.getWindow().getDecorView());if(editor!=null)editor.setText("");close.finish();});inst.waitForIdleSync();}
+            resolver.delete(uri,null,null);
+        }
+    }
     @Test public void actualOfflineRecognitionAndNativeScreen()throws Exception{
         Instrumentation inst=InstrumentationRegistry.getInstrumentation();
         Context context=inst.getTargetContext();
