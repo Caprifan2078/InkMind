@@ -105,6 +105,17 @@ function run(source){
   eq(!!choice,true);eq(choice.children[0].textContent.includes('Возможная орфографическая ошибка'),true);
   eq(choice.children[0].textContent.includes('рама'),true);
  }
+
+ for(let i=0;i<1000;i++){
+  const h=el('div'),a={value:'brown fox',focus(){},setSelectionRange(){}};
+  let active=true,edits=0;
+  api.renderInkWordReview(h,a,[{candidates:['brown fox','black fox']}],[],()=>edits++,()=>active);
+  const choice=h.children.find(x=>x.cls==='bar ink-visible-suggestions');
+  const replace=choice.children.find(x=>x.textContent==='black');
+  eq(!!replace,true);active=false;replace.onclick();
+  eq(a.value,'brown fox');eq(edits,0);
+  active=true;replace.onclick();eq(a.value,'black fox');eq(edits,1);
+ }
  return checks;
 }
 console.log('PASS: '+run(fs.readFileSync('app/src/main/assets/index.html','utf8'))+' review scale and structure checks');
