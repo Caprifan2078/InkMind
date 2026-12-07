@@ -36,11 +36,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/photo-java"
-          javac -encoding UTF-8 -d "$RUNNER_TEMP/photo-java" app/src/main/java/org/inkmind/app/PhotoModelStore.java app/src/main/java/org/inkmind/app/PhotoLineInput.java app/src/main/java/org/inkmind/app/PhotoOcrCancellation.java tests/PhotoNativeCoreSelfTest.java tests/PhotoModelCommitTest.java tests/PhotoModelTransferTest.java app/src/main/java/org/inkmind/app/PhotoDraftBackup.java tests/PhotoDraftBackupTest.java
+          javac -encoding UTF-8 -d "$RUNNER_TEMP/photo-java" app/src/main/java/org/inkmind/app/PhotoModelStore.java app/src/main/java/org/inkmind/app/PhotoLineInput.java app/src/main/java/org/inkmind/app/PhotoOcrCancellation.java tests/PhotoNativeCoreSelfTest.java tests/PhotoModelCommitTest.java tests/PhotoModelTransferTest.java app/src/main/java/org/inkmind/app/PhotoDraftBackup.java tests/PhotoDraftBackupTest.java app/src/main/java/org/inkmind/app/PhotoJpegOrientation.java tests/PhotoJpegOrientationTest.java
           java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoNativeCoreSelfTest
           java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoModelCommitTest
           java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoModelTransferTest
           java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoDraftBackupTest
+          java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoJpegOrientationTest
           javac -encoding UTF-8 -cp "$RUNNER_TEMP/photo-java" -d "$RUNNER_TEMP/photo-java" app/src/main/java/org/inkmind/app/PhotoPageLayout.java tests/PhotoPageLayoutTest.java tests/PhotoPageWeakInkTest.java app/src/main/java/org/inkmind/app/PhotoOcrCancellation.java tests/PhotoOcrCancellationTest.java tests/PhotoPageLayoutAudit.java
           java -Djava.awt.headless=true -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoPageLayoutTest
           java -Djava.awt.headless=true -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoPageWeakInkTest

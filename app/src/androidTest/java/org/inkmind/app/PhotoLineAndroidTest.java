@@ -318,6 +318,32 @@ public class PhotoLineAndroidTest {
             resolver.delete(uri,null,null);
         }
     }
+    @Test public void jpegExifRotationsAndMirrorsDecodeCorrectly()throws Exception{
+        Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        int[][] corners={{1,2,3,4},{2,1,4,3},{4,3,2,1},{3,4,1,2},{1,3,2,4},{3,1,4,2},{4,2,3,1},{2,4,1,3}};
+        for(int o=1;o<=8;o++){
+            int w=o>=5?80:240,h=o>=5?240:80;
+            File file=File.createTempFile("photo-exif-",".jpg",context.getCacheDir());
+            Bitmap raw=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+            try{
+                int[] pixels=new int[w*h];
+                for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+                    int gray=32+64*((x>=w/2?1:0)+(y>=h/2?2:0));
+                    pixels[y*w+x]=android.graphics.Color.rgb(gray,gray,gray);
+                }
+                raw.setPixels(pixels,0,w,0,0,w,h);
+                try(OutputStream out=new FileOutputStream(file)){assertTrue(raw.compress(Bitmap.CompressFormat.JPEG,95,out));}
+                android.media.ExifInterface exif=new android.media.ExifInterface(file.getAbsolutePath());
+                exif.setAttribute(android.media.ExifInterface.TAG_ORIENTATION,Integer.toString(o));exif.saveAttributes();
+                Bitmap decoded=PhotoLineActivity.decodeLineFile(file);
+                try{
+                    assertEquals(240,decoded.getWidth());assertEquals(80,decoded.getHeight());
+                    int[] actual={decoded.getPixel(10,10),decoded.getPixel(230,10),decoded.getPixel(10,70),decoded.getPixel(230,70)};
+                    for(int i=0;i<4;i++)assertTrue("EXIF "+o+" corner "+i,Math.abs(android.graphics.Color.red(actual[i])-(32+64*(corners[o-1][i]-1)))<=12);
+                }finally{decoded.recycle();}
+            }finally{raw.recycle();file.delete();}
+        }
+    }
     @Test public void actualOfflineRecognitionAndNativeScreen()throws Exception{
         Instrumentation inst=InstrumentationRegistry.getInstrumentation();
         Context context=inst.getTargetContext();

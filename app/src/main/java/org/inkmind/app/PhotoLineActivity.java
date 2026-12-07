@@ -241,20 +241,41 @@ public final class PhotoLineActivity extends Activity {
                 }
             }
             if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
-            BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
-            BitmapFactory.decodeFile(temp.getAbsolutePath(),bounds);
-            PhotoLineInput.resizedWidth(bounds.outWidth,bounds.outHeight);
-            BitmapFactory.Options options=new BitmapFactory.Options();options.inPreferredConfig=Bitmap.Config.ARGB_8888;options.inSampleSize=1;
-            while(((bounds.outWidth+(long)options.inSampleSize-1)/options.inSampleSize)*((bounds.outHeight+(long)options.inSampleSize-1)/options.inSampleSize)>4_000_000L){
-                options.inSampleSize*=2;
-            }
-            Bitmap bitmap=BitmapFactory.decodeFile(temp.getAbsolutePath(),options);
-            if(bitmap==null)throw new IOException("Invalid image");
-            if((long)bitmap.getWidth()*bitmap.getHeight()>4_000_000L||Thread.currentThread().isInterrupted()){
-                bitmap.recycle();throw new IOException("Image limit or interrupted decode");
-            }
-            return bitmap;
+            return decodeLineFile(temp);
         }finally{temp.delete();}
+    }
+    static Bitmap decodeLineFile(File file)throws IOException{
+        if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+        BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
+        BitmapFactory.decodeFile(file.getAbsolutePath(),bounds);
+        int orientation=1;
+        // BitmapFactory returns raw JPEG pixels; avoid applying EXIF twice to other codecs.
+        if("image/jpeg".equals(bounds.outMimeType)){
+            try{
+                android.media.ExifInterface exif=new android.media.ExifInterface(file.getAbsolutePath());
+                orientation=exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,1);
+            }catch(IOException|RuntimeException ignored){}
+        }
+        boolean swap=PhotoJpegOrientation.swapsAxes(orientation);
+        PhotoLineInput.resizedWidth(swap?bounds.outHeight:bounds.outWidth,swap?bounds.outWidth:bounds.outHeight);
+        BitmapFactory.Options options=new BitmapFactory.Options();options.inPreferredConfig=Bitmap.Config.ARGB_8888;options.inSampleSize=1;
+        while(((bounds.outWidth+(long)options.inSampleSize-1)/options.inSampleSize)*((bounds.outHeight+(long)options.inSampleSize-1)/options.inSampleSize)>4_000_000L){
+            options.inSampleSize*=2;
+        }
+        Bitmap bitmap=BitmapFactory.decodeFile(file.getAbsolutePath(),options);
+        if(bitmap==null)throw new IOException("Invalid image");
+        boolean keep=false;
+        try{
+            if((long)bitmap.getWidth()*bitmap.getHeight()>4_000_000L||Thread.currentThread().isInterrupted())throw new IOException("Image limit or interrupted decode");
+            if(orientation>=2&&orientation<=8){
+                android.graphics.Matrix matrix=new android.graphics.Matrix();matrix.setValues(PhotoJpegOrientation.matrix(orientation));
+                Bitmap corrected=Bitmap.createBitmap(bitmap,0,0,bitmap.getWidth(),bitmap.getHeight(),matrix,false);
+                if(corrected!=bitmap){bitmap.recycle();bitmap=corrected;}
+            }
+            PhotoLineInput.resizedWidth(bitmap.getWidth(),bitmap.getHeight());
+            if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+            keep=true;return bitmap;
+        }finally{if(!keep)bitmap.recycle();}
     }
     private void saveDraft(){
         draftHandler.removeCallbacks(draftSave);
