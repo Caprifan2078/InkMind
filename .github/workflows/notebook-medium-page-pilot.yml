@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'tests/notebook_medium_page_pilot.py'
+      - 'tests/notebook_padding_ocr_pilot.py'
+      - 'tests/photo_detector_padding.py'
       - 'tests/photo_ocr_preview.py'
       - '.github/workflows/notebook-medium-page-pilot.yml'
   workflow_dispatch:
@@ -25,6 +27,7 @@ jobs:
         run: |
           python tests/notebook_medium_page_pilot.py --selftest
           python tests/photo_ocr_preview.py --selftest
+          python tests/notebook_padding_ocr_pilot.py --selftest
       - name: Fetch pinned handwritten subset and models
         shell: bash
         run: |
@@ -37,11 +40,11 @@ jobs:
           from huggingface_hub import snapshot_download
           snapshot_download(repo_id="Omar-2002/ru_benchmark_data",repo_type="dataset",revision="6cc8ed1c3345db0874e27944c8d3d034fd342bd0",allow_patterns=["handwritten_real_data/data.csv","handwritten_real_data/images/*"],local_dir="dataset")
           PY
-      - name: Confirm reading order on 36 additional pages
-        run: python tests/notebook_medium_page_pilot.py --confirm-order --dataset-root "$RUNNER_TEMP/medium-page/dataset/handwritten_real_data" --det "$RUNNER_TEMP/medium-page/det.onnx" --tiny "$RUNNER_TEMP/medium-page/tiny.onnx" --medium "$RUNNER_TEMP/medium-page/medium.onnx" --output medium-page-output/report.json
+      - name: Compare OCR on fixed previously observed pages with and without padding
+        run: python tests/notebook_padding_ocr_pilot.py --dataset-root "$RUNNER_TEMP/medium-page/dataset/handwritten_real_data" --det "$RUNNER_TEMP/medium-page/det.onnx" --tiny "$RUNNER_TEMP/medium-page/tiny.onnx" --medium "$RUNNER_TEMP/medium-page/medium.onnx" --output medium-page-output/report.json
       - uses: actions/upload-artifact@v4
         with:
-          name: medium-page-pilot-aggregate
+          name: medium-page-padding-ocr-aggregate
           path: medium-page-output/report.json
           if-no-files-found: error
           retention-days: 7
