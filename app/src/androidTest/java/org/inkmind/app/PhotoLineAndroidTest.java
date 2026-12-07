@@ -213,6 +213,23 @@ public class PhotoLineAndroidTest {
         assertTrue("WebView callback timeout",done.await(10,java.util.concurrent.TimeUnit.SECONDS));
         return value.get();
     }
+    @Test public void previousVersionDraftRemainsReadable()throws Exception{
+        Instrumentation inst=InstrumentationRegistry.getInstrumentation();Context context=inst.getTargetContext();
+        Activity photo=inst.startActivitySync(new Intent(context,PhotoLineActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try{
+            inst.runOnMainSync(()->{
+                assertEquals("org.inkmind.app.PhotoLineActivity",photo.getLocalClassName());
+                assertEquals(photo.getLocalClassName(),PhotoLineActivity.draftPreferencesName(context));
+                assertTrue(photo.getPreferences(Context.MODE_PRIVATE).edit().putString("photo-reviewed-draft-v1","Старый черновик 😀").commit());
+            });
+            assertEquals("Старый черновик 😀",PhotoLineActivity.readReviewedDraft(context));
+        }finally{
+            inst.runOnMainSync(()->{
+                photo.getPreferences(Context.MODE_PRIVATE).edit().remove("photo-reviewed-draft-v1").commit();
+                photo.finish();
+            });inst.waitForIdleSync();
+        }
+    }
     @Test public void nativeDraftBridgeImportsIntoActualEditor()throws Exception{
         Instrumentation inst=InstrumentationRegistry.getInstrumentation();Context context=inst.getTargetContext();
         String draft="Проверено 😀\n\";window.qaUnexpected=true;//";
@@ -236,7 +253,7 @@ public class PhotoLineAndroidTest {
             assertEquals(draft,PhotoLineActivity.readReviewedDraft(context));
         }finally{
             inst.runOnMainSync(main::finish);inst.waitForIdleSync();
-            context.getSharedPreferences("PhotoLineActivity",Context.MODE_PRIVATE).edit().remove("photo-reviewed-draft-v1").commit();
+            context.getSharedPreferences(PhotoLineActivity.draftPreferencesName(context),Context.MODE_PRIVATE).edit().remove("photo-reviewed-draft-v1").commit();
         }
     }
     @Test public void actualOfflineRecognitionAndNativeScreen()throws Exception{

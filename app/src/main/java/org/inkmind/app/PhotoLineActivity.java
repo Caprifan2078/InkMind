@@ -28,11 +28,14 @@ public final class PhotoLineActivity extends Activity {
     // Shared across Activity instances: closing a screen does not cancel native inference.
     private static final java.util.concurrent.Semaphore OPERATION=new java.util.concurrent.Semaphore(1);
     private static final String DRAFT_KEY="photo-reviewed-draft-v1";
-    // Activity.getPreferences used this local class name in earlier versions.
-    private static final String DRAFT_PREFS="PhotoLineActivity";
+    // Match Activity.getLocalClassName(): the isolated application ID differs from the Java namespace.
+    static String draftPreferencesName(Context context){
+        String prefix=context.getPackageName()+".",className=PhotoLineActivity.class.getName();
+        return className.startsWith(prefix)?className.substring(prefix.length()):className;
+    }
     static String readReviewedDraft(Context context){
         try{
-            String text=context.getSharedPreferences(DRAFT_PREFS,MODE_PRIVATE).getString(DRAFT_KEY,"");
+            String text=context.getSharedPreferences(draftPreferencesName(context),MODE_PRIVATE).getString(DRAFT_KEY,"");
             return text!=null&&text.length()<=200000?text:"";
         }catch(ClassCastException e){return "";}
     }
@@ -210,7 +213,7 @@ public final class PhotoLineActivity extends Activity {
         draftHandler.removeCallbacks(draftSave);
         if(!draftDirty||result==null)return;
         String text=result.getText().toString();
-        SharedPreferences.Editor edit=getSharedPreferences(DRAFT_PREFS,MODE_PRIVATE).edit();
+        SharedPreferences.Editor edit=getPreferences(MODE_PRIVATE).edit();
         if(text.isEmpty())edit.remove(DRAFT_KEY);else edit.putString(DRAFT_KEY,text);
         edit.apply();draftDirty=false;
     }
