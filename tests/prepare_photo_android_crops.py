@@ -38,7 +38,28 @@ def member_for(name,entries):
     if len(matches)!=1 or not 0<matches[0].file_size<=16*1024*1024 or matches[0].flag_bits&1:raise ValueError('Unsafe image member')
     return matches[0]
 
-def prepare(annotations,model,output):
+def save_layout_fixture(rgb,meta,annotations,output,index):
+    """Scale full source page and every eligible word box; never write text labels."""
+    from PIL import Image
+    w,h=rgb.size
+    scale=min(1.0,math.sqrt(4_000_000/(w*h)))
+    nw,nh=math.floor(w*scale),math.floor(h*scale)
+    if min(nw,nh)<64 or nw*nh>4_000_000:raise ValueError('Layout fixture bounds')
+    geometry=[]
+    for ann in annotations:
+        if ann['image_id']!=meta['id'] or ann['category_id']!=0:continue
+        text=(ann.get('attributes') or {}).get('translation')
+        if not isinstance(text,str) or not re.search(r'[а-яё]',text,re.I) or polygon_status(ann.get('segmentation'),meta)!='valid':continue
+        x,y,X,Y=box(ann['segmentation'],w,h)
+        scaled=(x*nw//w,y*nh//h,min(nw,(X*nw+w-1)//w),min(nh,(Y*nh+h-1)//h))
+        if scaled[0]>=scaled[2] or scaled[1]>=scaled[3]:raise ValueError('Collapsed word box')
+        geometry.append(scaled)
+    if not 1<=len(geometry)<=1000:raise ValueError('Layout fixture word count')
+    stem=f'{index:02d}'
+    rgb.resize((nw,nh),Image.Resampling.LANCZOS).save(output/(stem+'.png'))
+    (output/(stem+'.tsv')).write_text(''.join('\t'.join(map(str,row))+'\n' for row in geometry),encoding='utf-8')
+
+def prepare(annotations,model,output,layout_output=None):
     import cv2
     import numpy as np
     import onnxruntime as ort
@@ -47,6 +68,8 @@ def prepare(annotations,model,output):
     verify_model(model)
     data=read_pinned(annotations,VAL_SHA256)
     selected=select(data)
+    if layout_output is not None:
+        layout_output.mkdir(parents=True,exist_ok=False)
     output.mkdir(parents=True,exist_ok=False)
     opts=ort.SessionOptions();opts.intra_op_num_threads=2;opts.inter_op_num_threads=1
     session=ort.InferenceSession(str(model),sess_options=opts,providers=['CPUExecutionProvider'])
@@ -54,11 +77,13 @@ def prepare(annotations,model,output):
     manifest=[]
     Image.MAX_IMAGE_PIXELS=30000000
     with RangeZip(http_fetch) as source,zipfile.ZipFile(source) as archive:
-        for meta,rows in selected:
+        for page_index,(meta,rows) in enumerate(selected):
             raw=archive.read(member_for(meta['file_name'],archive.infolist()))
             with Image.open(io.BytesIO(raw)) as im:
                 if im.size!=(meta['width'],meta['height']) or im.width*im.height>30000000:raise ValueError('Image shape mismatch')
                 rgb=im.convert('RGB')
+                if layout_output is not None:
+                    save_layout_fixture(rgb,meta,data['annotations'],layout_output,page_index)
                 for _,bounds,reference in rows:
                     crop=rgb.crop(bounds)
                     w,h=crop.size;resized=(48*w+h-1)//h;padded=(max(640,72*w//h)+7)//8*8
@@ -78,4 +103,5 @@ def prepare(annotations,model,output):
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     for name in ('annotations','model','output'):p.add_argument('--'+name,type=Path,required=True)
-    a=p.parse_args();prepare(a.annotations,a.model,a.output)
+    p.add_argument('--layout-output',type=Path)
+    a=p.parse_args();prepare(a.annotations,a.model,a.output,a.layout_output)

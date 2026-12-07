@@ -37,10 +37,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/photo-java"
           javac -encoding UTF-8 -d "$RUNNER_TEMP/photo-java" app/src/main/java/org/inkmind/app/PhotoModelStore.java app/src/main/java/org/inkmind/app/PhotoLineInput.java tests/PhotoNativeCoreSelfTest.java
           java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoNativeCoreSelfTest
-          javac -encoding UTF-8 -cp "$RUNNER_TEMP/photo-java" -d "$RUNNER_TEMP/photo-java" app/src/main/java/org/inkmind/app/PhotoPageLayout.java tests/PhotoPageLayoutTest.java tests/PhotoPageWeakInkTest.java app/src/main/java/org/inkmind/app/PhotoOcrCancellation.java tests/PhotoOcrCancellationTest.java
+          javac -encoding UTF-8 -cp "$RUNNER_TEMP/photo-java" -d "$RUNNER_TEMP/photo-java" app/src/main/java/org/inkmind/app/PhotoPageLayout.java tests/PhotoPageLayoutTest.java tests/PhotoPageWeakInkTest.java app/src/main/java/org/inkmind/app/PhotoOcrCancellation.java tests/PhotoOcrCancellationTest.java tests/PhotoPageLayoutAudit.java
           java -Djava.awt.headless=true -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoPageLayoutTest
           java -Djava.awt.headless=true -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoPageWeakInkTest
           java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoOcrCancellationTest
+          java -Djava.awt.headless=true -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoPageLayoutAudit --selftest
       - name: Prepare real crop fixtures and pinned model
         shell: bash
         run: |
@@ -48,7 +49,19 @@ jobs:
           python -m pip install --disable-pip-version-check 'rapidocr==3.10.0' 'onnxruntime==1.22.1' 'opencv-python-headless==4.11.0.86' 'Pillow==11.3.0' 'numpy==1.26.4'
           curl -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 62764959 'https://huggingface.co/metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx/resolve/4f35024ef590b24c12101abfa5184c7fbb5f7299/inference.onnx' -o "$RUNNER_TEMP/medium.onnx"
           curl -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 15000000 'https://huggingface.co/datasets/ai-forever/school_notebooks_RU/resolve/a10cd26104f054dc116a9dbc4a29c34b494eb9ae/annotations_val.json' -o "$RUNNER_TEMP/annotations.json"
-          python tests/prepare_photo_android_crops.py --annotations "$RUNNER_TEMP/annotations.json" --model "$RUNNER_TEMP/medium.onnx" --output "$RUNNER_TEMP/photo-crops"
+          python tests/prepare_photo_android_crops.py --annotations "$RUNNER_TEMP/annotations.json" --model "$RUNNER_TEMP/medium.onnx" --output "$RUNNER_TEMP/photo-crops" --layout-output "$RUNNER_TEMP/photo-layout"
+      - name: Audit real-page geometry (research only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p photo-layout-output
+          java -Djava.awt.headless=true -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoPageLayoutAudit "$RUNNER_TEMP/photo-layout" | tee photo-layout-output/aggregate.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photo-page-layout-aggregate
+          path: photo-layout-output/aggregate.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Build experimental APK and instrumentation
         run: gradle :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug -PphotoIsolated=true --no-daemon
       - name: Verify experimental APK identity and signature
