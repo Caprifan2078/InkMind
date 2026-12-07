@@ -3,21 +3,34 @@ set -euo pipefail
 mkdir -p photo-native-output
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-# The model and samples are injected only into this disposable test installation.
-adb shell run-as org.inkmind.app.photoexperimental mkdir -p files/photo-smoke
-adb exec-in "run-as org.inkmind.app.photoexperimental sh -c 'cat > files/photo-medium-v1.onnx'" < "$RUNNER_TEMP/medium.onnx"
+# adb exec-in may silently truncate large stdin streams. Stage with adb push,
+# then copy through a pipe entirely on the emulator, and verify every file.
+APP=org.inkmind.app.photoexperimental
+REMOTE=/data/local/tmp/inkmind-photo-qa
+adb shell pm path "$APP"
+adb shell "mkdir -p $REMOTE"
+adb shell run-as "$APP" mkdir -p files/photo-smoke
+adb push "$RUNNER_TEMP/medium.onnx" "$REMOTE/medium.onnx"
+adb shell "cat $REMOTE/medium.onnx | run-as $APP sh -c 'cat > files/photo-medium-v1.onnx'"
+adb shell "run-as $APP wc -c files/photo-medium-v1.onnx"
+adb shell "run-as $APP sha256sum files/photo-medium-v1.onnx" | grep -q '^997e543cc73c2f99935fce99a79a74a5165602c816e15cf2b3e923e5a3420ac0'
+count=0
 for input in "$RUNNER_TEMP/photo-crops/"*; do
   name="$(basename "$input")"
   [[ "$name" =~ ^([0-9]{2}\.png|manifest\.json)$ ]]
-  adb exec-in "run-as org.inkmind.app.photoexperimental sh -c 'cat > files/photo-smoke/$name'" < "$input"
+  adb push "$input" "$REMOTE/$name" >/dev/null
+  adb shell "cat $REMOTE/$name | run-as $APP sh -c 'cat > files/photo-smoke/$name'"
+  expected="$(sha256sum "$input" | cut -d' ' -f1)"
+  actual="$(adb shell "run-as $APP sha256sum files/photo-smoke/$name" | tr -d '\r' | cut -d' ' -f1)"
+  [[ "$expected" == "$actual" ]]
+  count=$((count+1))
 done
-# Verify the bytes actually delivered into private app storage.
-adb shell "run-as org.inkmind.app.photoexperimental wc -c files/photo-medium-v1.onnx"
-adb shell "run-as org.inkmind.app.photoexperimental sha256sum files/photo-medium-v1.onnx" | grep -q '^997e543cc73c2f99935fce99a79a74a5165602c816e15cf2b3e923e5a3420ac0'
-adb shell "run-as org.inkmind.app.photoexperimental ls files/photo-smoke" | wc -l
+[[ "$count" == 25 ]]
+adb shell "rm -r $REMOTE"
+echo "Verified model and all 25 fixture files in isolated app storage"
 adb shell svc wifi disable
 adb shell svc data disable
-adb shell am instrument -w -r -e class org.inkmind.app.PhotoLineAndroidTest org.inkmind.app.photoexperimental.test/androidx.test.runner.AndroidJUnitRunner > "$RUNNER_TEMP/photo-instrumentation.txt"
+timeout 360 adb shell am instrument -w -r -e class org.inkmind.app.PhotoLineAndroidTest org.inkmind.app.photoexperimental.test/androidx.test.runner.AndroidJUnitRunner > "$RUNNER_TEMP/photo-instrumentation.txt" || { cat "$RUNNER_TEMP/photo-instrumentation.txt"; adb logcat -d -s AndroidRuntime:E InkMindPhotoQA:I || true; exit 1; }
 # The raw runner report contains only test names and aggregate assertions.
 cat "$RUNNER_TEMP/photo-instrumentation.txt"
 if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|INSTRUMENTATION_STATUS_CODE: -[12]' "$RUNNER_TEMP/photo-instrumentation.txt"; then
