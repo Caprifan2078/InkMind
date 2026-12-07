@@ -1,0 +1,105 @@
+"""Real Chromium E2E for local OCR report import. Synthetic data only."""
+import argparse,json,threading,functools,http.server
+from pathlib import Path
+from playwright.sync_api import sync_playwright,expect
+
+ROOT=Path(__file__).resolve().parents[1]
+def main(output):
+    output.mkdir(parents=True,exist_ok=True)
+    server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(ROOT/'app/src/main/assets')))
+    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    checks=[]
+    try:
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(channel='chrome',headless=True,args=['--no-sandbox'])
+            context=browser.new_context(viewport={'width':1280,'height':900})
+            page=context.new_page();errors=[];external=[]
+            page.on('pageerror',lambda e:errors.append(str(e)))
+            page.on('request',lambda r:external.append(r.url) if not r.url.startswith(('http://127.0.0.1:', 'data:', 'blob:')) else None)
+            page.on('dialog',lambda dialog:dialog.accept())
+            page.goto(f'http://127.0.0.1:{server.server_port}/index.html')
+            expect(page.locator('#saveState')).to_contain_text('Сохранено локально',timeout=20000)
+            page.locator('#addNote').click()
+            expect(page.locator('#modalTitle')).to_have_text('Новая лекция')
+            page.locator('#modalContent input').fill('QA · локальный OCR')
+            page.locator('#modalOk').click()
+            expect(page.locator('#noteTitle')).to_have_value('QA · локальный OCR')
+            # Exercise actual canvas pointer events, not direct state mutation.
+            canvas=page.locator('#ink');canvas.scroll_into_view_if_needed()
+            b=canvas.bounding_box();assert b and b['width']>80 and b['height']>80
+            page.mouse.move(b['x']+30,b['y']+30);page.mouse.down()
+            page.mouse.move(b['x']+75,b['y']+52,steps=8);page.mouse.up()
+            page.wait_for_function('curPage().strokes.length > 0')
+            original=page.evaluate('JSON.stringify(curPage().strokes)')
+            page.locator('#textTab').click()
+            text=page.locator('#transcript');text.fill('Исходный конспект')
+            report={'model':'Medium','model_sha256':'a'*64,'review_required':True,'text':'Привет мир','alternative':'мир Привет'}
+            def open_import():
+                page.locator('#importPhotoReport').click()
+                expect(page.locator('#modalTitle')).to_have_text('Импорт текста с фотографии')
+            def load(payload):
+                raw=json.dumps(payload,ensure_ascii=False).encode()
+                page.locator('#modalContent input[type=file]').set_input_files({'name':'test.json','mimeType':'application/json','buffer':raw})
+            def area():return page.locator('#modalContent textarea')
+            open_import();load(report);expect(area()).to_have_value('Привет мир')
+            page.get_by_role('button',name='Другой порядок',exact=True).click()
+            expect(area()).to_have_value('мир Привет')
+            area().fill('Проверено вручную')
+            page.locator('#modalOk').click()
+            expect(text).to_have_value('Исходный конспект\n\nПроверено вручную')
+            assert page.evaluate('JSON.stringify(curPage().strokes)')==original
+            checks.append('manual review, alternate order, append and original stroke preservation')
+            open_import();load({**report,'text':'Проверено вручную','alternative':None});expect(area()).to_have_value('Проверено вручную')
+            page.locator('#modalOk').click();expect(text).to_have_value('Исходный конспект\n\nПроверено вручную')
+            checks.append('repeat report does not append twice')
+            open_import();load({**report,'review_required':False})
+            expect(page.locator('#modalContent [role=status]')).to_contain_text('Не удалось открыть')
+            page.locator('#modalOk').click();expect(page.locator('#modal')).to_be_visible()
+            page.locator('#cancelModal').click();expect(text).to_have_value('Исходный конспект\n\nПроверено вручную')
+            checks.append('malformed report cannot save')
+            open_import();load(report);expect(area()).to_have_value('Привет мир');area().fill('Не сохранять')
+            page.locator('#cancelModal').click();expect(text).to_have_value('Исходный конспект\n\nПроверено вручную')
+            checks.append('cancel does not change note')
+            open_import();load(report);expect(area()).to_have_value('Привет мир')
+            page.evaluate("curPage().text += '\\nПараллельная правка'; changed()")
+            page.locator('#modalOk').click()
+            expect(page.locator('#modalContent [role=status]')).to_contain_text('Текст страницы изменился')
+            page.locator('#cancelModal').click();page.evaluate('render()')
+            expect(text).to_have_value('Исходный конспект\n\nПроверено вручную\nПараллельная правка')
+            checks.append('external text change does not get overwritten')
+            # Actual File.text asynchronous completion after the dialog is cancelled.
+            page.evaluate("""() => {window.qaResolve=null;window.qaOriginalText=File.prototype.text;
+              File.prototype.text=function(){const file=this;return new Promise(resolve=>{window.qaResolve=()=>window.qaOriginalText.call(file).then(resolve)})}}""")
+            open_import();load(report);page.wait_for_function('typeof window.qaResolve === "function"')
+            page.locator('#cancelModal').click();open_import()
+            page.evaluate('window.qaResolve()')
+            expect(area()).to_be_disabled();expect(area()).to_have_value('')
+            page.evaluate('File.prototype.text=window.qaOriginalText')
+            page.locator('#cancelModal').click()
+            checks.append('late file read cannot update a replacement dialog')
+            page.evaluate('window.inkFlush()')
+            expect(page.locator('#saveState')).to_contain_text('Сохранено локально',timeout=20000)
+            page.reload();expect(page.locator('#noteTitle')).to_have_value('QA · локальный OCR',timeout=20000)
+            page.locator('#textTab').click()
+            expect(text).to_have_value('Исходный конспект\n\nПроверено вручную\nПараллельная правка')
+            assert page.evaluate('JSON.stringify(curPage().strokes)')==original
+            checks.append('IndexedDB save and reload preserves text and ink')
+            for width,height,name in [(1280,900,'desktop'),(390,844,'mobile')]:
+                page.set_viewport_size({'width':width,'height':height})
+                open_import();load(report);expect(area()).to_have_value('Привет мир')
+                modal=page.locator('#modal');bounds=modal.bounding_box()
+                assert bounds and bounds['x']>=-1 and bounds['x']+bounds['width']<=width+1,(name,bounds)
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
+                page.screenshot(path=str(output/f'{name}.png'))
+                page.locator('#cancelModal').click()
+                checks.append(name+' actual modal viewport')
+            assert not errors,errors
+            assert not external,external
+            checks.append('no JS exceptions or external network requests')
+            (output/'report.json').write_text(json.dumps({'checks':checks,'count':len(checks),'browser':browser.version,'scope':'Real Chromium browser, synthetic note and report, no Android WebView or physical device claim'},ensure_ascii=False,indent=2),encoding='utf-8')
+            print('PASS: '+str(len(checks))+' real browser E2E scenarios; IndexedDB reload; desktop/mobile screenshots')
+            context.close();browser.close()
+    finally:server.shutdown();server.server_close()
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser();parser.add_argument('--output',type=Path,required=True);main(parser.parse_args().output)
