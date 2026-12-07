@@ -1,0 +1,128 @@
+package org.inkmind.app;
+
+import android.app.Activity;
+import android.content.*;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.net.Uri;
+import android.os.Bundle;
+import android.widget.*;
+import android.view.ViewGroup;
+import java.io.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Opt-in single-line OCR. Files are selected by the user; no photo is uploaded. */
+public final class PhotoLineActivity extends Activity {
+    private static final int PICK_MODEL=401, PICK_LINE=402;
+    private static final long IMAGE_LIMIT=16L*1024*1024;
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private Button modelButton, photoButton, copyButton, deleteButton, linkButton;
+    private TextView status;
+    private EditText result;
+    private boolean busy, closed;
+    private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
+    File modelFile(){return new File(getFilesDir(),"photo-medium-v1.onnx");}
+    @Override public void onCreate(Bundle state){
+        super.onCreate(state);
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout layout=new LinearLayout(this);layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(dp(18),dp(18),dp(18),dp(24));scroll.addView(layout);
+        TextView title=new TextView(this);title.setText("Фото OCR · эксперимент");title.setTextSize(24);layout.addView(title);
+        TextView help=new TextView(this);help.setText("Офлайн-распознавание одного слова или заранее обрезанной горизонтальной строки. Не выбирайте целую страницу. Модель Medium: 62,8 МБ, импортируется один раз из файла. Перед использованием проверьте текст.");help.setTextSize(16);layout.addView(help);
+        linkButton=button(layout,"Копировать ссылку на модель",()->copy("https://huggingface.co/metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx/resolve/4f35024ef590b24c12101abfa5184c7fbb5f7299/inference.onnx","Ссылка скопирована"));
+        modelButton=button(layout,"Выбрать файл модели ONNX",()->pick(PICK_MODEL,"*/*"));
+        deleteButton=button(layout,"Удалить локальную модель",()->new android.app.AlertDialog.Builder(this).setMessage("Удалить только веса OCR? Конспекты останутся.").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,w)->{
+            if(busy)return;
+            File f=modelFile();if(!f.exists()||f.delete())message("Модель удалена.");else message("Не удалось удалить модель.");
+            controls(false);
+        }).show());
+        photoButton=button(layout,"Выбрать изображение строки",()->pick(PICK_LINE,"image/*"));
+        status=new TextView(this);status.setTextSize(15);status.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);layout.addView(status);
+        result=new EditText(this);result.setMinLines(4);result.setGravity(android.view.Gravity.TOP);result.setHint("Проверьте распознанный текст");result.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);result.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(200000)});layout.addView(result,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
+        copyButton=button(layout,"Копировать проверенный текст",()->{String value=result.getText().toString().trim();if(value.isEmpty()){message("Нет текста.");return;}copy(value,"Текст скопирован. Вставьте его в конспект.");});
+        button(layout,"Вернуться к тетради",this::finish);
+        setContentView(scroll);
+        controls(false);message(modelFile().isFile()?"Файл модели найден. SHA-256 проверяется при запуске.":"Сначала импортируйте проверенную модель.");
+    }
+    private Button button(LinearLayout layout,String label,Runnable action){
+        Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setMinHeight(dp(48));b.setOnClickListener(v->action.run());layout.addView(b,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));return b;
+    }
+    private void controls(boolean value){
+        busy=value;modelButton.setEnabled(!value);deleteButton.setEnabled(!value&&modelFile().isFile());
+        photoButton.setEnabled(!value&&modelFile().isFile());copyButton.setEnabled(!value);result.setEnabled(!value);
+    }
+    private void message(String text){status.setText(text);}
+    private void copy(String text,String message){
+        ClipboardManager clipboard=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+        if(clipboard==null){message("Буфер обмена недоступен.");return;}
+        clipboard.setPrimaryClip(ClipData.newPlainText("InkMind",text));message(message);
+    }
+    private void pick(int request,String type){
+        if(busy)return;
+        try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type),request);}
+        catch(ActivityNotFoundException e){message("Нет приложения для выбора файла.");}
+    }
+    @Override protected void onActivityResult(int request,int code,Intent data){
+        super.onActivityResult(request,code,data);
+        if(closed||busy||code!=RESULT_OK||data==null||data.getData()==null||(request!=PICK_MODEL&&request!=PICK_LINE))return;
+        Uri uri=data.getData();
+        if(!"content".equals(uri.getScheme())){message("Выберите файл через системное меню.");return;}
+        if(request==PICK_LINE&&result.length()>0){
+            new android.app.AlertDialog.Builder(this).setMessage("Заменить текущий текст новым результатом?").setNegativeButton("Отмена",null).setPositiveButton("Распознать",(d,w)->startWork(request,uri)).show();
+        }else startWork(request,uri);
+    }
+    private void startWork(int request,Uri uri){
+        if(busy||closed)return;
+        controls(true);message(request==PICK_MODEL?"Проверка и импорт модели…":"Распознавание строки на устройстве…");
+        worker.execute(()->{
+            String text=null,error=null;
+            try{
+                if(request==PICK_MODEL){
+                    try(InputStream in=getContentResolver().openInputStream(uri)){
+                        PhotoModelStore.install(in,modelFile(),PhotoModelStore.MEDIUM_SIZE,PhotoModelStore.MEDIUM_SHA);
+                    }
+                }else{
+                    Bitmap bitmap=readImage(uri);
+                    try{text=PhotoLineEngine.recognize(modelFile(),bitmap);}
+                    finally{bitmap.recycle();}
+                }
+            }catch(OutOfMemoryError|LinkageError e){error="Недостаточно памяти или несовместимый движок. Попробуйте меньший фрагмент.";}
+            catch(Exception e){error=request==PICK_MODEL?"Не удалось импортировать. Проверьте точную версию модели и свободное место.":"Не удалось распознать. Проверьте модель, размер и ориентацию строки.";}
+            String value=text,problem=error;
+            runOnUiThread(()->{
+                if(closed||isFinishing()||isDestroyed())return;
+                controls(false);
+                if(problem!=null){message(problem);return;}
+                if(request==PICK_MODEL){message("Модель проверена и сохранена. Доступно офлайн.");return;}
+                if(value==null||value.trim().isEmpty()){message("Модель не вернула текст. Попробуйте другой фрагмент.");return;}
+                result.setText(value);message("Готово. Сверьте текст с оригиналом.");
+            });
+        });
+    }
+    private Bitmap readImage(Uri uri)throws IOException{
+        File temp=File.createTempFile("photo-line-",".img",getCacheDir());
+        try{
+            try(InputStream in=getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(temp)){
+                if(in==null)throw new IOException("Missing image");
+                byte[] buffer=new byte[64*1024];long bytes=0;int n;
+                while((n=in.read(buffer))!=-1){
+                    if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+                    if(n==0|| (bytes+=n)>IMAGE_LIMIT)throw new IOException("Image limit");
+                    out.write(buffer,0,n);
+                }
+            }
+            BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
+            BitmapFactory.decodeFile(temp.getAbsolutePath(),bounds);
+            PhotoLineInput.resizedWidth(bounds.outWidth,bounds.outHeight);
+            BitmapFactory.Options options=new BitmapFactory.Options();options.inPreferredConfig=Bitmap.Config.ARGB_8888;options.inSampleSize=1;
+            while((long)Math.max(1,bounds.outWidth/options.inSampleSize)*Math.max(1,bounds.outHeight/options.inSampleSize)>4_000_000L){
+                options.inSampleSize*=2;
+            }
+            Bitmap bitmap=BitmapFactory.decodeFile(temp.getAbsolutePath(),options);
+            if(bitmap==null)throw new IOException("Invalid image");
+            return bitmap;
+        }finally{temp.delete();}
+    }
+    @Override protected void onDestroy(){closed=true;worker.shutdownNow();super.onDestroy();}
+}
