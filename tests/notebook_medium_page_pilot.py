@@ -22,26 +22,74 @@ def choose(rows,n=6):
         selected.extend(part)
     return selected
 
+def inventory_bounds(reference, prediction):
+    r, p = collections.Counter(reference), collections.Counter(prediction)
+    missing = sum((r-p).values())
+    excess = sum((p-r).values())
+    return missing, excess, max(missing, excess)
+
+
+def compare_order(reference, native, grouped, distance):
+    ref, raw, ordered = reference.split(), native.split(), grouped.split()
+    result = collections.Counter(pages=1, reference_words=len(ref))
+    for name, tokens in (('native', raw), ('grouped', ordered)):
+        missing, excess, bound = inventory_bounds(ref, tokens)
+        errors = distance(ref, tokens)
+        if errors < bound:
+            raise ValueError('Invalid edit distance below token inventory bound')
+        result.update({name+'_missing': missing, name+'_excess': excess,
+                       name+'_inventory_lower_bound': bound, name+'_word_errors': errors,
+                       name+'_above_inventory_bound': errors-bound})
+    result['same_token_inventory'] = int(collections.Counter(raw) == collections.Counter(ordered))
+    before, after = result['native_word_errors'], result['grouped_word_errors']
+    result['grouping_improved' if after < before else 'grouping_regressed' if after > before else 'grouping_unchanged'] = 1
+    return result
+
+
+def order_selftest():
+    import itertools
+    from run_hwr200_page_benchmark import edit_distance
+    r=compare_order('а б в','в б а','а б в',edit_distance)
+    assert r['native_inventory_lower_bound']==0 and r['native_word_errors']==2
+    assert r['grouping_improved']==1 and r['same_token_inventory']==1
+    r=compare_order('а б в','а б в','а в',edit_distance)
+    assert r['grouped_inventory_lower_bound']==1 and r['same_token_inventory']==0
+    assert r['grouping_regressed']==1
+    seq=[x for n in range(6) for x in itertools.product('аб',repeat=n)]
+    for a in seq:
+        for b in seq:
+            m,e,lower=inventory_bounds(a,b)
+            assert lower<=edit_distance(a,b) and m-e==len(a)-len(b)
+    print('PASS: 3969 exhaustive token inventory bounds and fixed ordering cases')
+
+
 def evaluate_pair(rows,models):
+    from run_hwr200_page_benchmark import normalize,edit_distance
     records={k:[] for k in models};times={k:[] for k in models};errors=collections.Counter()
+    diagnostics={k:collections.Counter() for k in models}
     Image.MAX_IMAGE_PIXELS=30000000
     for i,row in enumerate(rows):
         for profile in (('tiny','medium') if i%2==0 else ('medium','tiny')):
-            start=time.perf_counter();failed=False
+            start=time.perf_counter();failed=False;native=''
             try:
                 with Image.open(row['image']) as source:
                     if source.width*source.height>30000000:raise ValueError('Image pixel limit')
                     bgr=np.asarray(source.convert('RGB'),dtype=np.uint8)[:,:,::-1].copy()
                 result=models[profile](bgr)
-                prediction=ordered_text(getattr(result,'txts',None),getattr(result,'boxes',None))
+                texts=getattr(result,'txts',None)
+                prediction=ordered_text(texts,getattr(result,'boxes',None))
+                native=' '.join(str(x).strip() for x in texts if str(x).strip()) if isinstance(texts,(tuple,list)) else ''
             except Exception:
-                prediction='';failed=True;errors[profile]+=1
+                prediction='';native='';failed=True;errors[profile]+=1
             times[profile].append((time.perf_counter()-start)*1000)
+            diagnostics[profile].update(compare_order(normalize(row['reference']),normalize(native),normalize(prediction),edit_distance))
             records[profile].append(dict(reference=row['reference'],prediction=prediction,writer=row['writer'],
                 condition=row['condition'],sample_index=i,failed=failed))
     if any(errors[k]==len(rows) for k in models):raise ValueError('Model has no successful inference')
     return dict(profiles={k:summarize_run(records[k],times[k],errors[k]) for k in models},
-        paired=compare_pages(records['tiny'],records['medium']))
+        paired=compare_pages(records['tiny'],records['medium']),
+        ordering_diagnostic=dict(profiles={k:dict(v) for k,v in diagnostics.items()},
+            scope='Native versus grouped order on identical inference results. Multiset edit lower bound is not exact attribution to detector, recognition or ordering. No labels or predictions emitted.'))
 
 def linux_memory():
     """Process-only resident memory; Linux /proc reports values in KiB."""
@@ -101,6 +149,7 @@ def isolated_profiles(args):
     return dict(profiles=reports,scope='Separate Linux processes, same fixed six pages (two per capture condition), model initialization and cold first page included; no mobile RAM or battery claim. Six observations only; no reliable tail-percentile estimate.')
 
 def selftest():
+    order_selftest()
     rows=[dict(image=Path(f'w{i}_{c}_p0.jpg'),writer=str(i),condition=c,reference='тест')
           for c in ('scan','dark','light') for i in range(10)]
     a=choose(rows);assert len(a)==18 and a==choose(list(reversed(rows)))
@@ -120,6 +169,8 @@ def selftest():
         assert report['paired']['all']['char_improved']==18
         assert report['profiles']['medium']['all']['corpus_cer']==0
         assert report['profiles']['tiny']['all']['corpus_cer']==.25
+        assert report['ordering_diagnostic']['profiles']['tiny']['grouped_word_errors']==18
+        assert report['ordering_diagnostic']['profiles']['medium']['grouped_word_errors']==0
         measured=resource_profile(fixture[:6],lambda:engine('тест'))
         assert measured['pages']==6 and len(measured['latencies_ms'])==6
         assert measured['character_errors']==0 and measured['inference_errors']==0
