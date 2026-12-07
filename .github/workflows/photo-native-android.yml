@@ -74,8 +74,11 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           BADGING=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK")
           grep -Fq "package: name='org.inkmind.app.photoexperimental' " <<< "$BADGING"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" | tee app/build/outputs/apk/debug/SIGNING.txt
           sha256sum "$APK" > app/build/outputs/apk/debug/SHA256SUMS.txt
+          python tests/photo_apk_layout.py --selftest
+          python tests/photo_apk_layout.py --apk "$APK" --signing app/build/outputs/apk/debug/SIGNING.txt > app/build/outputs/apk/debug/ABI-INFO.json
+          printf '%s\n' 'CI debug keys can differ between runs. Back up notes and drafts before replacing an incompatible installation. Do not uninstall before checking backup.' > app/build/outputs/apk/debug/UPDATE-NOTE.txt
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -96,11 +99,35 @@ jobs:
           path: |
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/apk/debug/SHA256SUMS.txt
+            app/build/outputs/apk/debug/SIGNING.txt
+            app/build/outputs/apk/debug/ABI-INFO.json
+            app/build/outputs/apk/debug/UPDATE-NOTE.txt
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: photo-native-aggregate
           path: photo-native-output/aggregate.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Assemble optional ARM64 package (not emulator tested)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p photo-arm64-output
+          cp app/build/outputs/apk/debug/SIGNING.txt "$RUNNER_TEMP/universal-signing.txt"
+          gradle :app:assembleDebug -PphotoIsolated=true -PphotoAbi=arm64-v8a --no-daemon
+          APK=photo-arm64-output/InkMind-Photo-Lab-arm64.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "$APK"
+          BADGING=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK")
+          grep -Fq "package: name='org.inkmind.app.photoexperimental' " <<< "$BADGING"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" | tee photo-arm64-output/SIGNING.txt
+          python tests/photo_apk_layout.py --apk "$APK" --abi arm64-v8a --signing photo-arm64-output/SIGNING.txt --same-signer-as "$RUNNER_TEMP/universal-signing.txt" > photo-arm64-output/ABI-INFO.json
+          (cd photo-arm64-output && sha256sum InkMind-Photo-Lab-arm64.apk > SHA256SUMS.txt)
+          printf '%s\n' 'ARM64 only; package verified, no ARM64 physical device test. Same debug signer as the universal APK in this native job, not necessarily previous runs. Back up before replacing incompatible APKs.' > photo-arm64-output/UPDATE-NOTE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: InkMind-Photo-Lab-arm64-preview
+          path: photo-arm64-output/
           if-no-files-found: error
           retention-days: 7

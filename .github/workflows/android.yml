@@ -116,19 +116,26 @@ jobs:
       - name: Assemble debug APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace
       - name: Verify isolated APK identity and certificate
+        shell: bash
         run: |
+          set -euo pipefail
           APK=app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" | tee app/build/outputs/apk/debug/SIGNING.txt
           BADGING=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK")
           grep -Fq "package: name='org.inkmind.app.photoexperimental' " <<< "$BADGING"
           sha256sum "$APK" > app/build/outputs/apk/debug/SHA256SUMS.txt
+          python3 tests/photo_apk_layout.py --apk "$APK" --signing app/build/outputs/apk/debug/SIGNING.txt > app/build/outputs/apk/debug/ABI-INFO.json
+          printf '%s\n' 'Debug signer can differ between CI runs. Back up before replacing an incompatible installation.' > app/build/outputs/apk/debug/UPDATE-NOTE.txt
       - uses: actions/upload-artifact@v4
         with:
           name: InkMind-Photo-Lab-isolated-debug
           path: |
             app/build/outputs/apk/debug/*.apk
             app/build/outputs/apk/debug/SHA256SUMS.txt
+            app/build/outputs/apk/debug/SIGNING.txt
+            app/build/outputs/apk/debug/ABI-INFO.json
+            app/build/outputs/apk/debug/UPDATE-NOTE.txt
           if-no-files-found: error
       - name: Android lint
         run: gradle :app:lintDebug --no-daemon --stacktrace
