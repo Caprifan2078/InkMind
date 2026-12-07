@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'tests/notebook_medium_page_pilot.py'
+      - 'tests/photo_ocr_preview.py'
       - '.github/workflows/notebook-medium-page-pilot.yml'
   workflow_dispatch:
 permissions:
@@ -21,7 +22,9 @@ jobs:
       - name: Install research runtime
         run: python -m pip install --disable-pip-version-check 'rapidocr==3.10.0' 'onnxruntime==1.22.1' 'opencv-python-headless==4.11.0.86' 'Pillow==11.3.0' 'numpy==1.26.4' 'huggingface_hub==0.36.0'
       - name: Verify fixed selection and paired scoring
-        run: python tests/notebook_medium_page_pilot.py --selftest
+        run: |
+          python tests/notebook_medium_page_pilot.py --selftest
+          python tests/photo_ocr_preview.py --selftest
       - name: Fetch pinned handwritten subset and models
         shell: bash
         run: |
