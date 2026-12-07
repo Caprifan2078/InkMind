@@ -10,6 +10,9 @@ import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.EditText;
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry;
+import androidx.test.runner.lifecycle.Stage;
 import androidx.test.platform.app.InstrumentationRegistry;
 import org.json.*;
 import org.junit.Test;
@@ -47,6 +50,73 @@ public class PhotoLineAndroidTest {
         if(view instanceof Button&&label.contentEquals(((Button)view).getText()))return (Button)view;
         if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++){Button b=findButton(group.getChildAt(i),label);if(b!=null)return b;}}
         return null;
+    }
+    private static EditText findEditor(View view){
+        if(view instanceof EditText)return (EditText)view;
+        if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++){EditText found=findEditor(group.getChildAt(i));if(found!=null)return found;}}
+        return null;
+    }
+    private static Activity resumedPhoto(Instrumentation inst,Activity excluded){
+        final Activity[] current=new Activity[1];
+        long until=SystemClock.elapsedRealtime()+10000;
+        while(SystemClock.elapsedRealtime()<until){
+            inst.runOnMainSync(()->{
+                for(Activity candidate:ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)){
+                    if(candidate instanceof PhotoLineActivity&&candidate!=excluded){current[0]=candidate;break;}
+                }
+            });
+            if(current[0]!=null)return current[0];
+            SystemClock.sleep(50);
+        }
+        throw new AssertionError("Recreated Photo Lab did not resume");
+    }
+    @Test public void reviewedDraftSurvivesRecreationAndReopen()throws Exception{
+        Instrumentation inst=InstrumentationRegistry.getInstrumentation();
+        Context context=inst.getTargetContext();
+        Intent intent=new Intent(context,PhotoLineActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        final String text="Проверенный черновик 😀\nСтрока № 2";
+        Activity first=inst.startActivitySync(intent), active=first;
+        try{
+            inst.runOnMainSync(()->{
+                EditText editor=findEditor(first.getWindow().getDecorView());assertNotNull(editor);
+                editor.setText(text);
+                // Recreate immediately: exercises onPause flush before the debounce.
+                first.recreate();
+            });
+            active=resumedPhoto(inst,first);
+            Activity recreated=active;
+            inst.runOnMainSync(()->assertEquals(text,findEditor(recreated.getWindow().getDecorView()).getText().toString()));
+            inst.runOnMainSync(recreated::finish);
+            inst.waitForIdleSync();
+            active=inst.startActivitySync(intent);
+            Activity reopened=active;
+            inst.runOnMainSync(()->{
+                assertEquals(text,findEditor(reopened.getWindow().getDecorView()).getText().toString());
+                Button clear=findButton(reopened.getWindow().getDecorView(),"Очистить черновик");
+                assertNotNull(clear);assertTrue(clear.performClick());
+            });
+            inst.waitForIdleSync();
+            // The dialog has its own window; use the actual focused dialog button via UI automation.
+            // Back cancels the confirmation; the draft must remain.
+            inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+            inst.waitForIdleSync();
+            inst.runOnMainSync(()->{
+                EditText editor=findEditor(reopened.getWindow().getDecorView());
+                assertEquals(text,editor.getText().toString());
+                editor.setText("");
+            });
+            inst.runOnMainSync(reopened::finish);inst.waitForIdleSync();
+            active=inst.startActivitySync(intent);
+            Activity cleared=active;
+            inst.runOnMainSync(()->assertEquals("",findEditor(cleared.getWindow().getDecorView()).getText().toString()));
+        }finally{
+            Activity last=active;
+            inst.runOnMainSync(()->{
+                EditText editor=findEditor(last.getWindow().getDecorView());
+                if(editor!=null)editor.setText("");
+                last.finish();
+            });
+        }
     }
     @Test public void actualOfflineRecognitionAndNativeScreen()throws Exception{
         Instrumentation inst=InstrumentationRegistry.getInstrumentation();

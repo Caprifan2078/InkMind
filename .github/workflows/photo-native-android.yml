@@ -1,15 +1,15 @@
 name: InkMind native photo OCR emulator
 on:
-  pull_request:
+  push:
+    branches: ['experimental/android-photo-line-ocr-20261207']
     paths:
-      - 'app/src/main/java/org/inkmind/app/Photo*.java'
-      - 'app/src/androidTest/java/org/inkmind/app/PhotoLineAndroidTest.java'
-      - 'tests/PhotoNativeCoreSelfTest.java'
-      - 'tests/prepare_photo_android_crops.py'
-      - 'tests/run_photo_native_emulator.sh'
+      - 'app/**'
+      - 'tests/**'
       - '.github/workflows/photo-native-android.yml'
-      - 'app/build.gradle'
   workflow_dispatch:
+concurrency:
+  group: photo-native-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -47,6 +47,15 @@ jobs:
           python tests/prepare_photo_android_crops.py --annotations "$RUNNER_TEMP/annotations.json" --model "$RUNNER_TEMP/medium.onnx" --output "$RUNNER_TEMP/photo-crops"
       - name: Build experimental APK and instrumentation
         run: gradle :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug -PphotoIsolated=true --no-daemon
+      - name: Verify experimental APK identity and signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          BADGING=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK")
+          grep -Fq "package: name='org.inkmind.app.photoexperimental' " <<< "$BADGING"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          sha256sum "$APK" > app/build/outputs/apk/debug/SHA256SUMS.txt
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -64,7 +73,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: InkMind-Photo-Lab-isolated
-          path: app/build/outputs/apk/debug/*.apk
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/debug/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4

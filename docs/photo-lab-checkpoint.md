@@ -8,3 +8,7 @@ Experimental draft PR #134 only. Do not merge to main or distribute as the norma
 - OCR research PR #133: fixed 240-crop comparison Tiny 573/1315 character errors, Medium 215/1315. Median desktop CI latency 5.3 vs 56 ms. No new training or writer independence claim. Full-page grouping worsened CER on 36 pages from 25.49% to 48.17%; retain native order.
 
 Next: actual isolated Android emulator 24-crop accuracy, latency and sampled PSS; verify APK manifest and artifact before sharing; then protect uncommitted Photo Lab text against Activity recreation and test process recreation. Physical-device pen/keyboard testing remains outstanding.
+
+## Lifecycle follow-up
+
+Photo Lab now retains the reviewed text in private Activity preferences, debounces writes by 500 ms, flushes on pause, and does not put the large text in Binder state. Explicit clear requires confirmation; no notebook content changes. Crash before debounce/Android persistence and physical device still unverified. Added instrumentation scenario for immediate recreation, close/reopen, cancel clearing and empty draft persistence. The native workflow now uses a branch-scoped push trigger with concurrency cancellation to avoid missing stacked-PR updates, and checks package identity/signature before upload. Results pending.

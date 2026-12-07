@@ -6,6 +6,10 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.widget.*;
 import android.view.ViewGroup;
 import java.io.*;
@@ -19,7 +23,11 @@ public final class PhotoLineActivity extends Activity {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     // Shared across Activity instances: closing a screen does not cancel native inference.
     private static final java.util.concurrent.Semaphore OPERATION=new java.util.concurrent.Semaphore(1);
-    private Button modelButton, photoButton, copyButton, deleteButton, linkButton;
+    private static final String DRAFT_KEY="photo-reviewed-draft-v1";
+    private final Handler draftHandler=new Handler(Looper.getMainLooper());
+    private final Runnable draftSave=this::saveDraft;
+    private boolean draftDirty;
+    private Button modelButton, photoButton, copyButton, deleteButton, linkButton, clearButton;
     private TextView status;
     private EditText result;
     private boolean busy, closed;
@@ -31,7 +39,7 @@ public final class PhotoLineActivity extends Activity {
         LinearLayout layout=new LinearLayout(this);layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(dp(18),dp(18),dp(18),dp(24));scroll.addView(layout);
         TextView title=new TextView(this);title.setText("Фото OCR · эксперимент");title.setTextSize(24);layout.addView(title);
-        TextView help=new TextView(this);help.setText("Офлайн-распознавание одного слова или заранее обрезанной горизонтальной строки. Не выбирайте целую страницу. Модель Medium: 62,8 МБ, импортируется один раз из файла. Перед использованием проверьте текст.");help.setTextSize(16);layout.addView(help);
+        TextView help=new TextView(this);help.setText("Офлайн-распознавание одного слова или заранее обрезанной горизонтальной строки. Не выбирайте целую страницу. Модель Medium: 62,8 МБ, импортируется один раз из файла. Перед использованием проверьте текст. Черновик хранится локально в памяти приложения без отдельного шифрования.");help.setTextSize(16);layout.addView(help);
         linkButton=button(layout,"Копировать ссылку на модель",()->copy("https://huggingface.co/metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx/resolve/4f35024ef590b24c12101abfa5184c7fbb5f7299/inference.onnx","Ссылка скопирована"));
         modelButton=button(layout,"Выбрать файл модели ONNX",()->pick(PICK_MODEL,"*/*"));
         deleteButton=button(layout,"Удалить локальную модель",()->new android.app.AlertDialog.Builder(this).setMessage("Удалить только веса OCR? Конспекты останутся.").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,w)->{
@@ -43,7 +51,18 @@ public final class PhotoLineActivity extends Activity {
         photoButton=button(layout,"Выбрать изображение строки",()->pick(PICK_LINE,"image/*"));
         status=new TextView(this);status.setTextSize(15);status.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);layout.addView(status);
         result=new EditText(this);result.setMinLines(4);result.setGravity(android.view.Gravity.TOP);result.setHint("Проверьте распознанный текст");result.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);result.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(200000)});layout.addView(result,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
+        // Do not put up to 200k characters in the Activity Binder state.
+        result.setSaveEnabled(false);
+        result.setText(getPreferences(MODE_PRIVATE).getString(DRAFT_KEY,""));
+        result.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){
+                draftDirty=true;draftHandler.removeCallbacks(draftSave);draftHandler.postDelayed(draftSave,500);
+            }
+            public void afterTextChanged(Editable s){}
+        });
         copyButton=button(layout,"Копировать проверенный текст",()->{String value=result.getText().toString().trim();if(value.isEmpty()){message("Нет текста.");return;}copy(value,"Текст скопирован. Вставьте его в конспект.");});
+        clearButton=button(layout,"Очистить черновик",()->new android.app.AlertDialog.Builder(this).setMessage("Удалить только черновик Фото OCR? Конспекты не изменятся.").setNegativeButton("Отмена",null).setPositiveButton("Очистить",(d,w)->{if(!busy&&!closed){result.setText("");saveDraft();message("Черновик очищен.");}}).show());
         button(layout,"Вернуться к тетради",this::finish);
         setContentView(scroll);
         worker.execute(()->{if(OPERATION.tryAcquire())try{cleanupAbandoned();}finally{OPERATION.release();}});
@@ -54,7 +73,7 @@ public final class PhotoLineActivity extends Activity {
     }
     private void controls(boolean value){
         busy=value;modelButton.setEnabled(!value);deleteButton.setEnabled(!value&&modelFile().isFile());
-        photoButton.setEnabled(!value&&modelFile().isFile());copyButton.setEnabled(!value);result.setEnabled(!value);
+        photoButton.setEnabled(!value&&modelFile().isFile());copyButton.setEnabled(!value);clearButton.setEnabled(!value);result.setEnabled(!value);
     }
     private void message(String text){status.setText(text);}
     private void copy(String text,String message){
@@ -139,5 +158,14 @@ public final class PhotoLineActivity extends Activity {
             return bitmap;
         }finally{temp.delete();}
     }
-    @Override protected void onDestroy(){closed=true;worker.shutdownNow();super.onDestroy();}
+    private void saveDraft(){
+        draftHandler.removeCallbacks(draftSave);
+        if(!draftDirty||result==null)return;
+        String text=result.getText().toString();
+        SharedPreferences.Editor edit=getPreferences(MODE_PRIVATE).edit();
+        if(text.isEmpty())edit.remove(DRAFT_KEY);else edit.putString(DRAFT_KEY,text);
+        edit.apply();draftDirty=false;
+    }
+    @Override protected void onPause(){saveDraft();super.onPause();}
+    @Override protected void onDestroy(){saveDraft();closed=true;worker.shutdownNow();super.onDestroy();}
 }
