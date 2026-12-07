@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname "$0")/ink_benchmark_device.sh"
 mkdir -p benchmark-output
 EXPECTED_WORDS="${INK_EXPECTED_WORDS:-100000}"
 if [[ "${INK_REAL_TRACKED:-0}" == 1 ]]; then
@@ -14,26 +15,28 @@ if [[ "${INK_ENGLISH_GW:-0}" == 1 ]]; then
 fi
 trap 'rc=$?; echo "$rc" > benchmark-output/exit-code.txt; adb logcat -d -t 1500 > benchmark-output/logcat.txt 2>&1 || true; exit "$rc"' EXIT
 gradle :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon 2>&1 | tee benchmark-output/build.txt
+AAPT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}/build-tools/35.0.0/aapt"
+ink_resolve_apk_ids "$AAPT" app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+echo "Verified benchmark package: $APP / $TEST_APP"
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 if [[ -f tests/corpus/russian-ink.jsonl ]]; then
   python3 tests/ink_benchmark.py --corpus tests/corpus/russian-ink.jsonl --expected "$EXPECTED_WORDS"
-  adb shell run-as org.inkmind.app mkdir -p files
-  adb shell -T 'run-as org.inkmind.app sh -c "cat > files/russian-ink.jsonl"' < tests/corpus/russian-ink.jsonl
+  ink_stage_corpus tests/corpus/russian-ink.jsonl russian-ink.jsonl
 else
-  adb shell run-as org.inkmind.app rm -f files/russian-ink.jsonl
+  adb shell run-as "$APP" rm -f files/russian-ink.jsonl
 fi
 # Run each test in a fresh instrumentation process, retain evidence even if one crashes.
-adb shell run-as org.inkmind.app rm -f files/russian-ink-results.jsonl files/russian-ink-performance.json files/russian-ink-bridge.json files/english-ink-results.jsonl files/english-ink-performance.json files/ink-review-ui.png files/ink-review-ui.json files/ink-review-ui-blank.png files/ink-editor-ui.png
+adb shell run-as "$APP" rm -f files/russian-ink-results.jsonl files/russian-ink-performance.json files/russian-ink-bridge.json files/english-ink-results.jsonl files/english-ink-performance.json files/ink-review-ui.png files/ink-review-ui.json files/ink-review-ui-blank.png files/ink-editor-ui.png
 status=0
 run_case() {
   local name="$1" method="$2" attempt log command_ok
   for attempt in 1 2; do
     log="benchmark-output/$name-attempt-$attempt"
-    adb shell am force-stop org.inkmind.app || true
+    adb shell am force-stop "$APP" || true
     adb logcat -b all -c || true
     command_ok=0
-    if adb shell am instrument -w -r -e class "org.inkmind.app.RussianInkBenchmark#$method" org.inkmind.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$log-instrumentation.txt"; then command_ok=1; fi
+    if adb shell am instrument -w -r -e class "org.inkmind.app.RussianInkBenchmark#$method" "$TEST_APP/androidx.test.runner.AndroidJUnitRunner" | tee "$log-instrumentation.txt"; then command_ok=1; fi
     adb logcat -b all -d > "$log-logcat.txt" 2>&1 || true
     if [[ "$command_ok" == 1 ]] && grep -q 'OK (1 test)' "$log-instrumentation.txt"; then
       cp "$log-instrumentation.txt" "benchmark-output/$name-instrumentation.txt"
@@ -44,10 +47,10 @@ run_case() {
       echo "$name: Google Play Services dependency restarted; one isolated retry"
       # Delete possibly incomplete results before retrying the same case.
       case "$name" in
-        russian) adb shell run-as org.inkmind.app rm -f files/russian-ink-results.jsonl files/russian-ink-performance.json ;;
-        english) adb shell run-as org.inkmind.app rm -f files/english-ink-results.jsonl files/english-ink-performance.json ;;
-        bridge) adb shell run-as org.inkmind.app rm -f files/russian-ink-bridge.json ;;
-        review) adb shell run-as org.inkmind.app rm -f files/ink-review-ui.png files/ink-review-ui.json files/ink-review-ui-blank.png files/ink-editor-ui.png ;;
+        russian) adb shell run-as "$APP" rm -f files/russian-ink-results.jsonl files/russian-ink-performance.json ;;
+        english) adb shell run-as "$APP" rm -f files/english-ink-results.jsonl files/english-ink-performance.json ;;
+        bridge) adb shell run-as "$APP" rm -f files/russian-ink-bridge.json ;;
+        review) adb shell run-as "$APP" rm -f files/ink-review-ui.png files/ink-review-ui.json files/ink-review-ui-blank.png files/ink-editor-ui.png ;;
       esac
       sleep 15
     else
@@ -60,7 +63,7 @@ run_case() {
 }
 pull_result() {
   local source="$1" target="$2"
-  if adb exec-out run-as org.inkmind.app cat "files/$source" > "benchmark-output/$target.tmp" && [[ -s "benchmark-output/$target.tmp" ]]; then
+  if adb exec-out run-as "$APP" cat "files/$source" > "benchmark-output/$target.tmp" && [[ -s "benchmark-output/$target.tmp" ]]; then
     mv "benchmark-output/$target.tmp" "benchmark-output/$target"
     return 0
   fi
@@ -78,9 +81,9 @@ fi
 # An optional independently sourced English corpus follows the same contract.
 if [[ -f tests/corpus/english-ink.jsonl ]]; then
   python3 tests/ink_benchmark.py --corpus tests/corpus/english-ink.jsonl --expected "$EN_EXPECTED_WORDS"
-  adb shell -T 'run-as org.inkmind.app sh -c "cat > files/english-ink.jsonl"' < tests/corpus/english-ink.jsonl
+  ink_stage_corpus tests/corpus/english-ink.jsonl english-ink.jsonl
 else
-  adb shell run-as org.inkmind.app rm -f files/english-ink.jsonl
+  adb shell run-as "$APP" rm -f files/english-ink.jsonl
 fi
 run_case english testEnglishRecognition
 if [[ -f tests/corpus/english-ink.jsonl ]]; then
