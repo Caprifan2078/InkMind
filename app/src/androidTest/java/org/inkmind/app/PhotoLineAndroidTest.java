@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.content.ContentValues;
+import android.content.ContentResolver;
 import android.provider.MediaStore;
 import android.content.ClipData;
 import android.net.Uri;
