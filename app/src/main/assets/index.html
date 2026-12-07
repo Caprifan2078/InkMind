@@ -2300,7 +2300,7 @@ $('model').onclick=()=>{try{window.InkNative.download($('lang').value);status('�
 const PhotoReport=(()=>{
  const MAX=200000,FILE_MAX=2*1024*1024;
  function clean(value){
-  if(typeof value!=='string'||value.length>MAX||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value))throw Error('Некорректный или слишком длинный текст.');
+  if(typeof value!=='string'||value.length>MAX||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\uD800-\uDFFF]/u.test(value))throw Error('Некорректный или слишком длинный текст.');
   return value.replace(/\r\n?/g,'\n').trim();
  }
  function inventory(text){const counts=new Map();for(const t of text.normalize('NFC').split(/\s+/u)){counts.set(t,(counts.get(t)||0)+1)}return counts}
@@ -2356,7 +2356,10 @@ function importPhotoReport(){
   hint.textContent='Чтение отчёта…';
   try{
    if(f.size>PhotoReport.FILE_MAX)throw Error('Отчёт больше 2 МиБ.');
-   const parsed=PhotoReport.parse(await f.text());
+   const bytes=await f.arrayBuffer();
+   if(bytes.byteLength>PhotoReport.FILE_MAX)throw Error('Отчёт больше 2 МиБ.');
+   let raw;try{raw=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch{throw Error('Отчёт содержит повреждённый UTF-8.');}
+   const parsed=PhotoReport.parse(raw);
    if(!active()||ticket!==revision)return;
    report=parsed;area.value=parsed.text;fileName.textContent=f.name.slice(0,250)||'Отчёт JSON';
    hint.textContent='Модель по данным отчёта: '+parsed.model+'. Сверьте текст с фотографией.';

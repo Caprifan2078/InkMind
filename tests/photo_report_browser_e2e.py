@@ -38,7 +38,7 @@ def main(output):
                 page.locator('#importPhotoReport').click()
                 expect(page.locator('#modalTitle')).to_have_text('Импорт текста с фотографии')
             def load(payload):
-                raw=json.dumps(payload,ensure_ascii=False).encode()
+                raw=payload if isinstance(payload,bytes) else json.dumps(payload,ensure_ascii=False).encode()
                 page.locator('#modalContent input[type=file]').set_input_files({'name':'test.json','mimeType':'application/json','buffer':raw})
             def area():return page.locator('#modalContent textarea')
             open_import();load(report);expect(area()).to_have_value('Привет мир')
@@ -72,6 +72,17 @@ def main(output):
             expect(page.get_by_role('button',name='Другой порядок',exact=True)).to_have_attribute('aria-pressed','true')
             page.locator('#cancelModal').click()
             checks.append('invalid replacement preserves manual text and variant state')
+            open_import();load(report);expect(area()).to_have_value('Привет мир')
+            area().fill('Сохранить ручную правку 😀')
+            malformed=json.dumps({**report,'text':'QA_BAD_UTF8','alternative':None},ensure_ascii=False).encode().replace(b'QA_BAD_UTF8',b'\xc3\x28')
+            load(malformed)
+            expect(page.locator('#modalContent [role=status]')).to_contain_text('повреждённый UTF-8')
+            expect(area()).to_have_value('Сохранить ручную правку 😀');expect(area()).to_be_enabled()
+            lone=json.dumps({**report,'text':'QA_LONE_SURROGATE','alternative':None},ensure_ascii=False).encode().replace(b'QA_LONE_SURROGATE',br'\ud800')
+            load(lone)
+            expect(page.locator('#modalContent [role=status]')).to_contain_text('Некорректный')
+            expect(area()).to_have_value('Сохранить ручную правку 😀')
+            page.locator('#cancelModal').click();checks.append('malformed UTF-8 and lone surrogate preserve reviewed text')
 
             open_import();load(report);expect(area()).to_have_value('Привет мир')
             page.evaluate("curPage().text += '\\nПараллельная правка'; changed()")
@@ -80,14 +91,14 @@ def main(output):
             page.locator('#cancelModal').click();page.evaluate('render()')
             expect(text).to_have_value('Исходный конспект\n\nПроверено вручную\nПараллельная правка')
             checks.append('external text change does not get overwritten')
-            # Actual File.text asynchronous completion after the dialog is cancelled.
-            page.evaluate("""() => {window.qaResolve=null;window.qaOriginalText=File.prototype.text;
-              File.prototype.text=function(){const file=this;return new Promise(resolve=>{window.qaResolve=()=>window.qaOriginalText.call(file).then(resolve)})}}""")
+            # Actual File.arrayBuffer asynchronous completion after the dialog is cancelled.
+            page.evaluate("""() => {window.qaResolve=null;window.qaOriginalText=File.prototype.arrayBuffer;
+              File.prototype.arrayBuffer=function(){const file=this;return new Promise(resolve=>{window.qaResolve=()=>window.qaOriginalText.call(file).then(resolve)})}}""")
             open_import();load(report);page.wait_for_function('typeof window.qaResolve === "function"')
             page.locator('#cancelModal').click();open_import()
             page.evaluate('window.qaResolve()')
             expect(area()).to_be_disabled();expect(area()).to_have_value('')
-            page.evaluate('() => {File.prototype.text=window.qaOriginalText}')
+            page.evaluate('() => {File.prototype.arrayBuffer=window.qaOriginalText}')
             page.locator('#cancelModal').click()
             checks.append('late file read cannot update a replacement dialog')
             page.evaluate('window.inkFlush()')
