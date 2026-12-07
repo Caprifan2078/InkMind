@@ -31,9 +31,9 @@ jobs:
           curl -fsSL --max-time 120 --max-filesize 15000000 'https://huggingface.co/datasets/ai-forever/school_notebooks_RU/resolve/a10cd26104f054dc116a9dbc4a29c34b494eb9ae/annotations_val.json' -o validation.json
           curl -fsSL --max-time 120 --max-filesize 5000000 'https://huggingface.co/metrika-labs/PP-OCRv6_tiny_rec_cyrillic_onnx/resolve/97605e1c5693397348c36071659e3ff30adb276f/inference.onnx' -o rec.onnx
           curl -fsSL --max-time 180 --max-filesize 50000000 'https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/det/PP-OCRv6_det_tiny.onnx' -o det.onnx
-      - name: Run fixed paired validation crop pilot
+      - name: Compare Tiny and Medium on fixed validation crops
         run: |
-          python tests/notebook_crop_pilot.py --mask-validation --annotations "$RUNNER_TEMP/notebook-pilot/validation.json" --det "$RUNNER_TEMP/notebook-pilot/det.onnx" --rec "$RUNNER_TEMP/notebook-pilot/rec.onnx" --output notebook-crop-output/report.json
+          python tests/notebook_crop_pilot.py --compare-medium "$RUNNER_TEMP/notebook-pilot/medium.onnx" --annotations "$RUNNER_TEMP/notebook-pilot/validation.json" --det "$RUNNER_TEMP/notebook-pilot/det.onnx" --rec "$RUNNER_TEMP/notebook-pilot/rec.onnx" --output notebook-crop-output/report.json
       - uses: actions/upload-artifact@v4
         with:
           name: notebook-crop-aggregate
