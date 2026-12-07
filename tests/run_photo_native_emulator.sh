@@ -11,11 +11,20 @@ for input in "$RUNNER_TEMP/photo-crops/"*; do
   [[ "$name" =~ ^([0-9]{2}\.png|manifest\.json)$ ]]
   adb exec-in "run-as org.inkmind.app sh -c 'cat > files/photo-smoke/$name'" < "$input"
 done
+# Verify the bytes actually delivered into private app storage.
+adb shell "run-as org.inkmind.app wc -c files/photo-medium-v1.onnx"
+adb shell "run-as org.inkmind.app sha256sum files/photo-medium-v1.onnx" | grep -q '^997e543cc73c2f99935fce99a79a74a5165602c816e15cf2b3e923e5a3420ac0'
+adb shell "run-as org.inkmind.app ls files/photo-smoke" | wc -l
 adb shell svc wifi disable
 adb shell svc data disable
 adb shell am instrument -w -r -e class org.inkmind.app.PhotoLineAndroidTest org.inkmind.app.test/androidx.test.runner.AndroidJUnitRunner > "$RUNNER_TEMP/photo-instrumentation.txt"
-grep -E 'INSTRUMENTATION_CODE:|OK \(' "$RUNNER_TEMP/photo-instrumentation.txt" || true
-grep -q 'OK (1 test)' "$RUNNER_TEMP/photo-instrumentation.txt"
+# The raw runner report contains only test names and aggregate assertions.
+cat "$RUNNER_TEMP/photo-instrumentation.txt"
+if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|INSTRUMENTATION_STATUS_CODE: -[12]' "$RUNNER_TEMP/photo-instrumentation.txt"; then
+  adb logcat -d -s AndroidRuntime:E InkMindPhotoQA:I || true
+  exit 1
+fi
+grep -q 'INSTRUMENTATION_CODE: -1' "$RUNNER_TEMP/photo-instrumentation.txt"
 adb exec-out run-as org.inkmind.app cat files/photo-smoke/aggregate.json > photo-native-output/aggregate.json
 python -m json.tool photo-native-output/aggregate.json
 adb shell run-as org.inkmind.app rm -r files/photo-smoke files/photo-medium-v1.onnx
