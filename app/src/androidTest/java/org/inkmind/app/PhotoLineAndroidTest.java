@@ -3,6 +3,8 @@ package org.inkmind.app;
 import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Context;
+import android.content.ClipData;
+import android.net.Uri;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -23,6 +25,7 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Locale;
+import java.util.List;
 import static org.junit.Assert.*;
 
 public class PhotoLineAndroidTest {
@@ -118,6 +121,23 @@ public class PhotoLineAndroidTest {
             });
         }
     }
+    @Test public void photoSelectionBoundsAndOrder(){
+        Uri first=Uri.parse("content://qa/1"),second=Uri.parse("content://qa/2");
+        assertEquals(first,PhotoLineActivity.selectedUris(new Intent().setData(first),false).get(0));
+        ClipData clip=ClipData.newRawUri("QA",first);clip.addItem(new ClipData.Item(second));
+        Intent multi=new Intent().setClipData(clip);
+        List<Uri> ordered=PhotoLineActivity.selectedUris(multi,true);
+        assertEquals(2,ordered.size());assertEquals(first,ordered.get(0));assertEquals(second,ordered.get(1));
+        try{PhotoLineActivity.selectedUris(multi,false);fail("Multiple model URIs accepted");}catch(IllegalArgumentException expected){}
+        clip.addItem(new ClipData.Item(first));
+        try{PhotoLineActivity.selectedUris(multi,true);fail("Duplicate URI accepted");}catch(IllegalArgumentException expected){}
+        try{PhotoLineActivity.selectedUris(new Intent().setData(Uri.parse("file:///tmp/x")),true);fail("File URI accepted");}catch(IllegalArgumentException expected){}
+        ClipData many=ClipData.newRawUri("QA",first);
+        for(int i=2;i<=8;i++)many.addItem(new ClipData.Item(Uri.parse("content://qa/"+i)));
+        assertEquals(8,PhotoLineActivity.selectedUris(new Intent().setClipData(many),true).size());
+        many.addItem(new ClipData.Item(Uri.parse("content://qa/9")));
+        try{PhotoLineActivity.selectedUris(new Intent().setClipData(many),true);fail("Oversized selection accepted");}catch(IllegalArgumentException expected){}
+    }
     @Test public void actualOfflineRecognitionAndNativeScreen()throws Exception{
         Instrumentation inst=InstrumentationRegistry.getInstrumentation();
         Context context=inst.getTargetContext();
@@ -143,7 +163,7 @@ public class PhotoLineAndroidTest {
         Activity activity=inst.startActivitySync(new Intent(context,PhotoLineActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try{
             inst.runOnMainSync(()->{
-                Button pick=findButton(activity.getWindow().getDecorView(),"Выбрать изображение строки");
+                Button pick=findButton(activity.getWindow().getDecorView(),"Выбрать 1–8 изображений строк");
                 assertNotNull(pick);assertTrue(pick.isEnabled());
                 assertNotNull(findButton(activity.getWindow().getDecorView(),"Копировать проверенный текст"));
             });
@@ -153,6 +173,7 @@ public class PhotoLineAndroidTest {
         assertEquals("ё тест мир",normalize("  Ё\u00a0ТЕСТ\u0085МИР\n"));
         int nativeExact=0,pythonExact=0,nativeErrors=0,pythonErrors=0,referenceChars=0,agreement=0,empty=0,improved=0,regressed=0;
         ArrayList<Long> timings=new ArrayList<>();
+        ArrayList<String> coldOutputs=new ArrayList<>();
         long peakPss=0;
         for(int i=0;i<rows.length();i++){
             JSONObject row=rows.getJSONObject(i);
@@ -163,7 +184,7 @@ public class PhotoLineAndroidTest {
             String result;
             long start=SystemClock.elapsedRealtime();
             try{result=normalize(PhotoLineEngine.recognize(model,bitmap));}finally{bitmap.recycle();}
-            timings.add(SystemClock.elapsedRealtime()-start);
+            timings.add(SystemClock.elapsedRealtime()-start);coldOutputs.add(result);
             android.os.Debug.MemoryInfo memory=new android.os.Debug.MemoryInfo();android.os.Debug.getMemoryInfo(memory);
             peakPss=Math.max(peakPss,memory.getTotalPss());
             String reference=normalize(row.getString("reference")),python=normalize(row.getString("python"));
@@ -173,6 +194,31 @@ public class PhotoLineAndroidTest {
             if(result.equals(python))agreement++;if(result.isEmpty())empty++;
             if(a<b)improved++;if(a>b)regressed++;
         }
+        // Same 24 crops, three bounded batches. Includes session open/verification
+        // and decode time; cold baseline above includes inference but not decode.
+        ArrayList<Long> batchTimes=new ArrayList<>();
+        long coldTotal=0,batchTotal=0,batchPss=0;
+        for(long time:timings)coldTotal+=time;
+        for(int startIndex=0;startIndex<rows.length();startIndex+=8){
+            final int base=startIndex;final int[] completed={0};
+            long started=SystemClock.elapsedRealtime();
+            List<String> batch=PhotoLineEngine.recognizeBatch(model,8,index->{
+                String filename=rows.getJSONObject(base+index).getString("file");
+                assertTrue(filename.matches("[0-9]{2}\\.png"));
+                return BitmapFactory.decodeFile(new File(dir,filename).getAbsolutePath());
+            },done->{assertEquals(completed[0]+1,done);completed[0]=done;});
+            long elapsed=SystemClock.elapsedRealtime()-started;
+            batchTimes.add(elapsed);batchTotal+=elapsed;
+            assertEquals(8,completed[0]);assertEquals(8,batch.size());
+            for(int i=0;i<batch.size();i++)assertTrue("Batch output differs at crop "+(base+i),normalize(batch.get(i)).equals(coldOutputs.get(base+i)));
+            android.os.Debug.MemoryInfo memory=new android.os.Debug.MemoryInfo();android.os.Debug.getMemoryInfo(memory);
+            batchPss=Math.max(batchPss,memory.getTotalPss());
+        }
+        try{PhotoLineEngine.recognizeBatch(model,9,i->null,null);fail("Oversized batch accepted");}catch(IllegalArgumentException expected){}
+        try{PhotoLineEngine.recognizeBatch(model,2,i->{
+            if(i==1)return null;
+            return BitmapFactory.decodeFile(new File(dir,rows.getJSONObject(0).getString("file")).getAbsolutePath());
+        },null);fail("Missing second crop accepted");}catch(IOException expected){}
         assertTrue("All mobile predictions empty",empty<rows.length());
         assertTrue(referenceChars>0);
         ArrayList<Long> sorted=new ArrayList<>(timings);Collections.sort(sorted);
@@ -183,7 +229,11 @@ public class PhotoLineAndroidTest {
         report.put("agreement",agreement);report.put("android_empty",empty);report.put("android_improved",improved);report.put("android_regressed",regressed);
         report.put("p50_ms",(sorted.get(11)+sorted.get(12))/2.0);report.put("p95_ms",sorted.get(22));
         report.put("post_inference_max_sampled_pss_kib",peakPss);
-        report.put("latencies_ms",new JSONArray(timings));report.put("scope","Android emulator, per-crop model hash and session creation included; PSS sampled after inference, not peak memory; not physical device");
+        report.put("latencies_ms",new JSONArray(timings));
+        report.put("batch_latency_ms",new JSONArray(batchTimes));report.put("batch_total_ms",batchTotal);report.put("cold_total_ms",coldTotal);
+        report.put("batch_average_ms_per_crop",batchTotal/24.0);report.put("cold_average_ms_per_crop",coldTotal/24.0);
+        report.put("batch_output_agreement",24);report.put("batch_post_sampled_pss_kib",batchPss);
+        report.put("scope","Android emulator, cold per-crop model hash and session creation included; batch includes image decode and one model verification/session per 8 crops; PSS sampled after inference, not peak memory; not physical device");
         File output=new File(dir,"aggregate.json");
         Files.write(output.toPath(),report.toString().getBytes(StandardCharsets.UTF_8));
         android.util.Log.i("InkMindPhotoQA",report.toString());
