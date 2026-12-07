@@ -44,6 +44,21 @@ public class PhotoLineAndroidTest {
         File dir=new File(context.getFilesDir(),"photo-smoke");
         File model=new File(context.getFilesDir(),"photo-medium-v1.onnx");
         assertTrue("Pinned model missing",PhotoModelStore.valid(model,PhotoModelStore.MEDIUM_SIZE,PhotoModelStore.MEDIUM_SHA));
+        // Exercise the real Android filesystem and atomic install path.
+        File installed=new File(dir,"verified-import.onnx");
+        try{
+            try(InputStream in=new FileInputStream(model)){
+                PhotoModelStore.install(in,installed,PhotoModelStore.MEDIUM_SIZE,PhotoModelStore.MEDIUM_SHA);
+            }
+            assertTrue(PhotoModelStore.valid(installed,PhotoModelStore.MEDIUM_SIZE,PhotoModelStore.MEDIUM_SHA));
+            try{
+                PhotoModelStore.install(new ByteArrayInputStream(new byte[64]),installed,PhotoModelStore.MEDIUM_SIZE,PhotoModelStore.MEDIUM_SHA);
+                fail("Truncated model accepted on Android");
+            }catch(IOException expected){}
+            assertTrue(PhotoModelStore.valid(installed,PhotoModelStore.MEDIUM_SIZE,PhotoModelStore.MEDIUM_SHA));
+        }finally{installed.delete();}
+        assertEquals("org.inkmind.app.photoexperimental",context.getPackageName());
+
         // Open the actual opt-in screen and verify available controls in Android.
         Activity activity=inst.startActivitySync(new Intent(context,PhotoLineActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try{
