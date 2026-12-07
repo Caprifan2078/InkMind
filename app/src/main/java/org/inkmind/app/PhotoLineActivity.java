@@ -28,6 +28,14 @@ public final class PhotoLineActivity extends Activity {
     // Shared across Activity instances: closing a screen does not cancel native inference.
     private static final java.util.concurrent.Semaphore OPERATION=new java.util.concurrent.Semaphore(1);
     private static final String DRAFT_KEY="photo-reviewed-draft-v1";
+    // Activity.getPreferences used this local class name in earlier versions.
+    private static final String DRAFT_PREFS="PhotoLineActivity";
+    static String readReviewedDraft(Context context){
+        try{
+            String text=context.getSharedPreferences(DRAFT_PREFS,MODE_PRIVATE).getString(DRAFT_KEY,"");
+            return text!=null&&text.length()<=200000?text:"";
+        }catch(ClassCastException e){return "";}
+    }
     private final Handler draftHandler=new Handler(Looper.getMainLooper());
     private final Runnable draftSave=this::saveDraft;
     private boolean draftDirty;
@@ -63,7 +71,7 @@ public final class PhotoLineActivity extends Activity {
         result=new EditText(this);result.setMinLines(4);result.setGravity(android.view.Gravity.TOP);result.setHint("Проверьте распознанный текст");result.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);result.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(200000)});layout.addView(result,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
         // Do not put up to 200k characters in the Activity Binder state.
         result.setSaveEnabled(false);
-        result.setText(getPreferences(MODE_PRIVATE).getString(DRAFT_KEY,""));
+        result.setText(readReviewedDraft(this));
         result.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int start,int count,int after){}
             public void onTextChanged(CharSequence s,int start,int before,int count){
@@ -74,6 +82,7 @@ public final class PhotoLineActivity extends Activity {
         copyButton=button(layout,"Копировать проверенный текст",()->{String value=result.getText().toString().trim();if(value.isEmpty()){message("Нет текста.");return;}copy(value,"Текст скопирован. Вставьте его в конспект.");});
         clearButton=button(layout,"Очистить черновик",()->new android.app.AlertDialog.Builder(this).setMessage("Удалить только черновик Фото OCR? Конспекты не изменятся.").setNegativeButton("Отмена",null).setPositiveButton("Очистить",(d,w)->{if(!busy&&!closed){result.setText("");saveDraft();message("Черновик очищен.");}}).show());
         button(layout,"Вернуться к тетради",this::finish);
+        TextView transfer=new TextView(this);transfer.setText("В тетради откройте «Импорт текста с фотографии» → «Взять черновик Photo Lab». Буфер обмена не нужен.");transfer.setTextSize(14);layout.addView(transfer);
         setContentView(scroll);
         worker.execute(()->{if(OPERATION.tryAcquire())try{cleanupAbandoned();}finally{OPERATION.release();}});
         controls(false);message(modelFile().isFile()?"Файл модели найден. SHA-256 проверяется при запуске.":"Сначала импортируйте проверенную модель.");
@@ -201,7 +210,7 @@ public final class PhotoLineActivity extends Activity {
         draftHandler.removeCallbacks(draftSave);
         if(!draftDirty||result==null)return;
         String text=result.getText().toString();
-        SharedPreferences.Editor edit=getPreferences(MODE_PRIVATE).edit();
+        SharedPreferences.Editor edit=getSharedPreferences(DRAFT_PREFS,MODE_PRIVATE).edit();
         if(text.isEmpty())edit.remove(DRAFT_KEY);else edit.putString(DRAFT_KEY,text);
         edit.apply();draftDirty=false;
     }

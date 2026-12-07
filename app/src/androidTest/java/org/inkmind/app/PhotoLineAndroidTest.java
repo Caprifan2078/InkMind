@@ -89,6 +89,7 @@ public class PhotoLineAndroidTest {
                 first.recreate();
             });
             active=resumedPhoto(inst,first);
+            assertEquals(text,PhotoLineActivity.readReviewedDraft(context));
             Activity recreated=active;
             inst.runOnMainSync(()->assertEquals(text,findEditor(recreated.getWindow().getDecorView()).getText().toString()));
             inst.runOnMainSync(recreated::finish);
@@ -113,6 +114,7 @@ public class PhotoLineAndroidTest {
             inst.runOnMainSync(reopened::finish);inst.waitForIdleSync();
             active=inst.startActivitySync(intent);
             Activity cleared=active;
+            assertEquals("",PhotoLineActivity.readReviewedDraft(context));
             inst.runOnMainSync(()->assertEquals("",findEditor(cleared.getWindow().getDecorView()).getText().toString()));
         }finally{
             Activity last=active;

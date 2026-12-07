@@ -2325,7 +2325,11 @@ const PhotoReport=(()=>{
   if(next.length>MAX)return {ok:false,reason:'limit'};
   return {ok:true,text:next,duplicate:false};
  }
- return {parse,append,FILE_MAX,MAX};
+ function fromDraft(value){
+  const text=clean(value);if(!text)throw Error('Черновик Photo Lab пуст.');
+  return {text,alternative:null,model:'Photo Lab'};
+ }
+ return {parse,append,fromDraft,FILE_MAX,MAX};
 })();
 // END PHOTO OCR REPORT IMPORT
 function importPhotoReport(){
@@ -2341,6 +2345,22 @@ function importPhotoReport(){
   file.value='';file.click();
  });
  fileRow.append(pick,fileName,file);
+ const hasNativeDraft=typeof window.InkNative?.readPhotoDraft==='function';
+ if(hasNativeDraft){
+  const draftButton=btn('Взять черновик Photo Lab',()=>{
+   if(!active()||reading)return;
+   if(report&&area.value!==report.text&&area.value!==report.alternative&&!confirm('Заменить несохранённую правку черновиком Photo Lab?'))return;
+   try{
+    const parsed=PhotoReport.fromDraft(window.InkNative.readPhotoDraft());
+    if(!active())return;
+    const ticket=++revision;report=parsed;area.value=parsed.text;area.disabled=false;
+    fileName.textContent='Локальный черновик Photo Lab';
+    hint.textContent='Сверьте текст с фотографией. Черновик в Photo Lab останется.';
+    renderVariants(ticket);
+   }catch{hint.textContent='Не удалось открыть черновик Photo Lab.'+(report?' Предыдущий текст сохранён.':' Проверьте, что в Photo Lab есть текст.')}
+  });
+  fileRow.insertBefore(draftButton,fileName);
+ }
  function renderVariants(ticket){
   variants.replaceChildren();area.oninput=null;
   if(!report?.alternative)return;
@@ -2368,7 +2388,7 @@ function importPhotoReport(){
   }catch(e){if(active()&&ticket===revision)hint.textContent='Не удалось открыть: '+e.message+(report?' Предыдущий текст сохранён.':'')}
   finally{if(active()&&ticket===revision){reading=false;area.disabled=!report;renderVariants(ticket)}}
  };
- div.append(el('p','Импорт готового результата, не распознавание фотографии на устройстве. Текст добавится к текущей странице, рукопись останется неизменной.','muted'),fileRow,hint,variants,area);
+ div.append(el('p',hasNativeDraft?'Импорт проверенного текста из Photo Lab или JSON. Текст добавится к текущей странице, рукопись останется неизменной.':'Импорт готового результата, не распознавание фотографии на устройстве. Текст добавится к текущей странице, рукопись останется неизменной.','muted'),fileRow,hint,variants,area);
  ask('Импорт текста с фотографии',div,()=>{
   if(!active()||reading||!report){hint.textContent='Сначала откройте корректный отчёт.';return false}
   if(current()!==n||curPage()!==p){hint.textContent='Исходная страница изменилась. Откройте импорт заново.';return false}
