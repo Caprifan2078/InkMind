@@ -17,6 +17,8 @@ public final class PhotoLineActivity extends Activity {
     private static final int PICK_MODEL=401, PICK_LINE=402;
     private static final long IMAGE_LIMIT=16L*1024*1024;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    // Shared across Activity instances: closing a screen does not cancel native inference.
+    private static final java.util.concurrent.Semaphore OPERATION=new java.util.concurrent.Semaphore(1);
     private Button modelButton, photoButton, copyButton, deleteButton, linkButton;
     private TextView status;
     private EditText result;
@@ -33,9 +35,10 @@ public final class PhotoLineActivity extends Activity {
         linkButton=button(layout,"Копировать ссылку на модель",()->copy("https://huggingface.co/metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx/resolve/4f35024ef590b24c12101abfa5184c7fbb5f7299/inference.onnx","Ссылка скопирована"));
         modelButton=button(layout,"Выбрать файл модели ONNX",()->pick(PICK_MODEL,"*/*"));
         deleteButton=button(layout,"Удалить локальную модель",()->new android.app.AlertDialog.Builder(this).setMessage("Удалить только веса OCR? Конспекты останутся.").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,w)->{
-            if(busy)return;
-            File f=modelFile();if(!f.exists()||f.delete())message("Модель удалена.");else message("Не удалось удалить модель.");
-            controls(false);
+            if(busy||!OPERATION.tryAcquire()){message("Предыдущая операция ещё выполняется.");return;}
+            try{
+                File f=modelFile();if(!f.exists()||f.delete())message("Модель удалена.");else message("Не удалось удалить модель.");
+            }finally{OPERATION.release();controls(false);}
         }).show());
         photoButton=button(layout,"Выбрать изображение строки",()->pick(PICK_LINE,"image/*"));
         status=new TextView(this);status.setTextSize(15);status.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);layout.addView(status);
@@ -43,6 +46,7 @@ public final class PhotoLineActivity extends Activity {
         copyButton=button(layout,"Копировать проверенный текст",()->{String value=result.getText().toString().trim();if(value.isEmpty()){message("Нет текста.");return;}copy(value,"Текст скопирован. Вставьте его в конспект.");});
         button(layout,"Вернуться к тетради",this::finish);
         setContentView(scroll);
+        worker.execute(()->{if(OPERATION.tryAcquire())try{cleanupAbandoned();}finally{OPERATION.release();}});
         controls(false);message(modelFile().isFile()?"Файл модели найден. SHA-256 проверяется при запуске.":"Сначала импортируйте проверенную модель.");
     }
     private Button button(LinearLayout layout,String label,Runnable action){
@@ -77,7 +81,10 @@ public final class PhotoLineActivity extends Activity {
         controls(true);message(request==PICK_MODEL?"Проверка и импорт модели…":"Распознавание строки на устройстве…");
         worker.execute(()->{
             String text=null,error=null;
+            boolean acquired=OPERATION.tryAcquire();
             try{
+                if(!acquired)throw new IllegalStateException("OCR operation already active");
+                cleanupAbandoned();
                 if(request==PICK_MODEL){
                     try(InputStream in=getContentResolver().openInputStream(uri)){
                         PhotoModelStore.install(in,modelFile(),PhotoModelStore.MEDIUM_SIZE,PhotoModelStore.MEDIUM_SHA);
@@ -88,7 +95,8 @@ public final class PhotoLineActivity extends Activity {
                     finally{bitmap.recycle();}
                 }
             }catch(OutOfMemoryError|LinkageError e){error="Недостаточно памяти или несовместимый движок. Попробуйте меньший фрагмент.";}
-            catch(Exception e){error=request==PICK_MODEL?"Не удалось импортировать. Проверьте точную версию модели и свободное место.":"Не удалось распознать. Проверьте модель, размер и ориентацию строки.";}
+            catch(Exception e){error=!acquired?"Предыдущая операция ещё выполняется. Повторите позже.":request==PICK_MODEL?"Не удалось импортировать. Проверьте точную версию модели и свободное место.":"Не удалось распознать. Проверьте модель, размер и ориентацию строки.";}
+            finally{if(acquired)OPERATION.release();}
             String value=text,problem=error;
             runOnUiThread(()->{
                 if(closed||isFinishing()||isDestroyed())return;
@@ -99,6 +107,13 @@ public final class PhotoLineActivity extends Activity {
                 result.setText(value);message("Готово. Сверьте текст с оригиналом.");
             });
         });
+    }
+    // Only the two private temporary-file namespaces owned by this feature.
+    private void cleanupAbandoned(){
+        File[] images=getCacheDir().listFiles((dir,name)->name.startsWith("photo-line-")&&name.endsWith(".img"));
+        if(images!=null)for(File f:images)f.delete();
+        File[] models=getFilesDir().listFiles((dir,name)->name.startsWith("photo-model-")&&name.endsWith(".part"));
+        if(models!=null)for(File f:models)f.delete();
     }
     private Bitmap readImage(Uri uri)throws IOException{
         File temp=File.createTempFile("photo-line-",".img",getCacheDir());
