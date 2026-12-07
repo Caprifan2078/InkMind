@@ -1,7 +1,7 @@
 name: InkMind browser photo report E2E
 on:
-  push:
-    branches: ['experimental/android-photo-line-ocr-20261207']
+  pull_request:
+    branches: ['integration/inkmind-review-research-20261206']
     paths:
       - 'app/src/main/assets/index.html'
       - 'tests/photo_report_browser_e2e.py'
@@ -16,6 +16,7 @@ permissions:
   contents: read
 jobs:
   browser:
+    if: github.event_name != 'pull_request' || github.head_ref == 'experimental/android-photo-line-ocr-20261207'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:

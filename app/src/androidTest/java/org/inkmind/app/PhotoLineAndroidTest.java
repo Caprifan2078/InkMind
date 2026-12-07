@@ -3,6 +3,8 @@ package org.inkmind.app;
 import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Context;
+import android.content.ContentValues;
+import android.provider.MediaStore;
 import android.content.ClipData;
 import android.net.Uri;
 import android.content.Intent;
@@ -138,6 +140,69 @@ public class PhotoLineAndroidTest {
         assertEquals(8,PhotoLineActivity.selectedUris(manyIntent,true).size());
         many.addItem(new ClipData.Item(Uri.parse("content://qa/9")));
         try{PhotoLineActivity.selectedUris(manyIntent,true);fail("Oversized selection accepted");}catch(IllegalArgumentException expected){}
+    }
+    private static Uri mediaFixture(Context context,File file)throws IOException{
+        ContentValues values=new ContentValues();
+        values.put(MediaStore.Images.Media.DISPLAY_NAME,"inkmind-photo-qa-"+System.nanoTime()+".png");
+        values.put(MediaStore.Images.Media.MIME_TYPE,"image/png");
+        values.put(MediaStore.Images.Media.IS_PENDING,1);
+        Uri uri=context.getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values);
+        if(uri==null)throw new IOException("MediaStore insert failed");
+        try{
+            try(InputStream in=new FileInputStream(file);OutputStream out=context.getContentResolver().openOutputStream(uri)){
+                if(out==null)throw new IOException("MediaStore write failed");
+                byte[] buffer=new byte[8192];int n;while((n=in.read(buffer))!=-1)out.write(buffer,0,n);
+            }
+            ContentValues ready=new ContentValues();ready.put(MediaStore.Images.Media.IS_PENDING,0);
+            if(context.getContentResolver().update(uri,ready,null,null)!=1)throw new IOException("MediaStore publish failed");
+            return uri;
+        }catch(IOException|RuntimeException e){context.getContentResolver().delete(uri,null,null);throw e;}
+    }
+    private static void waitReady(Instrumentation inst,Activity activity)throws Exception{
+        long end=SystemClock.elapsedRealtime()+30000;
+        while(SystemClock.elapsedRealtime()<end){
+            boolean[] ready={false};
+            inst.runOnMainSync(()->{EditText editor=findEditor(activity.getWindow().getDecorView());ready[0]=editor!=null&&editor.isEnabled();});
+            if(ready[0])return;
+            SystemClock.sleep(50);
+        }
+        fail("Photo Lab never returned to ready state");
+    }
+    @Test public void realContentUriRecognitionAndCancellation()throws Exception{
+        Instrumentation inst=InstrumentationRegistry.getInstrumentation();Context context=inst.getTargetContext();
+        File dir=new File(context.getFilesDir(),"photo-smoke");
+        JSONArray rows=new JSONArray(new String(Files.readAllBytes(new File(dir,"manifest.json").toPath()),StandardCharsets.UTF_8));
+        Uri first=null,second=null;Activity activity=null;
+        try{
+            first=mediaFixture(context,new File(dir,rows.getJSONObject(0).getString("file")));
+            second=mediaFixture(context,new File(dir,rows.getJSONObject(1).getString("file")));
+            ClipData clip=ClipData.newRawUri("QA",first);clip.addItem(new ClipData.Item(second));
+            Intent picked=new Intent();picked.setClipData(clip);
+            activity=inst.startActivitySync(new Intent(context,PhotoLineActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            PhotoLineActivity screen=(PhotoLineActivity)activity;
+            inst.runOnMainSync(()->{
+                EditText editor=findEditor(screen.getWindow().getDecorView());editor.setText("");
+                // Real provider URI, delivered through the Activity result callback; not DocumentsUI.
+                screen.onActivityResult(402,Activity.RESULT_OK,picked);
+                Button stop=findButton(screen.getWindow().getDecorView(),"Остановить распознавание");
+                assertNotNull(stop);assertTrue(stop.isEnabled());assertTrue(stop.performClick());
+                assertFalse(editor.isEnabled());
+            });
+            waitReady(inst,screen);
+            inst.runOnMainSync(()->assertEquals("",findEditor(screen.getWindow().getDecorView()).getText().toString()));
+            inst.runOnMainSync(()->screen.onActivityResult(402,Activity.RESULT_OK,picked));
+            waitReady(inst,screen);
+            String expected=normalize(rows.getJSONObject(0).getString("python")+" "+rows.getJSONObject(1).getString("python"));
+            inst.runOnMainSync(()->{
+                String actual=findEditor(screen.getWindow().getDecorView()).getText().toString();
+                assertTrue("Expected two recognized lines",actual.contains("\n"));
+                assertEquals(expected,normalize(actual));
+            });
+        }finally{
+            if(activity!=null){Activity close=activity;inst.runOnMainSync(()->{EditText editor=findEditor(close.getWindow().getDecorView());if(editor!=null)editor.setText("");close.finish();});inst.waitForIdleSync();}
+            if(first!=null)context.getContentResolver().delete(first,null,null);
+            if(second!=null)context.getContentResolver().delete(second,null,null);
+        }
     }
     @Test public void actualOfflineRecognitionAndNativeScreen()throws Exception{
         Instrumentation inst=InstrumentationRegistry.getInstrumentation();
