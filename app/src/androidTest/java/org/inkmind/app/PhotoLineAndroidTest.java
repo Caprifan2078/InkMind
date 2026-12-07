@@ -206,6 +206,39 @@ public class PhotoLineAndroidTest {
             if(second!=null)context.getContentResolver().delete(second,null,null);
         }
     }
+    private static String js(Instrumentation inst,android.webkit.WebView view,String script)throws Exception{
+        java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicReference<String> value=new java.util.concurrent.atomic.AtomicReference<>();
+        inst.runOnMainSync(()->view.evaluateJavascript(script,v->{value.set(v);done.countDown();}));
+        assertTrue("WebView callback timeout",done.await(10,java.util.concurrent.TimeUnit.SECONDS));
+        return value.get();
+    }
+    @Test public void nativeDraftBridgeImportsIntoActualEditor()throws Exception{
+        Instrumentation inst=InstrumentationRegistry.getInstrumentation();Context context=inst.getTargetContext();
+        String draft="Проверено 😀\n\";window.qaUnexpected=true;//";
+        Activity photo=inst.startActivitySync(new Intent(context,PhotoLineActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        inst.runOnMainSync(()->{EditText editor=findEditor(photo.getWindow().getDecorView());assertNotNull(editor);editor.setText(draft);photo.finish();});
+        inst.waitForIdleSync();
+        assertEquals(draft,PhotoLineActivity.readReviewedDraft(context));
+        Activity main=inst.startActivitySync(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try{
+            java.util.concurrent.atomic.AtomicReference<android.webkit.WebView> view=new java.util.concurrent.atomic.AtomicReference<>();
+            inst.runOnMainSync(()->{ViewGroup root=main.findViewById(android.R.id.content);view.set((android.webkit.WebView)root.getChildAt(0));});
+            android.webkit.WebView web=view.get();assertNotNull(web);
+            long end=SystemClock.elapsedRealtime()+30000;
+            while(!"true".equals(js(inst,web,"Boolean(typeof state!=='undefined'&&state&&typeof importPhotoReport==='function'&&typeof window.InkNative?.readPhotoDraft==='function'&&document.readyState==='complete')"))){
+                assertTrue("Editor not ready",SystemClock.elapsedRealtime()<end);Thread.sleep(100);
+            }
+            assertEquals(draft,new JSONTokener(js(inst,web,"window.InkNative.readPhotoDraft()")).nextValue());
+            String setup="(()=>{const f=state.folders[0];if(!f)return false;const n=note(f.id,'Photo draft QA');state.notes.push(n);ni=n.id;fi=f.id;pi=0;curPage().text='Исходный текст';render();window.qaInk=JSON.stringify(curPage().strokes);importPhotoReport();const b=[...document.querySelectorAll('#modalContent button')].find(x=>x.textContent==='Взять черновик Photo Lab');if(!b)return false;b.click();return document.querySelector('#modalContent textarea').value==="+JSONObject.quote(draft)+"})()";
+            assertEquals("true",js(inst,web,setup));
+            assertEquals("true",js(inst,web,"(()=>{document.getElementById('modalOk').click();return curPage().text==="+JSONObject.quote("Исходный текст\n\n"+draft)+"&&JSON.stringify(curPage().strokes)===window.qaInk&&!window.qaUnexpected})()"));
+            assertEquals(draft,PhotoLineActivity.readReviewedDraft(context));
+        }finally{
+            inst.runOnMainSync(main::finish);inst.waitForIdleSync();
+            context.getSharedPreferences("PhotoLineActivity",Context.MODE_PRIVATE).edit().remove("photo-reviewed-draft-v1").commit();
+        }
+    }
     @Test public void actualOfflineRecognitionAndNativeScreen()throws Exception{
         Instrumentation inst=InstrumentationRegistry.getInstrumentation();
         Context context=inst.getTargetContext();
