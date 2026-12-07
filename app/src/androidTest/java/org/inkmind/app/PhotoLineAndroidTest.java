@@ -125,7 +125,7 @@ public class PhotoLineAndroidTest {
         Uri first=Uri.parse("content://qa/1"),second=Uri.parse("content://qa/2");
         assertEquals(first,PhotoLineActivity.selectedUris(new Intent().setData(first),false).get(0));
         ClipData clip=ClipData.newRawUri("QA",first);clip.addItem(new ClipData.Item(second));
-        Intent multi=new Intent().setClipData(clip);
+        Intent multi=new Intent();multi.setClipData(clip);
         List<Uri> ordered=PhotoLineActivity.selectedUris(multi,true);
         assertEquals(2,ordered.size());assertEquals(first,ordered.get(0));assertEquals(second,ordered.get(1));
         try{PhotoLineActivity.selectedUris(multi,false);fail("Multiple model URIs accepted");}catch(IllegalArgumentException expected){}
@@ -134,9 +134,10 @@ public class PhotoLineAndroidTest {
         try{PhotoLineActivity.selectedUris(new Intent().setData(Uri.parse("file:///tmp/x")),true);fail("File URI accepted");}catch(IllegalArgumentException expected){}
         ClipData many=ClipData.newRawUri("QA",first);
         for(int i=2;i<=8;i++)many.addItem(new ClipData.Item(Uri.parse("content://qa/"+i)));
-        assertEquals(8,PhotoLineActivity.selectedUris(new Intent().setClipData(many),true).size());
+        Intent manyIntent=new Intent();manyIntent.setClipData(many);
+        assertEquals(8,PhotoLineActivity.selectedUris(manyIntent,true).size());
         many.addItem(new ClipData.Item(Uri.parse("content://qa/9")));
-        try{PhotoLineActivity.selectedUris(new Intent().setClipData(many),true);fail("Oversized selection accepted");}catch(IllegalArgumentException expected){}
+        try{PhotoLineActivity.selectedUris(manyIntent,true);fail("Oversized selection accepted");}catch(IllegalArgumentException expected){}
     }
     @Test public void actualOfflineRecognitionAndNativeScreen()throws Exception{
         Instrumentation inst=InstrumentationRegistry.getInstrumentation();
