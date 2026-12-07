@@ -42,7 +42,7 @@ function run(source){
  eq(changed.children.some(x=>x.tag==='details'),false);
  const suggestArea={value:'brown fox',focus(){},setSelectionRange(a,b){this.selection=[a,b]}},suggestHolder=el('div');let applied=0;
  api.renderInkWordReview(suggestHolder,suggestArea,[{candidates:['brown fox','black fox']}],[],()=>applied++);
- const choice=suggestHolder.children.find(x=>x.cls==='bar ink-visible-suggestions');eq(!!choice,true);const replacement=choice.children.find(x=>x.tag==='button'&&x.textContent==='black');eq(!!replacement,true);replacement.onclick();eq(suggestArea.value,'black fox');eq(applied,1);eq(suggestArea.selection.join(','),'0,5');replacement.onclick();eq(applied,1);
+ const choice=suggestHolder.children.find(x=>x.cls==='bar ink-visible-suggestions');eq(!!choice,true);eq(choice.children[0].textContent.includes('Неоднозначное распознавание'),true);const replacement=choice.children.find(x=>x.tag==='button'&&x.textContent==='black');eq(!!replacement,true);replacement.onclick();eq(suggestArea.value,'black fox');eq(applied,1);eq(suggestArea.selection.join(','),'0,5');replacement.onclick();eq(applied,1);
 
  const hugeArea={value:Array.from({length:600},(_,i)=>'🙂 '+i+' brown fox').join('\n'),focus(){},setSelectionRange(a,b){this.selection=[a,b]}},hugeHolder=el('div');let largeEdits=0;
  const largeOriginal=hugeArea.value;
@@ -97,6 +97,14 @@ function run(source){
  }
  eq(source.includes('dispose:wordRefresh.dispose'),true);
  eq(source.includes('wordRefresh.defer()'),true);
+
+ for(let i=0;i<1000;i++){
+  const h=el('div'),a={value:'рама',focus(){},setSelectionRange(){}};
+  api.renderInkWordReview(h,a,[{candidates:['рама']}],[['рама','мама']],()=>{});
+  const choice=h.children.find(x=>x.cls==='bar ink-visible-suggestions');
+  eq(!!choice,true);eq(choice.children[0].textContent.includes('Возможная орфографическая ошибка'),true);
+  eq(choice.children[0].textContent.includes('рама'),true);
+ }
  return checks;
 }
 console.log('PASS: '+run(fs.readFileSync('app/src/main/assets/index.html','utf8'))+' review scale and structure checks');
