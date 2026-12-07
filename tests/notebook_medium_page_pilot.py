@@ -148,6 +148,56 @@ def isolated_profiles(args):
     if reports['tiny']['reference_characters']!=reports['medium']['reference_characters']:raise ValueError('Resource workload mismatch')
     return dict(profiles=reports,scope='Separate Linux processes, same fixed six pages (two per capture condition), model initialization and cold first page included; no mobile RAM or battery claim. Six observations only; no reliable tail-percentile estimate.')
 
+def choose_order_confirmation(rows,n=12):
+    excluded={r['image'] for r in choose(rows)}
+    selected=[]
+    for condition in ('scan','dark','light'):
+        group=[r for r in rows if r['condition']==condition and r['image'] not in excluded]
+        group.sort(key=lambda r:hashlib.sha256(('inkmind-order-confirm-v1:'+Path(r['image']).name).encode()).hexdigest())
+        first=[];extra=[];writers=set()
+        for row in group:
+            if row['writer'] in writers:extra.append(row)
+            else:first.append(row);writers.add(row['writer'])
+        part=(first+extra)[:n]
+        if len(part)!=n:raise ValueError('Insufficient confirmation pages')
+        selected.extend(part)
+    if len({r['image'] for r in selected})!=3*n or any(r['image'] in excluded for r in selected):
+        raise ValueError('Confirmation page overlap')
+    return selected
+
+
+def confirm_order(rows,model):
+    from run_hwr200_page_benchmark import normalize,edit_distance
+    totals=collections.Counter()
+    conditions=collections.defaultdict(collections.Counter)
+    Image.MAX_IMAGE_PIXELS=30000000
+    for row in rows:
+        try:
+            with Image.open(row['image']) as source:
+                if source.width*source.height>30000000:raise ValueError('Image pixel limit')
+                bgr=np.asarray(source.convert('RGB'),dtype=np.uint8)[:,:,::-1].copy()
+            result=model(bgr)
+            texts=getattr(result,'txts',None)
+            native=' '.join(str(x).strip() for x in texts if str(x).strip()) if isinstance(texts,(tuple,list)) else ''
+            grouped=ordered_text(texts,getattr(result,'boxes',None))
+        except Exception:
+            raise RuntimeError('Confirmation inference failed') from None
+        ref=normalize(row['reference']);native=normalize(native);grouped=normalize(grouped)
+        record=compare_order(ref,native,grouped,edit_distance)
+        record.update(reference_characters=len(ref),native_character_errors=edit_distance(ref,native),
+                      grouped_character_errors=edit_distance(ref,grouped),native_empty=int(not native),grouped_empty=int(not grouped))
+        totals.update(record);conditions[row['condition']].update(record)
+    if not totals['pages'] or totals['native_empty']==totals['pages']:
+        raise ValueError('No valid recognition evidence')
+    def summarize(c):
+        return dict(c,native_cer=c['native_character_errors']/c['reference_characters'],
+                    grouped_cer=c['grouped_character_errors']/c['reference_characters'],
+                    native_wer=c['native_word_errors']/c['reference_words'],
+                    grouped_wer=c['grouped_word_errors']/c['reference_words'])
+    return dict(all=summarize(totals),by_condition={k:summarize(v) for k,v in sorted(conditions.items())},
+                scope='One inference per page, identical recognized tokens compared in native and grouped order. 18 discovery pages excluded; other corpus overlap, writer independence and pretraining unknown.')
+
+
 def selftest():
     order_selftest()
     rows=[dict(image=Path(f'w{i}_{c}_p0.jpg'),writer=str(i),condition=c,reference='тест')
@@ -157,6 +207,11 @@ def selftest():
     try:choose(rows[:10])
     except ValueError:pass
     else:raise AssertionError('Incomplete conditions accepted')
+    wider=[dict(image=Path(f'w{i}_{c}_p0.jpg'),writer=str(i),condition=c,reference='тест') for c in ('scan','dark','light') for i in range(24)]
+    confirmation=choose_order_confirmation(wider)
+    assert len(confirmation)==36 and confirmation==choose_order_confirmation(list(reversed(wider)))
+    assert not {r['image'] for r in confirmation}&{r['image'] for r in choose(wider)}
+    for c in ('scan','dark','light'):assert sum(r['condition']==c for r in confirmation)==12
     # Actual decode, inference adapter and scoring path with deterministic fake engines.
     import tempfile
     from types import SimpleNamespace
@@ -171,6 +226,9 @@ def selftest():
         assert report['profiles']['tiny']['all']['corpus_cer']==.25
         assert report['ordering_diagnostic']['profiles']['tiny']['grouped_word_errors']==18
         assert report['ordering_diagnostic']['profiles']['medium']['grouped_word_errors']==0
+        ordered=confirm_order(fixture,engine('тест'))
+        assert ordered['all']['pages']==18 and ordered['all']['native_wer']==ordered['all']['grouped_wer']==0
+        assert ordered['all']['same_token_inventory']==18
         measured=resource_profile(fixture[:6],lambda:engine('тест'))
         assert measured['pages']==6 and len(measured['latencies_ms'])==6
         assert measured['character_errors']==0 and measured['inference_errors']==0
@@ -183,6 +241,7 @@ def selftest():
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--selftest',action='store_true')
     p.add_argument('--resource-worker',choices=('tiny','medium'))
+    p.add_argument('--confirm-order',action='store_true')
     for arg in ('dataset-root','det','tiny','medium','output'):p.add_argument('--'+arg,type=Path)
     a=p.parse_args()
     if a.selftest:selftest();return
@@ -196,7 +255,13 @@ def main():
 
     evidence=fetch_medium(a.medium)
     if sha256(a.medium)!=MEDIUM_SHA256:raise ValueError('Medium checksum mismatch')
-    rows,_=load_rows(a.dataset_root);selected=choose(rows)
+    rows,_=load_rows(a.dataset_root)
+    if a.confirm_order:
+        selected=choose_order_confirmation(rows)
+        report=dict(dataset_revision=DATASET_REVISION,pages=len(selected),writers=len({r['writer'] for r in selected}),medium_model=evidence,detector_sha256=DET_SHA256,discovery_pages_excluded=18,result=confirm_order(selected,build_ocr(a.det,a.medium)))
+        a.output.parent.mkdir(parents=True,exist_ok=True)
+        a.output.write_text(json.dumps(report,indent=2),encoding='utf-8');print(json.dumps(report));return
+    selected=choose(rows)
     resources=isolated_profiles(a)
     report=dict(dataset_revision=DATASET_REVISION,pages=len(selected),writers=len({r['writer'] for r in selected}),
                 medium_model=evidence,tiny_sha256=REC_SHA256,detector_sha256=DET_SHA256,
