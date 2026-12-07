@@ -1,0 +1,31 @@
+name: InkMind bounded notebook ZIP probe
+on:
+  pull_request:
+    paths:
+      - 'tests/notebook_range_zip.py'
+      - '.github/workflows/notebook-range-zip.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Local archive regression checks
+        run: python3 tests/notebook_range_zip.py --selftest
+      - name: Inspect remote ZIP directory with 64 MiB request budget
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p notebook-zip-output
+          timeout 180 python3 tests/notebook_range_zip.py --inspect-remote | tee notebook-zip-output/report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notebook-zip-index-aggregate
+          path: notebook-zip-output/report.json
+          if-no-files-found: error
+          retention-days: 7
