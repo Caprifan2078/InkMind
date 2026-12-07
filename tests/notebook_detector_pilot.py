@@ -107,7 +107,10 @@ def summarize(counts, times):
 
 def evaluate(data, engine, archive, select, box, polygon_status, member_for, count=12):
     selected=select(data,polygon_status,box,count)
+    from photo_detector_padding import PROFILES,expand,metrics
     first=collections.Counter();all_pages=collections.Counter();first_times=[];times=[]
+    padding_counts={k:collections.Counter() for k in PROFILES};padding_times={k:[] for k in PROFILES}
+    raw_regions=collections.Counter();padding_regions={k:collections.Counter() for k in PROFILES};paired={k:collections.Counter() for k in PROFILES}
     entries=archive.infolist()
     Image.MAX_IMAGE_PIXELS=30_000_000
     for index,(meta,words) in enumerate(selected):
@@ -119,9 +122,26 @@ def evaluate(data, engine, archive, select, box, polygon_status, member_for, cou
         result=engine(bgr,use_det=True,use_cls=False,use_rec=False)
         elapsed=(time.perf_counter()-start)*1000
         if not hasattr(result,'boxes'):raise RuntimeError('Unexpected detector output')
-        scored=score_page(truth,result.boxes,bgr.shape[1],bgr.shape[0]);all_pages.update(scored);times.append(elapsed)
+        w,h=bgr.shape[1],bgr.shape[0]
+        scored=score_page(truth,result.boxes,w,h);all_pages.update(scored);times.append(elapsed)
+        raw_regions.update(metrics(result.boxes,w,h))
+        for k in PROFILES:
+            start=time.perf_counter()
+            try:expanded=expand(result.boxes,k)
+            except ValueError:expanded=result.boxes;paired[k]['fallback_pages']+=1
+            padding_times[k].append((time.perf_counter()-start)*1000)
+            c=score_page(truth,expanded,w,h);padding_counts[k].update(c);padding_regions[k].update(metrics(expanded,w,h))
+            delta=c['polygon_95']-scored['polygon_95']
+            paired[k]['improved' if delta>0 else 'regressed' if delta<0 else 'unchanged']+=1
         if index<4:first.update(scored);first_times.append(elapsed)
-    return dict(first_four=summarize(first,first_times),all=summarize(all_pages,times),
+    padding={}
+    for k in PROFILES:
+        # Times here are only quad expansion; geometry scoring is not deployment cost.
+        summary=summarize(padding_counts[k],padding_times[k])
+        summary['expansion_median_ms']=summary.pop('latency_median_ms');summary['expansion_max_ms']=summary.pop('latency_max_ms')
+        padding[k]=dict(coverage=summary,regions=dict(padding_regions[k]),paired=dict(paired[k]),
+                        total_region_area_ratio=padding_regions[k]['area_sum']/raw_regions['area_sum'] if raw_regions['area_sum'] else None)
+    return dict(first_four=summarize(first,first_times),all=summarize(all_pages,times),raw_regions=dict(raw_regions),padding_profiles=padding,
                 scope='Detector only. Same first-four selection and 4MP word-box scaling as projection audit. AABB coverage is optimistic; polygon coverage is stricter. Detections without overlapping eligible Russian word boxes are not necessarily false positives. No OCR, reading order, device or writer independence claim.')
 
 
@@ -165,6 +185,7 @@ def selftest():
         report=evaluate(data,engine,z,choose_pages,box,status,lambda name,entries:next(e for e in entries if e.filename==name))
     assert report['first_four']['word_boxes']==24 and report['all']['word_boxes']==72
     assert report['all']['polygon_95_coverage']==1 and report['first_four']['pages']==4
+    assert all(p['coverage']['polygon_95_coverage']==1 and p['paired']['unchanged']==12 and p['total_region_area_ratio']>1 for p in report['padding_profiles'].values())
     print('PASS: 500 randomized coverage cases, rotated/split/duplicate/empty/invalid boxes, deterministic 12-page adapter')
 
 

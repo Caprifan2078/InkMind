@@ -5,6 +5,7 @@ on:
       - 'tests/notebook_crop_pilot.py'
       - 'tests/photo_contrast_profiles.py'
       - 'tests/notebook_detector_pilot.py'
+      - 'tests/photo_detector_padding.py'
       - '.github/workflows/notebook-crop-pilot.yml'
   workflow_dispatch:
 permissions:
@@ -26,6 +27,7 @@ jobs:
         run: |
           python tests/notebook_crop_pilot.py --selftest
           python tests/photo_contrast_profiles.py
+          python tests/photo_detector_padding.py
           python tests/notebook_detector_pilot.py --selftest
       - name: Fetch pinned annotations and models
         shell: bash
