@@ -74,7 +74,7 @@ def main(output):
             page.locator('#cancelModal').click();open_import()
             page.evaluate('window.qaResolve()')
             expect(area()).to_be_disabled();expect(area()).to_have_value('')
-            page.evaluate('File.prototype.text=window.qaOriginalText')
+            page.evaluate('() => {File.prototype.text=window.qaOriginalText}')
             page.locator('#cancelModal').click()
             checks.append('late file read cannot update a replacement dialog')
             page.evaluate('window.inkFlush()')
