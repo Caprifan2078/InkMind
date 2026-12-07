@@ -23,7 +23,17 @@ import java.util.Locale;
 import static org.junit.Assert.*;
 
 public class PhotoLineAndroidTest {
-    private static String normalize(String s){return Normalizer.normalize(s,Normalizer.Form.NFC).toLowerCase(Locale.ROOT).replaceAll("(?U)\\s+"," ").trim();}
+    private static String normalize(String s){
+        String value=Normalizer.normalize(s,Normalizer.Form.NFC).toLowerCase(Locale.ROOT);
+        StringBuilder out=new StringBuilder();boolean pending=false;
+        for(int i=0;i<value.length();){
+            int cp=value.codePointAt(i);i+=Character.charCount(cp);
+            if(Character.isWhitespace(cp)||Character.isSpaceChar(cp)||cp==0x85){pending=out.length()>0;continue;}
+            if(pending){out.append(' ');pending=false;}
+            out.appendCodePoint(cp);
+        }
+        return out.toString();
+    }
     private static int distance(String a,String b){
         int[] x=a.codePoints().toArray(),y=b.codePoints().toArray(),v=new int[x.length+1];
         for(int i=0;i<v.length;i++)v[i]=i;
@@ -70,6 +80,7 @@ public class PhotoLineAndroidTest {
         }finally{inst.runOnMainSync(activity::finish);}
         JSONArray rows=new JSONArray(new String(Files.readAllBytes(new File(dir,"manifest.json").toPath()),StandardCharsets.UTF_8));
         assertEquals(24,rows.length());
+        assertEquals("ё тест мир",normalize("  Ё\u00a0ТЕСТ\u0085МИР\n"));
         int nativeExact=0,pythonExact=0,nativeErrors=0,pythonErrors=0,referenceChars=0,agreement=0,empty=0,improved=0,regressed=0;
         ArrayList<Long> timings=new ArrayList<>();
         long peakPss=0;
