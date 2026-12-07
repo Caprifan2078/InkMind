@@ -43,6 +43,63 @@ def evaluate_pair(rows,models):
     return dict(profiles={k:summarize_run(records[k],times[k],errors[k]) for k in models},
         paired=compare_pages(records['tiny'],records['medium']))
 
+def linux_memory():
+    """Process-only resident memory; Linux /proc reports values in KiB."""
+    values={}
+    for line in Path('/proc/self/status').read_text(encoding='ascii').splitlines():
+        if line.startswith(('VmRSS:', 'VmHWM:')):
+            name,value,unit=line.split()
+            if unit!='kB':raise ValueError('Unexpected memory unit')
+            values[name[:-1]]=int(value)
+    if set(values)!={'VmRSS','VmHWM'}:raise ValueError('Missing Linux memory counters')
+    return dict(rss_kib=values['VmRSS'],peak_rss_kib=values['VmHWM'])
+
+def resource_profile(rows,factory):
+    import statistics
+    before=linux_memory();start=time.perf_counter();cpu_start=time.process_time()
+    model=factory()
+    load_ms=(time.perf_counter()-start)*1000
+    loaded=linux_memory()
+    durations=[];failures=0;empty=0;ref_chars=0;char_errors=0
+    from run_hwr200_page_benchmark import normalize,edit_distance
+    Image.MAX_IMAGE_PIXELS=30000000
+    for row in rows:
+        t=time.perf_counter()
+        try:
+            with Image.open(row['image']) as source:
+                if source.width*source.height>30000000:raise ValueError('Image pixel limit')
+                bgr=np.asarray(source.convert('RGB'),dtype=np.uint8)[:,:,::-1].copy()
+            out=model(bgr)
+            prediction=normalize(ordered_text(getattr(out,'txts',None),getattr(out,'boxes',None)))
+        except Exception:
+            failures+=1;prediction=''
+        durations.append((time.perf_counter()-t)*1000)
+        ref=normalize(row['reference']);ref_chars+=len(ref);char_errors+=edit_distance(ref,prediction)
+        empty+=not prediction
+    if not durations or failures==len(rows):raise ValueError('No resource inference evidence')
+    end=linux_memory()
+    return dict(pages=len(rows),before=before,after_model_load=loaded,after_inference=end,
+                model_load_ms=load_ms,first_page_ms=durations[0],latencies_ms=durations,
+                subsequent_median_ms=statistics.median(durations[1:]) if len(durations)>1 else None,
+                process_cpu_ms=(time.process_time()-cpu_start)*1000,inference_errors=failures,
+                empty_pages=empty,character_errors=char_errors,reference_characters=ref_chars)
+
+def isolated_profiles(args):
+    import subprocess,sys,tempfile
+    reports={}
+    with tempfile.TemporaryDirectory() as folder:
+        for profile in ('tiny','medium'):
+            output=Path(folder)/(profile+'.json')
+            cmd=[sys.executable,str(Path(__file__).resolve()),'--resource-worker',profile,
+                 '--dataset-root',str(args.dataset_root),'--det',str(args.det),
+                 '--tiny',str(args.tiny),'--medium',str(args.medium),'--output',str(output)]
+            run=subprocess.run(cmd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=240)
+            if run.returncode!=0 or not output.is_file():raise RuntimeError('Isolated '+profile+' resource measurement failed')
+            reports[profile]=json.loads(output.read_text(encoding='utf-8'))
+    if any(v['pages']!=6 for v in reports.values()):raise ValueError('Resource sample count mismatch')
+    if reports['tiny']['reference_characters']!=reports['medium']['reference_characters']:raise ValueError('Resource workload mismatch')
+    return dict(profiles=reports,scope='Separate Linux processes, same fixed six pages (two per capture condition), model initialization and cold first page included; no mobile RAM or battery claim. Six observations only; no reliable tail-percentile estimate.')
+
 def selftest():
     rows=[dict(image=Path(f'w{i}_{c}_p0.jpg'),writer=str(i),condition=c,reference='тест')
           for c in ('scan','dark','light') for i in range(10)]
@@ -63,21 +120,37 @@ def selftest():
         assert report['paired']['all']['char_improved']==18
         assert report['profiles']['medium']['all']['corpus_cer']==0
         assert report['profiles']['tiny']['all']['corpus_cer']==.25
+        measured=resource_profile(fixture[:6],lambda:engine('тест'))
+        assert measured['pages']==6 and len(measured['latencies_ms'])==6
+        assert measured['character_errors']==0 and measured['inference_errors']==0
+        assert measured['after_inference']['peak_rss_kib']>=measured['before']['peak_rss_kib']
+        assert measured['model_load_ms']>=0 and measured['subsequent_median_ms']>=0
+    print('PASS: real Linux memory counters and isolated-profile workload fixture')
+
     print('PASS: deterministic distinct-writer selection and paired image decode/scoring fixtures')
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--selftest',action='store_true')
+    p.add_argument('--resource-worker',choices=('tiny','medium'))
     for arg in ('dataset-root','det','tiny','medium','output'):p.add_argument('--'+arg,type=Path)
     a=p.parse_args()
     if a.selftest:selftest();return
     if not all((a.dataset_root,a.det,a.tiny,a.medium,a.output)):p.error('Supply all paths')
     if sha256(a.det)!=DET_SHA256 or sha256(a.tiny)!=REC_SHA256:raise ValueError('Tiny/detector checksum mismatch')
+    if a.resource_worker:
+        if sha256(a.medium)!=MEDIUM_SHA256:raise ValueError('Medium checksum mismatch')
+        rows,_=load_rows(a.dataset_root)
+        result=resource_profile(choose(rows,n=2),lambda:build_ocr(a.det,a.tiny if a.resource_worker=='tiny' else a.medium))
+        a.output.write_text(json.dumps(result),encoding='utf-8');return
+
     evidence=fetch_medium(a.medium)
     if sha256(a.medium)!=MEDIUM_SHA256:raise ValueError('Medium checksum mismatch')
     rows,_=load_rows(a.dataset_root);selected=choose(rows)
+    resources=isolated_profiles(a)
     report=dict(dataset_revision=DATASET_REVISION,pages=len(selected),writers=len({r['writer'] for r in selected}),
                 medium_model=evidence,tiny_sha256=REC_SHA256,detector_sha256=DET_SHA256,
                 scope='Fixed 18-page HWR200 stress pilot; same detector and ordering; unknown pretraining overlap; no generalization or device claim.',
+                resource_profile=resources,
                 result=evaluate_pair(selected,{'tiny':build_ocr(a.det,a.tiny),'medium':build_ocr(a.det,a.medium)}))
     a.output.parent.mkdir(parents=True,exist_ok=True)
     a.output.write_text(json.dumps(report,indent=2),encoding='utf-8');print(json.dumps(report))
