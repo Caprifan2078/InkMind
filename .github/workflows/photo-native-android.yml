@@ -1,0 +1,74 @@
+name: InkMind native photo OCR emulator
+on:
+  pull_request:
+    paths:
+      - 'app/src/main/java/org/inkmind/app/Photo*.java'
+      - 'app/src/androidTest/java/org/inkmind/app/PhotoLineAndroidTest.java'
+      - 'tests/PhotoNativeCoreSelfTest.java'
+      - 'tests/prepare_photo_android_crops.py'
+      - '.github/workflows/photo-native-android.yml'
+      - 'app/build.gradle'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test model storage and bounded preprocessing
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/photo-java"
+          javac -encoding UTF-8 -d "$RUNNER_TEMP/photo-java" app/src/main/java/org/inkmind/app/PhotoModelStore.java app/src/main/java/org/inkmind/app/PhotoLineInput.java tests/PhotoNativeCoreSelfTest.java
+          java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoNativeCoreSelfTest
+      - name: Prepare real crop fixtures and pinned model
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check 'rapidocr==3.10.0' 'onnxruntime==1.22.1' 'opencv-python-headless==4.11.0.86' 'Pillow==11.3.0' 'numpy==1.26.4'
+          curl -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 62764959 'https://huggingface.co/metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx/resolve/4f35024ef590b24c12101abfa5184c7fbb5f7299/inference.onnx' -o "$RUNNER_TEMP/medium.onnx"
+          curl -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 15000000 'https://huggingface.co/datasets/ai-forever/school_notebooks_RU/resolve/a10cd26104f054dc116a9dbc4a29c34b494eb9ae/annotations_val.json' -o "$RUNNER_TEMP/annotations.json"
+          python tests/prepare_photo_android_crops.py --annotations "$RUNNER_TEMP/annotations.json" --model "$RUNNER_TEMP/medium.onnx" --output "$RUNNER_TEMP/photo-crops"
+      - name: Build experimental APK and instrumentation
+        run: gradle :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --no-daemon
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test Android offline inference and screen
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash tests/run_photo_native_emulator.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: InkMind-photo-native-experimental
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photo-native-aggregate
+          path: photo-native-output/aggregate.json
+          if-no-files-found: error
+          retention-days: 7
