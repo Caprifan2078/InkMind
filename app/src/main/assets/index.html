@@ -1063,7 +1063,7 @@ function inkReviewRefresh(container,render,schedule=setTimeout,cancel=clearTimeo
  function dispose(){if(disposed)return;disposed=true;invalidate()}
  return {refresh,defer,dispose};
 }
-function renderInkWordReview(container,area,lines,rules,onEdit){
+function renderInkWordReview(container,area,lines,rules,onEdit,canAct=()=>true){
  const session={};container.inkReviewSession=session;
  const issuesOpen=!!container.inkIssueDetails?.open;container.inkIssueDetails=null;
  container.replaceChildren();
@@ -1078,7 +1078,7 @@ function renderInkWordReview(container,area,lines,rules,onEdit){
   const labels={word_count:'пропущенные или лишние слова',numbers:'числа',relations:'знаки сравнения',negations:'отрицания',math:'формулы, степени или единицы',identifiers:'коды и обозначения',units:'единицы измерения'};
   const issueList=el('div',undefined,'ink-review-issue-list'),nav=el('div',undefined,'bar ink-review-issue-pages'),position=el('span','','muted');
   const pages=Math.ceil(issues.length/REVIEW_VISIBLE_LIMIT);let page=0,issueRevision=0;
-  const previous=btn('Предыдущие расхождения',()=>renderIssues(page-1)),next=btn('Следующие расхождения',()=>renderIssues(page+1));
+  const previous=btn('Предыдущие расхождения',()=>{if(canAct())renderIssues(page-1)}),next=btn('Следующие расхождения',()=>{if(canAct())renderIssues(page+1)});
   position.setAttribute('aria-live','polite');nav.append(previous,position,next);
   function renderIssues(requested){
    if(container.inkReviewSession!==session||area.value!==text||requested<0||requested>=pages)return;
@@ -1088,7 +1088,7 @@ function renderInkWordReview(container,area,lines,rules,onEdit){
    position.textContent=(start+1)+'–'+end+' из '+issues.length;
    for(const issue of issues.slice(start,end)){
     const row=el('div');row.append(el('p',(lines.length===1?'Распознанный блок':'Строка '+(issue.line+1))+': '+issue.kinds.map(k=>labels[k]).join(', '),'muted'),el('p',issue.alternative),btn(lines.length===1?'Выбрать вариант блока':'Выбрать вариант строки',()=>{
-     if(container.inkReviewSession!==session||area.value!==text||issueRevision!==currentRevision||!warning.open)return;
+     if(!canAct()||container.inkReviewSession!==session||area.value!==text||issueRevision!==currentRevision||!warning.open)return;
      if(!applyReviewedLine(area,lines,issue.line,issue.alternative))return;
      issueRevision++;
      const line=lines[issue.line],index=line.candidates.indexOf(issue.alternative);
@@ -1107,7 +1107,7 @@ function renderInkWordReview(container,area,lines,rules,onEdit){
  const nav=el('div',undefined,'bar ink-review-pages'),position=el('span','','muted');
  const pageSize=REVIEW_VISIBLE_LIMIT,pageCount=Math.ceil(marks.length/pageSize);
  let page=0,revision=0;
- const previous=btn('Предыдущие слова',()=>renderPage(page-1)),next=btn('Следующие слова',()=>renderPage(page+1));
+ const previous=btn('Предыдущие слова',()=>{if(canAct())renderPage(page-1)}),next=btn('Следующие слова',()=>{if(canAct())renderPage(page+1)});
  position.setAttribute('aria-live','polite');nav.append(previous,position,next);
  function renderPage(requested){
   if(container.inkReviewSession!==session||area.value!==text||requested<0||requested>=pageCount)return;
@@ -1130,17 +1130,17 @@ function renderInkWordReview(container,area,lines,rules,onEdit){
    word.type='button';word.title=mark.kind==='spelling'?'Возможная орфографическая ошибка':'Неоднозначное распознавание';
    word.setAttribute('aria-pressed','false');word.setAttribute('aria-label',mark.word+' — '+word.title);
    word.onclick=()=>{
-    if(container.inkReviewSession!==session||area.value!==text||revision!==currentRevision)return;
+    if(!canAct()||container.inkReviewSession!==session||area.value!==text||revision!==currentRevision)return;
     if(selectedWord)selectedWord.setAttribute('aria-pressed','false');selectedWord=word;word.setAttribute('aria-pressed','true');
     const selectedRevision=++selectionRevision;
     choice.replaceChildren(el('span',word.title+'. Заменить «'+mark.word+'» на:'));
     for(const option of mark.options)choice.append(btn(option,()=>{
-     if(container.inkReviewSession!==session||area.value!==text||revision!==currentRevision||selectionRevision!==selectedRevision)return;
+     if(!canAct()||container.inkReviewSession!==session||area.value!==text||revision!==currentRevision||selectionRevision!==selectedRevision)return;
      selectionRevision++;word.setAttribute('aria-pressed','false');selectedWord=null;
      area.value=text.slice(0,mark.start)+option+text.slice(mark.end);
      area.focus();area.setSelectionRange(mark.start,mark.start+option.length);onEdit();
     }));
-    choice.append(btn('Оставить как есть',()=>{if(container.inkReviewSession!==session||area.value!==text||revision!==currentRevision||selectionRevision!==selectedRevision)return;selectionRevision++;word.setAttribute('aria-pressed','false');selectedWord=null;choice.replaceChildren();area.focus();area.setSelectionRange(mark.start,mark.end)}));
+    choice.append(btn('Оставить как есть',()=>{if(!canAct()||container.inkReviewSession!==session||area.value!==text||revision!==currentRevision||selectionRevision!==selectedRevision)return;selectionRevision++;word.setAttribute('aria-pressed','false');selectedWord=null;choice.replaceChildren();area.focus();area.setSelectionRange(mark.start,mark.end)}));
    };
    if(!firstWord)firstWord=word;preview.append(word);cursor=mark.end;
   }
@@ -2229,6 +2229,7 @@ function suggestTypesetPage(){
   if(current()!==n||curPage()!==p){status('Вернитесь к исходной странице.');return}
   if($('modal').open){$('modal').addEventListener('close',()=>show(results),{once:true});return}
   const div=el('div'),fields=[],hint=el('p','','muted');
+  const active=()=>$('modal').open&&div.isConnected;
   div.append(el('p','Найдено возможных текстовых строк: '+proposal.lines.length+'. Не выбрано автоматически: '+proposal.skipped+'. Это геометрические подсказки, а не определение текста. Сверьте каждую строку.','muted'));
   for(const [i,entry] of proposal.lines.entries()){
    const line=results[i]||entry.line,card=el('section',undefined,'reviewcard'),check=el('input'),label=el('label',undefined,'review-check'),area=el('textarea');
@@ -2236,9 +2237,9 @@ function suggestTypesetPage(){
    area.value=line.candidates?.[0]||'';area.lang=lang;area.spellcheck=true;area.maxLength=4000;area.rows=2;area.setAttribute('aria-label','Печатный текст строки '+(i+1));
    const original=reviewOriginalLine(entry.line,i+1);card.append(label,original,area);
    if(line.candidates?.length>1){const select=el('select');select.setAttribute('aria-label','Другой вариант распознавания строки');select.append(new Option('Другой вариант…',''));for(const [j,c] of line.candidates.slice(0,10).entries())select.append(new Option(inkCandidateEvidenceLabel(c,line.consensus,j),String(j)));select.onchange=()=>{if(select.value==='')return;if(area.value!==(line.candidates[line.choice||0]||'')&&!confirm('Заменить ручную правку этой строки?')){select.value='';return}line.choice=Number(select.value);area.value=line.candidates[line.choice];if(review.open)refresh()};card.append(select)}
-   const review=el('details',undefined,'reviewcard'),suggestions=el('div');review.append(el('summary','Исправления слов и смысловые расхождения'),suggestions);const refresh=()=>renderInkWordReview(suggestions,area,[line],rules,refresh);review.ontoggle=()=>{if(review.open)refresh();else{suggestions.inkReviewSession=null;suggestions.replaceChildren()}};area.oninput=()=>{if(review.open)refresh()};card.append(review);
+   const review=el('details',undefined,'reviewcard'),suggestions=el('div');review.append(el('summary','Исправления слов и смысловые расхождения'),suggestions);const canAct=()=>active()&&review.open;const refresh=()=>{if(canAct())renderInkWordReview(suggestions,area,[line],rules,refresh,canAct)};const dispose=()=>{suggestions.inkReviewSession=null;suggestions.replaceChildren()};review.ontoggle=()=>{if(canAct())refresh();else dispose()};area.oninput=()=>{if(canAct())refresh();else dispose()};card.append(review);
    if(line.error)card.append(el('p',line.error,'muted'));
-   fields.push({entry,check,area});div.append(card)
+   fields.push({entry,check,area,dispose});div.append(card)
   }
   div.append(hint);
   ask('Печатный вид · проверить строки',div,()=>{
@@ -2249,7 +2250,7 @@ function suggestTypesetPage(){
    if(!next){hint.textContent='Проверьте пустые строки, изменённые штрихи и ограничения размера. Ничего не сохранено.';return false}
    pushHistory(snapshot(p));p.typesetBlocks=next.map(b=>b.id?b:{...b,id:uid()});changed();status('Печатных строк сохранено: '+chosen.length+'. Откройте «Читать».');return true
   },'Применить выбранные');
-  $('modal').addEventListener('close',()=>{for(const d of div.querySelectorAll('details[data-ink-original][open]'))d.open=false},{once:true})
+  $('modal').addEventListener('close',()=>{for(const f of fields)f.dispose();for(const d of div.querySelectorAll('details[data-ink-original][open]'))d.open=false},{once:true})
  };
  if(!native()){show([]);return}
  // Consecutive compatible rows share context; skipped rows break the group.
@@ -2269,14 +2270,15 @@ function selectedTypeset(){
  const show=lines=>{
   if(current()!==n||curPage()!==p){status('Откройте исходную страницу и повторите.');return}if($('modal').open){$('modal').addEventListener('close',()=>show(lines),{once:true});status('Закройте текущее окно для проверки фрагмента.');return}
   const div=el('div'),area=el('textarea');area.value=lines.map(l=>l.candidates?.[0]||'[не распознано]').join('\n');area.lang=lang;area.spellcheck=true;area.maxLength=4000;area.placeholder='Введите печатный текст';area.setAttribute('aria-label','Печатный текст выбранного фрагмента');
-  const suggestions=el('div'),hint=el('p','','review-save-error');hint.hidden=true;hint.setAttribute('role','alert');const fail=msg=>{hint.textContent=msg;hint.hidden=false;return false};const refresh=()=>renderInkWordReview(suggestions,area,lines,rules,refresh);area.oninput=()=>{hint.hidden=true;refresh()};
+  const suggestions=el('div'),hint=el('p','','review-save-error');hint.hidden=true;hint.setAttribute('role','alert');const fail=msg=>{hint.textContent=msg;hint.hidden=false;return false};const canAct=()=>$('modal').open&&div.isConnected;const refresh=()=>renderInkWordReview(suggestions,area,lines,rules,refresh,canAct);area.oninput=()=>{if(!canAct())return;hint.hidden=true;refresh()};
   div.append(el('p','Проверьте текст. Только выделенные штрихи заменяются в печатном просмотре; оригинал, рисунки и таблицы остаются.','muted'),hint,area,suggestions);
-  for(const [i,line] of lines.entries())div.append(reviewOriginalLine(line,i+1));if(!lines.length)div.append(reviewOriginalLine({strokes:selected},1));else refresh();
+  for(const [i,line] of lines.entries())div.append(reviewOriginalLine(line,i+1));if(!lines.length)div.append(reviewOriginalLine({strokes:selected},1));
   ask('Печатный фрагмент',div,()=>{
    if(current()!==n||curPage()!==p||area.value.includes('[не распознано]'))return fail('Исправьте пропуски или повторите выделение.');
    const next=typesetAdd(p,sources,area.value);if(!next)return fail('Фрагмент пуст, изменён, пересекается с другим или слишком велик.');
    pushHistory(snapshot(p));p.typesetBlocks=next.map(b=>b.id?b:{...b,id:uid()});changed();status('Печатный фрагмент сохранён. Откройте «Читать».');return true
   },'Сохранить');
+  if(lines.length)refresh();$('modal').addEventListener('close',()=>{suggestions.inkReviewSession=null;suggestions.replaceChildren()},{once:true});
  };
  if(!native()){show([]);return}
  const mode='careful',lines=segmentInk(selected,mode,pageSize(p).w);
