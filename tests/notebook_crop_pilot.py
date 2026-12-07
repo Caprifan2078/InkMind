@@ -94,20 +94,23 @@ def masked_crop(rgb, seg, masked):
     white.paste(crop,mask=mask)
     return white
 
-def validation_mask_pilot(data,det,rec,medium=None):
+def validation_mask_pilot(data,det,rec,medium=None,split='validation'):
     import numpy as np
     from PIL import Image
     from run_hwr200_page_benchmark import build_ocr,normalize,edit_distance,sha256,DET_SHA256,REC_SHA256
     if sha256(det)!=DET_SHA256 or sha256(rec)!=REC_SHA256:raise ValueError('Model checksum mismatch')
+    if split not in ('validation','test') or (split=='test' and medium is None):raise ValueError('Unsupported experiment split')
+    if medium is not None and sha256(medium)!=MEDIUM_SHA256:raise ValueError('Medium checksum mismatch')
     selected=select(data);ocr=build_ocr(det,rec)
     models={'bbox':ocr,'mask':ocr} if medium is None else {'tiny':ocr,'medium':build_ocr(det,medium)}
     profiles=tuple(models)
     Image.MAX_IMAGE_PIXELS=30000000
     totals={k:collections.Counter() for k in profiles};times={k:[] for k in totals};paired=collections.Counter()
-    unique_refs=set();page_count=0;sample_index=0
+    unique_refs=set();page_count=0;sample_index=0;page_deltas=[]
     with RangeZip(http_fetch) as source,zipfile.ZipFile(source) as archive:
         entries=archive.infolist()
         for meta,rows in selected:
+            page_before={k:totals[k]['character_errors'] for k in profiles}
             raw=archive.read(member_for(meta['file_name'],entries))
             with Image.open(io.BytesIO(raw)) as im:
                 if im.size!=(meta['width'],meta['height']) or im.width*im.height>30000000:raise ValueError('Image dimensions mismatch or limit exceeded')
@@ -131,6 +134,7 @@ def validation_mask_pilot(data,det,rec,medium=None):
                         before,after=scores[profiles[0]][i],scores[profiles[1]][i]
                         paired[k+'_improved' if after<before else k+'_regressed' if after>before else k+'_unchanged']+=1
                     sample_index+=1
+            page_deltas.append((totals[profiles[1]]['character_errors']-page_before[profiles[1]])-(totals[profiles[0]]['character_errors']-page_before[profiles[0]]))
             page_count+=1
         transfer=dict(transferred_bytes=source.used,range_requests=source.requests)
     report={}
@@ -138,32 +142,24 @@ def validation_mask_pilot(data,det,rec,medium=None):
         if not c['samples'] or c['inference_errors']==c['samples']:raise ValueError('No valid recognition evidence')
         ordered=sorted(times[k])
         report[k]=dict(c,cer=c['character_errors']/c['reference_characters'],wer=c['word_errors']/c['reference_words'],exact_fraction=c['exact']/c['samples'],latency_p50_ms=statistics.median(ordered),latency_p95_ms=ordered[math.ceil(.95*len(ordered))-1])
-    return dict(pages=page_count,samples=sample_index,unique_normalized_references=len(unique_refs),profiles=report,paired=dict(paired),**transfer,scope='Validation-only fixed crop experiment, category 0, same labels and boxes, counterbalanced order. No automatic promotion, independent author or training-overlap claim.', experiment='mask' if medium is None else 'tiny_vs_medium')
+    return dict(pages=page_count,samples=sample_index,unique_normalized_references=len(unique_refs),profiles=report,paired=dict(paired),**transfer,page_pairing=dict(improved=sum(d<0 for d in page_deltas),regressed=sum(d>0 for d in page_deltas),unchanged=sum(d==0 for d in page_deltas)),split=split,scope='Fixed category 0 crops, same labels and boxes, counterbalanced order. Test Tiny baseline previously observed; no blind or independent author claim. No automatic promotion.', experiment='mask' if medium is None else 'tiny_vs_medium')
+
+MEDIUM_REVISION='4f35024ef590b24c12101abfa5184c7fbb5f7299'
+MEDIUM_SHA256='997e543cc73c2f99935fce99a79a74a5165602c816e15cf2b3e923e5a3420ac0'
+MEDIUM_SIZE=62764959
 
 def fetch_medium(path):
-    """Resolve publisher revision once; validate advertised LFS checksum and size."""
+    """Fetch exactly the artifact measured in the validation comparison."""
     import urllib.request
     repo='metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx'
-    def read_url(url,limit):
-        with urllib.request.urlopen(url,timeout=60) as response:
-            if not response.geturl().startswith('https://'):raise ValueError('Unsafe redirect')
-            blob=response.read(limit+1)
-        if len(blob)>limit:raise ValueError('Download limit exceeded')
-        return blob
-    meta=json.loads(read_url('https://huggingface.co/api/models/'+repo+'?blobs=true',1000000))
-    rev=meta.get('sha','')
-    if not re.fullmatch(r'[0-9a-f]{40}',rev) or meta.get('cardData',{}).get('license')!='apache-2.0':
-        raise ValueError('Unverified revision or license')
-    files=[f for f in meta.get('siblings',[]) if f.get('rfilename')=='inference.onnx']
-    if len(files)!=1:raise ValueError('Model file unavailable')
-    info=files[0].get('lfs') or {}
-    checksum=info.get('sha256','');size=info.get('size')
-    if not re.fullmatch(r'[0-9a-f]{64}',checksum) or type(size) is not int or not 0<size<=100000000:
-        raise ValueError('Missing checksum or invalid model size')
-    raw=read_url('https://huggingface.co/'+repo+'/resolve/'+rev+'/inference.onnx',size)
-    if len(raw)!=size or hashlib.sha256(raw).hexdigest()!=checksum:raise ValueError('Model integrity mismatch')
+    url='https://huggingface.co/'+repo+'/resolve/'+MEDIUM_REVISION+'/inference.onnx'
+    with urllib.request.urlopen(url,timeout=90) as response:
+        if not response.geturl().startswith('https://'):raise ValueError('Unsafe redirect')
+        raw=response.read(MEDIUM_SIZE+1)
+    if len(raw)!=MEDIUM_SIZE or hashlib.sha256(raw).hexdigest()!=MEDIUM_SHA256:
+        raise ValueError('Pinned Medium model integrity mismatch')
     path.write_bytes(raw)
-    return dict(repository=repo,revision=rev,sha256=checksum,bytes=size,license='Apache-2.0')
+    return dict(repository=repo,revision=MEDIUM_REVISION,sha256=MEDIUM_SHA256,bytes=MEDIUM_SIZE,license='Apache-2.0 (publisher metadata verified in validation run)')
 
 def selftest():
     assert crop_box([1,1,9,1,9,9,1,9],10,10)==(0,0,10,10)
@@ -196,6 +192,7 @@ if __name__=='__main__':
     p.add_argument('--selftest',action='store_true')
     p.add_argument('--mask-validation',action='store_true')
     p.add_argument('--compare-medium',type=Path)
+    p.add_argument('--test-comparison',action='store_true')
     p.add_argument('--annotations',type=Path);p.add_argument('--det',type=Path);p.add_argument('--rec',type=Path);p.add_argument('--output',type=Path)
     a=p.parse_args()
     if a.selftest:selftest()
@@ -204,7 +201,8 @@ if __name__=='__main__':
         if a.compare_medium:
             from probe_school_notebooks import VAL_SHA256
             evidence=fetch_medium(a.compare_medium)
-            report=validation_mask_pilot(read_pinned(a.annotations,VAL_SHA256),a.det,a.rec,a.compare_medium)
+            data=read_pinned(a.annotations,SHA256,SIZE) if a.test_comparison else read_pinned(a.annotations,VAL_SHA256)
+            report=validation_mask_pilot(data,a.det,a.rec,a.compare_medium,split='test' if a.test_comparison else 'validation')
             report['medium_model']=evidence
         elif a.mask_validation:
             from probe_school_notebooks import VAL_SHA256
