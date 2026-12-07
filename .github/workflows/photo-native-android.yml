@@ -6,6 +6,7 @@ on:
       - 'app/src/androidTest/java/org/inkmind/app/PhotoLineAndroidTest.java'
       - 'tests/PhotoNativeCoreSelfTest.java'
       - 'tests/prepare_photo_android_crops.py'
+      - 'tests/run_photo_native_emulator.sh'
       - '.github/workflows/photo-native-android.yml'
       - 'app/build.gradle'
   workflow_dispatch:
@@ -45,7 +46,7 @@ jobs:
           curl -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 15000000 'https://huggingface.co/datasets/ai-forever/school_notebooks_RU/resolve/a10cd26104f054dc116a9dbc4a29c34b494eb9ae/annotations_val.json' -o "$RUNNER_TEMP/annotations.json"
           python tests/prepare_photo_android_crops.py --annotations "$RUNNER_TEMP/annotations.json" --model "$RUNNER_TEMP/medium.onnx" --output "$RUNNER_TEMP/photo-crops"
       - name: Build experimental APK and instrumentation
-        run: gradle :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --no-daemon
+        run: gradle :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug -PphotoIsolated=true --no-daemon
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -62,7 +63,7 @@ jobs:
           script: bash tests/run_photo_native_emulator.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: InkMind-photo-native-experimental
+          name: InkMind-Photo-Lab-isolated
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
