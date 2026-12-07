@@ -62,18 +62,18 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(),"InkNative");
         web.setWebViewClient(new WebViewClient(){
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
-                if(HOME.equals(r.getUrl().toString()))try{return new WebResourceResponse("text/html","UTF-8",getAssets().open("index.html"));}catch(IOException e){return null;}
+                if(HOME.equals(r.getUrl().toString()))try{return new WebResourceResponse("text/html","UTF-8",getAssets().open("index.html"));}catch(IOException e){return new WebResourceResponse("text/plain","UTF-8",404,"Not Found",java.util.Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
                 return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !HOME.equals(r.getUrl().toString());}
         });
         web.setWebChromeClient(new WebChromeClient(){
             @Override public boolean onShowFileChooser(WebView w,ValueCallback<Uri[]> cb,FileChooserParams p){
-                if(chooser!=null)chooser.onReceiveValue(null); chooser=cb;
+                if(chooser!=null){cb.onReceiveValue(null);return true;} chooser=cb;
                 try{startActivityForResult(p.createIntent(),101);}catch(Exception e){chooser.onReceiveValue(null);chooser=null;}return true;
             }
             @Override public void onPermissionRequest(PermissionRequest r){runOnUiThread(()->{
-                if(!"inkmind.local".equals(r.getOrigin().getHost())){r.deny();return;}
+                if(isFinishing()||isDestroyed()||r.getOrigin()==null||!WebOriginPolicy.microphoneOrigin(r.getOrigin().toString())){r.deny();return;}
                 boolean audio=false;for(String x:r.getResources())if(PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(x))audio=true;
                 if(!audio){r.deny();return;}if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)r.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
                 else{if(pendingMic!=null)pendingMic.deny();pendingMic=r;requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},103);}
@@ -384,7 +384,15 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int r,int c,Intent d) {
         super.onActivityResult(r,c,d);
-        if(r==101&&chooser!=null){chooser.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(c,d));chooser=null;}
+        if(r==101&&chooser!=null){
+            ValueCallback<Uri[]> callback=chooser;chooser=null;
+            Uri[] uris=null;
+            try{
+                uris=WebChromeClient.FileChooserParams.parseResult(c,d);
+                if(uris!=null)for(Uri uri:uris)if(uri==null||!WebOriginPolicy.selectedContent(uri.getScheme(),uri.getAuthority())){uris=null;break;}
+            }catch(RuntimeException e){uris=null;}
+            callback.onReceiveValue(uris);
+        }
         if(r==102)finishExport(c,d);
     }
     @Override protected void onPause(){if(web!=null)web.evaluateJavascript("window.inkJournalLock && window.inkJournalLock(); window.inkFlush && window.inkFlush()",null);super.onPause();}
