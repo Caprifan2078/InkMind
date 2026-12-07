@@ -123,6 +123,12 @@ def main(output):
                 page.screenshot(path=str(output/f'{name}.png'))
                 page.locator('#cancelModal').click()
                 checks.append(name+' actual modal viewport')
+            # Independent synthetic database: never inject faults into a user's real library.
+            storage=page.evaluate((ROOT/'tests/storage_faults_browser.js').read_text(encoding='utf-8'))
+            (output/'storage-faults.json').write_text(json.dumps(storage,ensure_ascii=False,indent=2),encoding='utf-8')
+            assert not storage['failures'],storage
+            assert len(storage['checks'])==11,storage
+            print('PASS: 11 real IndexedDB fault and recovery scenarios (separate synthetic database)')
             assert not errors,errors
             assert not external,external
             checks.append('no JS exceptions or external network requests')

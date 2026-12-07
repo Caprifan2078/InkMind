@@ -265,12 +265,14 @@ const LectureStorage = (() => {
     }
     function accept(p){committed=p.next;token=p.manifest.token;metadata=p.meta;}
     function restore(data,stored,assetsByNote=new Map()){
-      committed=new Map(data.notes.map(note=>[note.id,{note,version:versions.get(note)||0,assets:assetsByNote.get(note.id)||new Map(),legacy:stored.format!==3}]));token=stored.token;metadata=JSON.stringify(stored.data);
+      const nextMetadata=JSON.stringify(stored.data);
+      const nextCommitted=new Map(data.notes.map(note=>[note.id,{note,version:versions.get(note)||0,assets:assetsByNote.get(note.id)||new Map(),legacy:stored.format!==3}]));
+      committed=nextCommitted;token=stored.token;metadata=nextMetadata;
     }
     function read(database){return new Promise((resolve,reject)=>{
       const tx=database.transaction('library'),store=tx.objectStore('library'),assetsByNote=new Map();let result,stored,failure;
       const abort=e=>{failure=e;tx.abort();};
-      tx.oncomplete=()=>{if(failure){reject(failure);return;}if(stored)restore(result,stored,assetsByNote);resolve(result);};
+      tx.oncomplete=()=>{if(failure){reject(failure);return;}try{if(stored)restore(result,stored,assetsByNote);resolve(result);}catch(e){reject(e);}};
       tx.onabort=tx.onerror=()=>reject(failure||tx.error||Error('Ошибка чтения библиотеки'));
       const req=store.get(manifestKey);req.onsuccess=()=>{
         stored=req.result;if(stored===undefined){const legacy=store.get('state');legacy.onsuccess=()=>{result=legacy.result;};return;}

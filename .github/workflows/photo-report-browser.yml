@@ -4,6 +4,7 @@ on:
     paths:
       - 'app/src/main/assets/index.html'
       - 'tests/photo_report_browser_e2e.py'
+      - 'tests/storage_faults_browser.js'
       - '.github/workflows/photo-report-browser.yml'
   workflow_dispatch:
 permissions:
