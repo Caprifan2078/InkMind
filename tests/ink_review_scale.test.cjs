@@ -138,3 +138,6 @@ function run(source){
  return checks;
 }
 console.log('PASS: '+run(fs.readFileSync('app/src/main/assets/index.html','utf8'))+' review scale and structure checks');
+
+// The Android APK workflow already runs this entry point.
+require('./photo_report_import.test.cjs');
