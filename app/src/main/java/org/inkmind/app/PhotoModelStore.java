@@ -30,7 +30,7 @@ public final class PhotoModelStore {
             int n;
             while ((n = in.read(buffer)) != -1) {
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
-                if (n == 0) continue;
+                if (n == 0) throw new IOException("Empty stream read");
                 received += n;
                 if (received > size) return false;
                 hash.update(buffer, 0, n);
@@ -40,8 +40,13 @@ public final class PhotoModelStore {
         return received == size && expected.equals(hex(hash.digest()));
     }
     public static void install(InputStream in, File destination, long size, String expected) throws IOException {
+        install(in,destination,size,expected,null,null);
+    }
+    public static void install(InputStream in, File destination, long size, String expected,
+                               PhotoOcrCancellation cancellation, java.util.function.LongConsumer progress) throws IOException {
         if (in == null || size <= 0 || size > 100_000_000L || expected == null || !expected.matches("[0-9a-f]{64}"))
             throw new IllegalArgumentException("Invalid model specification");
+        if (Thread.currentThread().isInterrupted() || (cancellation!=null&&cancellation.isCancelled())) throw new InterruptedIOException();
         if (Files.isSymbolicLink(destination.toPath())) throw new IOException("Unexpected model path");
         File temp = File.createTempFile("photo-model-", ".part", destination.getParentFile());
         try {
@@ -56,12 +61,14 @@ public final class PhotoModelStore {
                     received += n;
                     if (received > size) throw new IOException("Model exceeds expected size");
                     hash.update(buffer, 0, n); out.write(buffer, 0, n);
+                    if(progress!=null)progress.accept(received);
+                    if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
                 }
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
                 if (received != size || !expected.equals(hex(hash.digest()))) throw new IOException("Model size or SHA-256 mismatch");
                 out.getFD().sync();
             }
-            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+            if (Thread.currentThread().isInterrupted() || (cancellation!=null&&!cancellation.beginCommit())) throw new InterruptedIOException();
             Files.move(temp.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally { Files.deleteIfExists(temp.toPath()); }
     }

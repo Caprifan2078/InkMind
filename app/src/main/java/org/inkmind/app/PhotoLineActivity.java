@@ -68,7 +68,8 @@ public final class PhotoLineActivity extends Activity {
         status=new TextView(this);status.setTextSize(15);status.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);layout.addView(status);
         cancelButton=button(layout,"Остановить распознавание",()->{
             if(activeCancel!=null&&busy&&!activeCancel.isCancelled()){
-                activeCancel.cancel();cancelButton.setEnabled(false);message("Остановка… Дождитесь завершения текущей операции.");
+                boolean stopped=activeCancel.cancel();cancelButton.setEnabled(false);
+                message(stopped?"Остановка… Дождитесь завершения текущей операции.":"Атомарное сохранение модели уже началось. Дождитесь завершения.");
             }
         });cancelButton.setVisibility(android.view.View.GONE);
         result=new EditText(this);result.setMinLines(4);result.setGravity(android.view.Gravity.TOP);result.setHint("Проверьте распознанный текст");result.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);result.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(200000)});layout.addView(result,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -138,7 +139,8 @@ public final class PhotoLineActivity extends Activity {
     }
     private void startWork(int request,List<Uri> uris){
         if(busy||closed)return;
-        final PhotoOcrCancellation cancellation=request==PICK_LINE?new PhotoOcrCancellation():null;
+        final PhotoOcrCancellation cancellation=new PhotoOcrCancellation();
+        cancelButton.setText(request==PICK_MODEL?"Отменить импорт модели":"Остановить распознавание");
         activeCancel=cancellation;
         controls(true);message(request==PICK_MODEL?"Проверка и импорт модели…":"Проверка модели и распознавание 0 / "+uris.size()+"…");
         worker.execute(()->{
@@ -151,7 +153,14 @@ public final class PhotoLineActivity extends Activity {
                 cleanupAbandoned();
                 if(request==PICK_MODEL){
                     try(InputStream in=getContentResolver().openInputStream(uris.get(0))){
-                        PhotoModelStore.install(in,modelFile(),PhotoModelStore.MEDIUM_SIZE,PhotoModelStore.MEDIUM_SHA);
+                        final int[] last={-5};
+                        PhotoModelStore.install(in,modelFile(),PhotoModelStore.MEDIUM_SIZE,PhotoModelStore.MEDIUM_SHA,cancellation,bytes->{
+                            int percent=(int)(100L*bytes/PhotoModelStore.MEDIUM_SIZE);
+                            if(percent<100&&percent-last[0]<5)return;
+                            last[0]=percent;
+                            runOnUiThread(()->{if(!closed&&!isFinishing()&&busy&&activeCancel==cancellation&&!cancellation.isCancelled())
+                                message(percent==100?"100% · проверка и сохранение модели…":"Импорт модели: "+percent+"%");});
+                        });
                     }
                 }else{
                     List<String> lines=PhotoLineEngine.recognizeBatch(modelFile(),uris.size(),i->readImage(uris.get(i)),done->runOnUiThread(()->{
@@ -166,7 +175,7 @@ public final class PhotoLineActivity extends Activity {
             runOnUiThread(()->{
                 if(closed||isFinishing()||isDestroyed())return;
                 activeCancel=null;controls(false);
-                if(cancellation!=null&&cancellation.isCancelled()){message("Распознавание остановлено. Черновик не изменён.");return;}
+                if(cancellation!=null&&cancellation.isCancelled()){message(request==PICK_MODEL?"Импорт отменён. Предыдущая модель и черновик сохранены.":"Распознавание остановлено. Черновик не изменён.");return;}
                 if(problem!=null){message(problem);return;}
                 if(request==PICK_MODEL){message("Модель проверена и сохранена. Доступно офлайн.");return;}
                 if(value==null||value.trim().isEmpty()){message("Модель не вернула текст. Попробуйте другой фрагмент.");return;}
@@ -218,5 +227,5 @@ public final class PhotoLineActivity extends Activity {
         edit.apply();draftDirty=false;
     }
     @Override protected void onPause(){saveDraft();super.onPause();}
-    @Override protected void onDestroy(){saveDraft();closed=true;if(activeCancel!=null)activeCancel.cancel();worker.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){saveDraft();closed=true;if(activeCancel!=null){activeCancel.cancel();worker.shutdown();}else worker.shutdownNow();super.onDestroy();}
 }

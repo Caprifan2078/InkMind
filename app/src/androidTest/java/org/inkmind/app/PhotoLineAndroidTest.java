@@ -256,6 +256,32 @@ public class PhotoLineAndroidTest {
             context.getSharedPreferences(PhotoLineActivity.draftPreferencesName(context),Context.MODE_PRIVATE).edit().remove("photo-reviewed-draft-v1").commit();
         }
     }
+    @Test public void cancelledModelImportKeepsExistingModelAndDraft()throws Exception{
+        Instrumentation inst=InstrumentationRegistry.getInstrumentation();Context context=inst.getTargetContext();
+        File model=new File(context.getFilesDir(),"photo-medium-v1.onnx");
+        assertTrue(PhotoModelStore.valid(model,PhotoModelStore.MEDIUM_SIZE,PhotoModelStore.MEDIUM_SHA));
+        File dir=new File(context.getFilesDir(),"photo-smoke");
+        JSONArray rows=new JSONArray(new String(Files.readAllBytes(new File(dir,"manifest.json").toPath()),StandardCharsets.UTF_8));
+        Uri uri=mediaFixture(context,new File(dir,rows.getJSONObject(0).getString("file")));
+        Activity activity=null;
+        try{
+            activity=inst.startActivitySync(new Intent(context,PhotoLineActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            PhotoLineActivity screen=(PhotoLineActivity)activity;
+            inst.runOnMainSync(()->{
+                EditText editor=findEditor(screen.getWindow().getDecorView());editor.setText("Сохранить черновик");
+                screen.onActivityResult(401,Activity.RESULT_OK,new Intent().setData(uri));
+                Button cancel=findButton(screen.getWindow().getDecorView(),"Отменить импорт модели");
+                assertNotNull(cancel);assertTrue(cancel.isEnabled());assertTrue(cancel.performClick());
+                assertFalse(editor.isEnabled());
+            });
+            waitReady(inst,screen);
+            inst.runOnMainSync(()->assertEquals("Сохранить черновик",findEditor(screen.getWindow().getDecorView()).getText().toString()));
+            assertTrue(PhotoModelStore.valid(model,PhotoModelStore.MEDIUM_SIZE,PhotoModelStore.MEDIUM_SHA));
+        }finally{
+            if(activity!=null){Activity close=activity;inst.runOnMainSync(()->{EditText editor=findEditor(close.getWindow().getDecorView());if(editor!=null)editor.setText("");close.finish();});inst.waitForIdleSync();}
+            context.getContentResolver().delete(uri,null,null);
+        }
+    }
     @Test public void actualOfflineRecognitionAndNativeScreen()throws Exception{
         Instrumentation inst=InstrumentationRegistry.getInstrumentation();
         Context context=inst.getTargetContext();
