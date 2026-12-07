@@ -114,15 +114,17 @@ jobs:
           gradle-version: '8.9'
       - name: Assemble debug APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace
-      - name: Verify APK and certificate
+      - name: Verify isolated APK identity and certificate
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          BADGING=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK")
+          grep -Fq "package: name='org.inkmind.app.photoexperimental' " <<< "$BADGING"
           sha256sum "$APK" > app/build/outputs/apk/debug/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: InkMind-debug
+          name: InkMind-Photo-Lab-isolated-debug
           path: |
             app/build/outputs/apk/debug/*.apk
             app/build/outputs/apk/debug/SHA256SUMS.txt
