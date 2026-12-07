@@ -36,6 +36,7 @@ public final class PhotoModelStore {
                 hash.update(buffer, 0, n);
             }
         }
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
         return received == size && expected.equals(hex(hash.digest()));
     }
     public static void install(InputStream in, File destination, long size, String expected) throws IOException {
@@ -56,9 +57,11 @@ public final class PhotoModelStore {
                     if (received > size) throw new IOException("Model exceeds expected size");
                     hash.update(buffer, 0, n); out.write(buffer, 0, n);
                 }
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
                 if (received != size || !expected.equals(hex(hash.digest()))) throw new IOException("Model size or SHA-256 mismatch");
                 out.getFD().sync();
             }
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
             Files.move(temp.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally { Files.deleteIfExists(temp.toPath()); }
     }
