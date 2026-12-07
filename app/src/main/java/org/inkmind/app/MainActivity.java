@@ -89,6 +89,7 @@ public class MainActivity extends Activity {
         return DigitalInkRecognitionModel.builder(id).build();
     }
     private final class Bridge {
+        @JavascriptInterface public void openPhotoLine(){runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()&&!recognitionGate.isBusy()&&!exportBusy)startActivity(new Intent(MainActivity.this,PhotoLineActivity.class));});}
         // First recognition may require a language pack. Never upload ink.
         private void modelPrepared(String id, boolean ok, String error) {
             try {
