@@ -31,7 +31,8 @@ public final class PhotoLineActivity extends Activity {
     private final Handler draftHandler=new Handler(Looper.getMainLooper());
     private final Runnable draftSave=this::saveDraft;
     private boolean draftDirty;
-    private Button modelButton, photoButton, copyButton, deleteButton, linkButton, clearButton;
+    private Button modelButton, photoButton, copyButton, deleteButton, linkButton, clearButton, cancelButton;
+    private PhotoOcrCancellation activeCancel;
     private TextView status;
     private EditText result;
     private boolean busy, closed;
@@ -54,6 +55,11 @@ public final class PhotoLineActivity extends Activity {
         }).show());
         photoButton=button(layout,"Выбрать 1–8 изображений строк",()->pick(PICK_LINE,"image/*"));
         status=new TextView(this);status.setTextSize(15);status.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);layout.addView(status);
+        cancelButton=button(layout,"Остановить распознавание",()->{
+            if(activeCancel!=null&&busy&&!activeCancel.isCancelled()){
+                activeCancel.cancel();cancelButton.setEnabled(false);message("Остановка… Дождитесь завершения текущей операции.");
+            }
+        });cancelButton.setVisibility(android.view.View.GONE);
         result=new EditText(this);result.setMinLines(4);result.setGravity(android.view.Gravity.TOP);result.setHint("Проверьте распознанный текст");result.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);result.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(200000)});layout.addView(result,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
         // Do not put up to 200k characters in the Activity Binder state.
         result.setSaveEnabled(false);
@@ -76,7 +82,9 @@ public final class PhotoLineActivity extends Activity {
         Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setMinHeight(dp(48));b.setOnClickListener(v->action.run());layout.addView(b,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));return b;
     }
     private void controls(boolean value){
-        busy=value;modelButton.setEnabled(!value);deleteButton.setEnabled(!value&&modelFile().isFile());
+        busy=value;linkButton.setEnabled(!value);modelButton.setEnabled(!value);deleteButton.setEnabled(!value&&modelFile().isFile());
+        cancelButton.setVisibility(value&&activeCancel!=null?android.view.View.VISIBLE:android.view.View.GONE);
+        cancelButton.setEnabled(value&&activeCancel!=null&&!activeCancel.isCancelled());
         photoButton.setEnabled(!value&&modelFile().isFile());copyButton.setEnabled(!value);clearButton.setEnabled(!value);result.setEnabled(!value);
     }
     private void message(String text){status.setText(text);}
@@ -118,11 +126,15 @@ public final class PhotoLineActivity extends Activity {
     }
     private void startWork(int request,List<Uri> uris){
         if(busy||closed)return;
+        final PhotoOcrCancellation cancellation=request==PICK_LINE?new PhotoOcrCancellation():null;
+        activeCancel=cancellation;
         controls(true);message(request==PICK_MODEL?"Проверка и импорт модели…":"Проверка модели и распознавание 0 / "+uris.size()+"…");
         worker.execute(()->{
             String text=null,error=null;
+            if(cancellation!=null)cancellation.attach();
             boolean acquired=OPERATION.tryAcquire();
             try{
+                if(cancellation!=null&&cancellation.isCancelled())throw new InterruptedIOException();
                 if(!acquired)throw new IllegalStateException("OCR operation already active");
                 cleanupAbandoned();
                 if(request==PICK_MODEL){
@@ -131,17 +143,18 @@ public final class PhotoLineActivity extends Activity {
                     }
                 }else{
                     List<String> lines=PhotoLineEngine.recognizeBatch(modelFile(),uris.size(),i->readImage(uris.get(i)),done->runOnUiThread(()->{
-                        if(!closed&&!isFinishing()&&busy)message("Распознавание "+done+" / "+uris.size()+"…");
+                        if(!closed&&!isFinishing()&&busy&&!cancellation.isCancelled())message("Распознавание "+done+" / "+uris.size()+"…");
                     }));
                     text=String.join("\n",lines);
                 }
             }catch(OutOfMemoryError|LinkageError e){error="Недостаточно памяти или несовместимый движок. Попробуйте меньший фрагмент.";}
             catch(Exception e){error=!acquired?"Предыдущая операция ещё выполняется. Повторите позже.":request==PICK_MODEL?"Не удалось импортировать. Проверьте точную версию модели и свободное место.":"Не удалось распознать все строки. Черновик сохранён. Проверьте модель, размеры и ориентацию изображений.";}
-            finally{if(acquired)OPERATION.release();}
+            finally{try{if(cancellation!=null)cancellation.detach();}finally{if(acquired)OPERATION.release();}}
             String value=text,problem=error;
             runOnUiThread(()->{
                 if(closed||isFinishing()||isDestroyed())return;
-                controls(false);
+                activeCancel=null;controls(false);
+                if(cancellation!=null&&cancellation.isCancelled()){message("Распознавание остановлено. Черновик не изменён.");return;}
                 if(problem!=null){message(problem);return;}
                 if(request==PICK_MODEL){message("Модель проверена и сохранена. Доступно офлайн.");return;}
                 if(value==null||value.trim().isEmpty()){message("Модель не вернула текст. Попробуйте другой фрагмент.");return;}
@@ -193,5 +206,5 @@ public final class PhotoLineActivity extends Activity {
         edit.apply();draftDirty=false;
     }
     @Override protected void onPause(){saveDraft();super.onPause();}
-    @Override protected void onDestroy(){saveDraft();closed=true;worker.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){saveDraft();closed=true;if(activeCancel!=null)activeCancel.cancel();worker.shutdownNow();super.onDestroy();}
 }
