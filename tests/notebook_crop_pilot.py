@@ -150,18 +150,16 @@ MEDIUM_SIZE=62764959
 
 def fetch_medium(path):
     """Fetch exactly the artifact measured in the validation comparison."""
-    import urllib.request
+    from pinned_model_cache import fetch_pinned
     repo='metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx'
     url='https://huggingface.co/'+repo+'/resolve/'+MEDIUM_REVISION+'/inference.onnx'
-    with urllib.request.urlopen(url,timeout=90) as response:
-        if not response.geturl().startswith('https://'):raise ValueError('Unsafe redirect')
-        raw=response.read(MEDIUM_SIZE+1)
-    if len(raw)!=MEDIUM_SIZE or hashlib.sha256(raw).hexdigest()!=MEDIUM_SHA256:
-        raise ValueError('Pinned Medium model integrity mismatch')
-    path.write_bytes(raw)
-    return dict(repository=repo,revision=MEDIUM_REVISION,sha256=MEDIUM_SHA256,bytes=MEDIUM_SIZE,license='Apache-2.0 (publisher metadata verified in validation run)')
+    transport=fetch_pinned(path,url,MEDIUM_SIZE,MEDIUM_SHA256)
+    return dict(repository=repo,revision=MEDIUM_REVISION,sha256=MEDIUM_SHA256,bytes=MEDIUM_SIZE,license='Apache-2.0 (publisher metadata verified in validation run)',transport=transport)
+
 
 def selftest():
+    from pinned_model_cache import selftest as cache_selftest
+    cache_selftest()
     assert crop_box([1,1,9,1,9,9,1,9],10,10)==(0,0,10,10)
     assert crop_box([[4,4,8,4,8,8,4,8]],20,20)==(2,2,10,10)
     e=zipfile.ZipInfo('images/a.jpg');e.file_size=100
