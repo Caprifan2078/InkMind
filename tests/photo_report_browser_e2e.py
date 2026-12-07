@@ -2,6 +2,7 @@
 import argparse,json,threading,functools,http.server
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
+from journal_browser_e2e import run_journal
 
 ROOT=Path(__file__).resolve().parents[1]
 def main(output):
@@ -129,6 +130,10 @@ def main(output):
             assert not storage['failures'],storage
             assert len(storage['checks'])==11,storage
             print('PASS: 11 real IndexedDB fault and recovery scenarios (separate synthetic database)')
+            journal_checks=run_journal(page)
+            (output/'journal-checks.json').write_text(json.dumps({'checks':journal_checks,'count':len(journal_checks)},ensure_ascii=False,indent=2),encoding='utf-8')
+            assert len(journal_checks)==4,journal_checks
+            print('PASS: 4 real browser ordinary/private diary and password rotation scenarios')
             assert not errors,errors
             assert not external,external
             checks.append('no JS exceptions or external network requests')

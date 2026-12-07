@@ -3770,10 +3770,25 @@ const JournalCore = (() => {
     const sealed=await seal(old.entries,next.key,next.salt);
     return {record:sealed,key:next.key,salt:next.salt,entries:old.entries};
   }
+  async function readBackup(file){
+    const max=4*1024*1024;
+    if(!file||!Number.isSafeInteger(file.size)||file.size<0||file.size>max)throw Error('Архив слишком большой или некорректный');
+    const bytes=await file.arrayBuffer();
+    if(bytes.byteLength>max)throw Error('Архив слишком большой');
+    let decoded;try{decoded=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch{throw Error('Архив содержит повреждённый UTF-8');}
+    const record=JSON.parse(decoded);
+    // Escaped lone UTF-16 surrogates are valid JSON but not valid Unicode text.
+    if(record?.format==='inkmind-journal'&&Array.isArray(record.entries)){
+      for(const entry of record.entries)for(const value of [entry?.id,entry?.title,entry?.text]){
+        if(typeof value==='string'&&/[\uD800-\uDFFF]/u.test(value))throw Error('Архив содержит повреждённый текст');
+      }
+    }
+    return record;
+  }
   function ordinary(entries){validate(entries);return {format:'inkmind-journal',version:1,rev:b64(random(16)),entries};}
   function readOrdinary(record){if(record?.format!=='inkmind-journal'||record.version!==1||typeof record.rev!=='string')throw Error('Некорректный дневник');validate(record.entries);return record.entries;}
   function importPrivate(record){const {salt,iv,data}=envelope(record);return {format:'inkmind-private-journal',version:1,iterations:ITERATIONS,rev:b64(random(16)),salt:b64(salt),iv:b64(iv),data:b64(data)};}
-  return Object.freeze({create,seal,unlock,rotate,envelope,ordinary,readOrdinary,importPrivate,validate,LIMIT});
+  return Object.freeze({create,seal,unlock,rotate,envelope,ordinary,readOrdinary,importPrivate,validate,readBackup,LIMIT});
 })();
 // Independent records in the existing IndexedDB store: library exports never include them.
 const JournalUI = (() => {
@@ -3844,7 +3859,7 @@ const JournalUI = (() => {
   $('jMonth').onchange=()=>{listLimit=100;renderList();};$('jUnlock').onclick=auth;$('jClose').onclick=()=>navigate(()=>lock(false));d.addEventListener('cancel',e=>{e.preventDefault();navigate(()=>lock(false));});
   $('jBackup').onclick=()=>{if(dirty){message('Сначала сохраните запись.');return;}if(record)download(new Blob([JSON.stringify(record)],{type:'application/json'}),mode==='private'?'InkMind-Tainik.encrypted.json':'InkMind-Diary.json');};
   $('jRestore').onclick=$('jImportVault').onclick=()=>{$('jImport').click();};
-  $('jImport').onchange=async()=>{const f=$('jImport').files?.[0];$('jImport').value='';if(!f||!mode||!d.open||busy||!canLeave())return;const token=epoch,k=storeKey();if(f.size>4*1024*1024){message('Архив слишком большой');return;}working(true);try{let next=JSON.parse(await f.text());if(token!==epoch)return;if(mode==='private'){pendingImport=JournalCore.importPrivate(next);$('jConfirm').hidden=true;$('jUnlock').textContent='Проверить и восстановить';message('Введите пароль импортируемой копии. Текущий тайник не изменится до проверки.');return;}else next=JournalCore.ordinary(JournalCore.readOrdinary(next));if(token!==epoch)return;if(!confirm('Заменить текущий журнал этим архивом?'))return;await write(k,next,record?.rev??null);if(token!==epoch)return;const m=mode;lock();await open(m);}catch(e){if(token===epoch)message('Не удалось импортировать: '+e.message);}finally{if(token===epoch)working(false);}};
+  $('jImport').onchange=async()=>{const f=$('jImport').files?.[0];$('jImport').value='';if(!f||!mode||!d.open||busy||!canLeave())return;const token=epoch,k=storeKey();if(f.size>4*1024*1024){message('Архив слишком большой');return;}working(true);try{let next=await JournalCore.readBackup(f);if(token!==epoch)return;if(mode==='private'){pendingImport=JournalCore.importPrivate(next);$('jConfirm').hidden=true;$('jUnlock').textContent='Проверить и восстановить';message('Введите пароль импортируемой копии. Текущий тайник не изменится до проверки.');return;}else next=JournalCore.ordinary(JournalCore.readOrdinary(next));if(token!==epoch)return;if(!confirm('Заменить текущий журнал этим архивом?'))return;await write(k,next,record?.rev??null);if(token!==epoch)return;const m=mode;lock();await open(m);}catch(e){if(token===epoch)message('Не удалось импортировать: '+e.message);}finally{if(token===epoch)working(false);}};
   $('openDiary').onclick=()=>open('ordinary');$('openVault').onclick=()=>open('private');
   d.addEventListener('pointerdown',touch);d.addEventListener('keydown',e=>{touch();if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'&&!$('jEditor').hidden){e.preventDefault();if(!busy&&dirty)saveDraft();}});
   function background(){

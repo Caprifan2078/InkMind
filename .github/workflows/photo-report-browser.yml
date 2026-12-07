@@ -5,6 +5,7 @@ on:
       - 'app/src/main/assets/index.html'
       - 'tests/photo_report_browser_e2e.py'
       - 'tests/storage_faults_browser.js'
+      - 'tests/journal_browser_e2e.py'
       - '.github/workflows/photo-report-browser.yml'
   workflow_dispatch:
 permissions:
