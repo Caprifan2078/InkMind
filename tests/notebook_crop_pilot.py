@@ -144,6 +144,65 @@ def validation_mask_pilot(data,det,rec,medium=None,split='validation'):
         report[k]=dict(c,cer=c['character_errors']/c['reference_characters'],wer=c['word_errors']/c['reference_words'],exact_fraction=c['exact']/c['samples'],latency_p50_ms=statistics.median(ordered),latency_p95_ms=ordered[math.ceil(.95*len(ordered))-1])
     return dict(pages=page_count,samples=sample_index,unique_normalized_references=len(unique_refs),profiles=report,paired=dict(paired),**transfer,page_pairing=dict(improved=sum(d<0 for d in page_deltas),regressed=sum(d>0 for d in page_deltas),unchanged=sum(d==0 for d in page_deltas)),split=split,scope='Fixed category 0 crops, same labels and boxes, counterbalanced order. Test Tiny baseline previously observed; no blind or independent author claim. No automatic promotion.', experiment='mask' if medium is None else 'tiny_vs_medium')
 
+def contrast_validation(data,det,medium):
+    """Paired validation-only preprocessing experiment; no automatic model promotion."""
+    import numpy as np
+    from PIL import Image
+    from photo_contrast_profiles import variants
+    from run_hwr200_page_benchmark import build_ocr,normalize,edit_distance,sha256,DET_SHA256
+    if sha256(det)!=DET_SHA256 or sha256(medium)!=MEDIUM_SHA256:raise ValueError('Model checksum mismatch')
+    selected=select(data)
+    names=('raw','color_levels','gray_levels');ocr=build_ocr(det,medium)
+    totals={k:collections.Counter() for k in names};times={k:[] for k in names}
+    paired={k:collections.Counter() for k in names[1:]};page_pair={k:collections.Counter() for k in names[1:]}
+    transform_ms=[];changed=collections.Counter();sample=0
+    Image.MAX_IMAGE_PIXELS=30000000
+    with RangeZip(http_fetch) as source,zipfile.ZipFile(source) as archive:
+        entries=archive.infolist()
+        for meta,rows in selected:
+            before={k:totals[k]['character_errors'] for k in names}
+            raw=archive.read(member_for(meta['file_name'],entries))
+            with Image.open(io.BytesIO(raw)) as im:
+                if im.size!=(meta['width'],meta['height']) or im.width*im.height>30000000:raise ValueError('Image dimensions mismatch')
+                rgb=im.convert('RGB')
+                for _,ann,raw_ref in rows:
+                    ref=normalize(raw_ref)
+                    crop=np.asarray(masked_crop(rgb,ann['segmentation'],False),dtype=np.uint8)[:,:,::-1].copy()
+                    start=time.perf_counter();images=variants(crop);transform_ms.append((time.perf_counter()-start)*1000)
+                    for k in names[1:]:changed[k]+=int(not np.array_equal(images[k],crop))
+                    # Rotate inference order, use independent copies to protect the paired input.
+                    order=names[sample%3:]+names[:sample%3];scores={}
+                    for k in order:
+                        c=totals[k];start=time.perf_counter()
+                        try:
+                            result=ocr(images[k].copy(),use_det=False,use_cls=False,use_rec=True)
+                            pred=normalize(' '.join(getattr(result,'txts',None) or []))
+                        except Exception:
+                            pred='';c['inference_errors']+=1
+                        times[k].append((time.perf_counter()-start)*1000)
+                        ce=edit_distance(ref,pred);scores[k]=ce
+                        c['samples']+=1;c['exact']+=int(pred==ref);c['empty']+=int(not pred)
+                        c['character_errors']+=ce;c['reference_characters']+=len(ref)
+                        c['word_errors']+=edit_distance(ref.split(),pred.split());c['reference_words']+=len(ref.split())
+                    for k in names[1:]:
+                        paired[k]['improved' if scores[k]<scores['raw'] else 'regressed' if scores[k]>scores['raw'] else 'unchanged']+=1
+                    sample+=1
+            for k in names[1:]:
+                delta=(totals[k]['character_errors']-before[k])-(totals['raw']['character_errors']-before['raw'])
+                page_pair[k]['improved' if delta<0 else 'regressed' if delta>0 else 'unchanged']+=1
+        transfer=dict(transferred_bytes=source.used,range_requests=source.requests)
+    if sample!=240 or len(selected)!=12:raise ValueError('Expected fixed 240 validation crops')
+    report={}
+    for k,c in totals.items():
+        if c['samples']!=sample or c['inference_errors']==sample:raise ValueError('Incomplete evaluation')
+        report[k]=dict(c,cer=c['character_errors']/c['reference_characters'],wer=c['word_errors']/c['reference_words'],
+                       exact_fraction=c['exact']/sample,latency_p50_ms=statistics.median(times[k]),
+                       latency_p95_ms=sorted(times[k])[math.ceil(.95*sample)-1])
+    return dict(experiment='medium_contrast_validation',split='validation',pages=len(selected),samples=sample,profiles=report,
+                paired={k:dict(v) for k,v in paired.items()},page_pairing={k:dict(v) for k,v in page_pair.items()},
+                changed_crops=dict(changed),transform_p50_ms=statistics.median(transform_ms),**transfer,
+                scope='Exploratory validation crops; no test-set tuning, no independent author claim, no automatic promotion')
+
 MEDIUM_REVISION='4f35024ef590b24c12101abfa5184c7fbb5f7299'
 MEDIUM_SHA256='997e543cc73c2f99935fce99a79a74a5165602c816e15cf2b3e923e5a3420ac0'
 MEDIUM_SIZE=62764959
@@ -191,6 +250,7 @@ if __name__=='__main__':
     p.add_argument('--mask-validation',action='store_true')
     p.add_argument('--compare-medium',type=Path)
     p.add_argument('--test-comparison',action='store_true')
+    p.add_argument('--contrast-validation',action='store_true')
     p.add_argument('--annotations',type=Path);p.add_argument('--det',type=Path);p.add_argument('--rec',type=Path);p.add_argument('--output',type=Path)
     a=p.parse_args()
     if a.selftest:selftest()
@@ -199,8 +259,9 @@ if __name__=='__main__':
         if a.compare_medium:
             from probe_school_notebooks import VAL_SHA256
             evidence=fetch_medium(a.compare_medium)
+            if a.contrast_validation and a.test_comparison:p.error('Contrast experiment must stay on validation')
             data=read_pinned(a.annotations,SHA256,SIZE) if a.test_comparison else read_pinned(a.annotations,VAL_SHA256)
-            report=validation_mask_pilot(data,a.det,a.rec,a.compare_medium,split='test' if a.test_comparison else 'validation')
+            report=contrast_validation(data,a.det,a.compare_medium) if a.contrast_validation else validation_mask_pilot(data,a.det,a.rec,a.compare_medium,split='test' if a.test_comparison else 'validation')
             report['medium_model']=evidence
         elif a.mask_validation:
             from probe_school_notebooks import VAL_SHA256

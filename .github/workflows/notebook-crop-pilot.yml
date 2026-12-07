@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'tests/notebook_crop_pilot.py'
+      - 'tests/photo_contrast_profiles.py'
       - '.github/workflows/notebook-crop-pilot.yml'
   workflow_dispatch:
 permissions:
@@ -21,22 +22,24 @@ jobs:
       - name: Install research-only OCR runtime
         run: python -m pip install --disable-pip-version-check 'rapidocr==3.10.0' 'onnxruntime==1.22.1' 'opencv-python-headless==4.11.0.86' 'Pillow==11.3.0' 'numpy==1.26.4'
       - name: Validate selection and crop logic
-        run: python tests/notebook_crop_pilot.py --selftest
+        run: |
+          python tests/notebook_crop_pilot.py --selftest
+          python tests/photo_contrast_profiles.py
       - name: Fetch pinned annotations and models
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/notebook-pilot" notebook-crop-output
           cd "$RUNNER_TEMP/notebook-pilot"
-          curl -fsSL --max-time 120 --max-filesize 15000000 'https://huggingface.co/datasets/ai-forever/school_notebooks_RU/resolve/a10cd26104f054dc116a9dbc4a29c34b494eb9ae/annotations_test.json' -o test.json
+          curl -fsSL --max-time 120 --max-filesize 15000000 'https://huggingface.co/datasets/ai-forever/school_notebooks_RU/resolve/a10cd26104f054dc116a9dbc4a29c34b494eb9ae/annotations_val.json' -o val.json
           curl -fsSL --max-time 120 --max-filesize 5000000 'https://huggingface.co/metrika-labs/PP-OCRv6_tiny_rec_cyrillic_onnx/resolve/97605e1c5693397348c36071659e3ff30adb276f/inference.onnx' -o rec.onnx
           curl -fsSL --max-time 180 --max-filesize 50000000 'https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/det/PP-OCRv6_det_tiny.onnx' -o det.onnx
-      - name: Compare frozen Tiny and Medium on previously sampled test crops
+      - name: Compare frozen Medium preprocessing candidates on validation crops
         run: |
-          python tests/notebook_crop_pilot.py --test-comparison --compare-medium "$RUNNER_TEMP/notebook-pilot/medium.onnx" --annotations "$RUNNER_TEMP/notebook-pilot/test.json" --det "$RUNNER_TEMP/notebook-pilot/det.onnx" --rec "$RUNNER_TEMP/notebook-pilot/rec.onnx" --output notebook-crop-output/report.json
+          python tests/notebook_crop_pilot.py --contrast-validation --compare-medium "$RUNNER_TEMP/notebook-pilot/medium.onnx" --annotations "$RUNNER_TEMP/notebook-pilot/val.json" --det "$RUNNER_TEMP/notebook-pilot/det.onnx" --rec "$RUNNER_TEMP/notebook-pilot/rec.onnx" --output notebook-crop-output/report.json
       - uses: actions/upload-artifact@v4
         with:
-          name: notebook-crop-aggregate
+          name: notebook-contrast-validation-aggregate
           path: notebook-crop-output/report.json
           if-no-files-found: error
           retention-days: 7
