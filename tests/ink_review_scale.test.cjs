@@ -116,6 +116,25 @@ function run(source){
   eq(a.value,'brown fox');eq(edits,0);
   active=true;replace.onclick();eq(a.value,'black fox');eq(edits,1);
  }
+
+ const showSource=range('function showReview(done)','// Only the last 20 UTF-16 units');
+ for(let i=0;i<200;i++){
+  const modal={open:true,listener:null,addEventListener(event,fn){this.listener=fn}}, state={dictionary:''};
+  let renders=0,content=null,saves=0;
+  const make=(tag,text='',cls='')=>{const n=el(tag,text,cls);n.dataset={};n.style={};n.querySelectorAll=()=>[];return n};
+  const makeBtn=(name,fn)=>({...make('button',name),onclick:fn});
+  const refresh=(container,render)=>({refresh:render,defer:render,dispose:()=>{container.inkReviewSession=null}});
+  const render=(holder,area,lines,rules,onEdit,active)=>{renders++;eq(typeof active==='function'&&active(),true)};
+  const open=(title,div)=>{content=div;div.isConnected=true;modal.open=true};
+  const fn=Function('el','btn','document','$','status','ask','inkReviewRefresh','renderInkWordReview','reviewOriginalLine','personalInkReview','inkCandidateEvidenceLabel','Option','inkReviewNavigation','state','parseDictionary','learnedInkBatchPairs','confirm','markNoteChanged','save','performance',showSource+';return showReview')(
+    make,makeBtn,document,()=>modal,()=>{},open,refresh,render,()=>make('details'),()=>make('div'),c=>c,function(c,v){this.value=v},()=>make('div'),state,()=>[],()=>[['рама','мама']],()=>true,()=>{},()=>saves++,{now:()=>1});
+  fn({items:[{number:1,lines:[{candidates:['рама']}]}],total:1,started:0,lang:'ru'});
+  eq(renders,0);eq(content,null);
+  modal.open=false;modal.listener();eq(renders,1);eq(!!content,true);
+  const learn=content.children.find(x=>x.textContent==='Запомнить мои исправления');eq(!!learn,true);
+  modal.open=false;learn.onclick();eq(state.dictionary,'');eq(saves,0);
+  modal.listener();
+ }
  return checks;
 }
 console.log('PASS: '+run(fs.readFileSync('app/src/main/assets/index.html','utf8'))+' review scale and structure checks');
