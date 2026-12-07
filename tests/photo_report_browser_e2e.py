@@ -61,6 +61,19 @@ def main(output):
             page.locator('#cancelModal').click();expect(text).to_have_value('Исходный конспект\n\nПроверено вручную')
             checks.append('cancel does not change note')
             open_import();load(report);expect(area()).to_have_value('Привет мир')
+            expect(page.get_by_role('button',name='Исходный порядок',exact=True)).to_have_attribute('aria-pressed','true')
+            area().fill('Моя несохранённая правка')
+            expect(page.get_by_role('button',name='Исходный порядок',exact=True)).to_have_attribute('aria-pressed','false')
+            load({**report,'review_required':False})
+            expect(page.locator('#modalContent [role=status]')).to_contain_text('Предыдущий текст сохранён')
+            expect(area()).to_have_value('Моя несохранённая правка');expect(area()).to_be_enabled()
+            page.get_by_role('button',name='Другой порядок',exact=True).click()
+            expect(area()).to_have_value('мир Привет')
+            expect(page.get_by_role('button',name='Другой порядок',exact=True)).to_have_attribute('aria-pressed','true')
+            page.locator('#cancelModal').click()
+            checks.append('invalid replacement preserves manual text and variant state')
+
+            open_import();load(report);expect(area()).to_have_value('Привет мир')
             page.evaluate("curPage().text += '\\nПараллельная правка'; changed()")
             page.locator('#modalOk').click()
             expect(page.locator('#modalContent [role=status]')).to_contain_text('Текст страницы изменился')
@@ -90,6 +103,12 @@ def main(output):
                 modal=page.locator('#modal');bounds=modal.bounding_box()
                 assert bounds and bounds['x']>=-1 and bounds['x']+bounds['width']<=width+1,(name,bounds)
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
+                expect(page.get_by_role('button',name='Выбрать отчёт JSON',exact=True)).to_be_visible()
+                expect(page.locator('#modalContent input[type=file]')).to_be_hidden()
+                for selector in ('#modalOk','#cancelModal','.photo-report-dialog button'):
+                    for button in page.locator(selector).all():
+                        assert button.bounding_box()['height']>=44
+
                 page.screenshot(path=str(output/f'{name}.png'))
                 page.locator('#cancelModal').click()
                 checks.append(name+' actual modal viewport')
