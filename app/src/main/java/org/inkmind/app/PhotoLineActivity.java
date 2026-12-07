@@ -158,6 +158,7 @@ public final class PhotoLineActivity extends Activity {
                         if(out==null)throw new IOException("Missing output");
                         out.write(bytes);out.flush();
                     }
+                    try(InputStream in=getContentResolver().openInputStream(uri)){PhotoDraftBackup.verify(in,snapshot);}
                 }else{
                     try(InputStream in=getContentResolver().openInputStream(uri)){restored=PhotoDraftBackup.read(in);}
                 }
@@ -167,8 +168,8 @@ public final class PhotoLineActivity extends Activity {
             runOnUiThread(()->{
                 if(closed||isFinishing()||isDestroyed())return;
                 controls(false);
-                if(!ok){message(export?"Не удалось сохранить копию. Файл может быть неполным. Черновик сохранён.":"Не удалось прочитать TXT. Проверьте UTF-8 и размер. Черновик сохранён.");return;}
-                if(export){message("Копия TXT сохранена. Проверьте файл перед удалением приложения.");return;}
+                if(!ok){message(export?"Не удалось подтвердить копию. Файл может быть неполным или недоступным для чтения. Черновик сохранён.":"Не удалось прочитать TXT. Проверьте UTF-8 и размер. Черновик сохранён.");return;}
+                if(export){message("Копия TXT сохранена и прочитана обратно без изменений. Храните её отдельно от приложения.");return;}
                 if(!snapshot.equals(result.getText().toString())){message("Черновик изменился. Повторите восстановление.");return;}
                 result.setText(loaded);saveDraft();message("Черновик восстановлен. Конспекты не изменены.");
             });

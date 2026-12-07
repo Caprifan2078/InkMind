@@ -29,6 +29,10 @@ public final class PhotoDraftBackup {
         if(b.remaining()>MAX_BYTES)throw new IOException("Draft byte limit");
         byte[] bytes=new byte[b.remaining()];b.get(bytes);interrupted();return bytes;
     }
+    public static void verify(InputStream in,String expected)throws IOException{
+        validate(expected);
+        if(!expected.equals(read(in)))throw new IOException("Draft verification mismatch");
+    }
     public static String read(InputStream in)throws IOException{
         if(in==null)throw new IOException("Missing draft stream");
         interrupted();ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] buffer=new byte[8192];int n;

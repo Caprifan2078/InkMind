@@ -22,6 +22,9 @@ public final class PhotoDraftBackupTest {
         for(byte[] bad:new byte[][]{{(byte)0xc3,0x28},{(byte)0xed,(byte)0xa0,(byte)0x80},{(byte)0xff},new byte[800001],"x".repeat(200001).getBytes(StandardCharsets.UTF_8)})refuse(()->PhotoDraftBackup.read(new ByteArrayInputStream(bad)));
         refuse(()->PhotoDraftBackup.read(null));
         refuse(()->PhotoDraftBackup.read(new InputStream(){public int read(){return 0;}public int read(byte[] b){return 0;}}));
+        PhotoDraftBackup.verify(new ByteArrayInputStream(PhotoDraftBackup.encode("Текст 😀")),"Текст 😀");
+        refuse(()->PhotoDraftBackup.verify(new ByteArrayInputStream(PhotoDraftBackup.encode("Другое")),"Текст 😀"));
+        refuse(()->PhotoDraftBackup.verify(new ByteArrayInputStream(new byte[]{(byte)0xff}),"Текст 😀"));
         Thread.currentThread().interrupt();try{refuse(()->PhotoDraftBackup.encode("текст"));}finally{Thread.interrupted();}
         try{refuse(()->PhotoDraftBackup.read(new ByteArrayInputStream(new byte[]{65}){
             @Override public synchronized int read(byte[] b,int off,int len){int n=super.read(b,off,len);if(n==-1)Thread.currentThread().interrupt();return n;}
