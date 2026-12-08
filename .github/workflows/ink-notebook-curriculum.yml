@@ -1,0 +1,52 @@
+name: InkMind notebook intake and calligraphy controls
+on:
+  pull_request:
+    paths:
+      - 'tests/import_xournal_words.py'
+      - 'tests/ink_cursive_controls.py'
+      - '.github/workflows/ink-notebook-curriculum.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ink-notebook-curriculum-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fetch three licensed handwritten-style fonts at a pinned revision
+        uses: actions/checkout@v4
+        with:
+          repository: google/fonts
+          ref: 1179807583d55291a13604e30b6affd988d08bb4
+          path: _control_fonts
+          persist-credentials: false
+          sparse-checkout: |
+            ofl/marckscript
+            ofl/badscript
+            ofl/caveat
+      - name: Install pinned CPU and safe XML runtime
+        run: python -m pip install --disable-pip-version-check defusedxml==0.7.1 fonttools==4.63.0 Pillow==11.3.0 rapidocr==3.10.0 onnxruntime==1.22.1 opencv-python-headless==4.11.0.86 numpy==1.26.4
+      - name: Test local-only Xournal importer on synthetic fixtures
+        run: python tests/import_xournal_words.py --selftest
+      - name: Check calligraphy exercise coverage and raster geometry
+        run: python tests/ink_cursive_controls.py --selftest /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+      - name: Evaluate synthetic control images separately from human results
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 62764959 'https://huggingface.co/metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx/resolve/4f35024ef590b24c12101abfa5184c7fbb5f7299/inference.onnx' -o "$RUNNER_TEMP/medium.onnx"
+          python tests/ink_cursive_controls.py --fonts _control_fonts --model "$RUNNER_TEMP/medium.onnx" --output cursive-controls-aggregate.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cursive-controls-aggregate
+          path: cursive-controls-aggregate.json
+          if-no-files-found: error
+          retention-days: 7
