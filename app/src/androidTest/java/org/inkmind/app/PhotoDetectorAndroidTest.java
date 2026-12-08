@@ -37,8 +37,8 @@ public class PhotoDetectorAndroidTest {
                 File refFile=new File(dir,stem+".bin");
                 assertEquals(4L*w*h,refFile.length());
                 ByteBuffer ref=ByteBuffer.wrap(Files.readAllBytes(refFile.toPath())).order(ByteOrder.LITTLE_ENDIAN);
-                float[][] map;long start=SystemClock.elapsedRealtime();
-                try{map=engine.detect(image);}finally{image.recycle();}
+                float[][] map;double[] range=new double[3];long start=SystemClock.elapsedRealtime();
+                try{map=engine.detect(image,range);}finally{image.recycle();}
                 long ms=SystemClock.elapsedRealtime()-start;
                 double total=0,max=0;long overlap=0,union=0;
                 for(int y=0;y<h;y++)for(int x=0;x<w;x++){
@@ -53,7 +53,7 @@ public class PhotoDetectorAndroidTest {
                 assertTrue("Map mean absolute difference "+mae,mae<=.002);
                 assertTrue("Map max absolute difference "+max,max<=.12);
                 assertTrue("Mask agreement "+iou,iou>=.985);
-                rows.put(new JSONObject().put("width",w).put("height",h).put("mae",mae).put("max_difference",max).put("mask_iou",iou).put("latency_ms",ms));
+                rows.put(new JSONObject().put("width",w).put("height",h).put("mae",mae).put("max_difference",max).put("mask_iou",iou).put("latency_ms",ms).put("raw_min",range[0]).put("raw_max",range[1]).put("rounded_values",(long)range[2]));
                 sum+=total;samples+=(long)w*h;worst=Math.max(worst,max);minIou=Math.min(minIou,iou);
             }
             JSONObject report=new JSONObject().put("pages",4).put("pixels",samples).put("mae",sum/samples)

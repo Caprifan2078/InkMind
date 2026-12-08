@@ -39,7 +39,7 @@ final class PhotoDetectorEngine implements AutoCloseable {
             throw e;
         }
     }
-    float[][] detect(Bitmap page)throws Exception{
+    float[][] detect(Bitmap page,double[] range)throws Exception{
         interrupted();
         int[] shape=PhotoDetectorInput.shape(page.getWidth(),page.getHeight());
         int w=shape[0],h=shape[1];
@@ -54,7 +54,7 @@ final class PhotoDetectorEngine implements AutoCloseable {
         try(OnnxTensor tensor=OnnxTensor.createTensor(env,FloatBuffer.wrap(input),new long[]{1,3,h,w});
             OrtSession.Result result=session.run(Collections.singletonMap(inputName,tensor))){
             interrupted();
-            return PhotoDetectorInput.checkedMap(result.get(0).getValue(),w,h);
+            return PhotoDetectorInput.checkedMap(result.get(0).getValue(),w,h,range);
         }
     }
     @Override public void close()throws OrtException{

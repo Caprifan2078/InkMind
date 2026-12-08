@@ -26,7 +26,10 @@ public final class PhotoDetectorInputTest {
             }
         }
         float[][][][] valid=new float[1][1][32][64];check(PhotoDetectorInput.checkedMap(valid,64,32)==valid[0][0]);
-        for(float bad:new float[]{Float.NaN,Float.POSITIVE_INFINITY,-.01f,1.01f}){valid[0][0][0][0]=bad;refuse(()->PhotoDetectorInput.checkedMap(valid,64,32));}
+        valid[0][0][0][0]=-1e-7f;valid[0][0][0][1]=Math.nextUp(1f);
+        double[] range=new double[3];PhotoDetectorInput.checkedMap(valid,64,32,range);
+        check(valid[0][0][0][0]==0f&&valid[0][0][0][1]==1f&&range[0]==-1e-7f&&range[1]==Math.nextUp(1f)&&range[2]==2);
+        for(float bad:new float[]{Float.NaN,Float.POSITIVE_INFINITY,-.01f,1.01f,-.000002f,1.000002f}){valid[0][0][0][0]=bad;refuse(()->PhotoDetectorInput.checkedMap(valid,64,32));}
         refuse(()->PhotoDetectorInput.checkedMap(new float[1][1][31][64],64,32));
         refuse(()->PhotoDetectorInput.checkedMap(new float[1][2][32][64],64,32));
         refuse(()->PhotoDetectorInput.pack(new int[1],32,32));

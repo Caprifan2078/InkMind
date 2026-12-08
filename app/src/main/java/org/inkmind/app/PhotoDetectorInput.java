@@ -26,14 +26,25 @@ public final class PhotoDetectorInput {
         }
         return input;
     }
-    public static float[][] checkedMap(Object value,int w,int h){
+    public static float[][] checkedMap(Object value,int w,int h){return checkedMap(value,w,h,null);}
+    public static float[][] checkedMap(Object value,int w,int h,double[] range){
+        if(range!=null&&range.length!=3)throw new IllegalArgumentException("Detector diagnostics shape");
         if(!valid(w,h)||!(value instanceof float[][][][]))throw new IllegalArgumentException("Detector output type");
         float[][][][] a=(float[][][][])value;
         if(a.length!=1||a[0]==null||a[0].length!=1||a[0][0]==null||a[0][0].length!=h)throw new IllegalArgumentException("Detector output shape");
+        double min=Double.POSITIVE_INFINITY,max=Double.NEGATIVE_INFINITY;long rounded=0;
         for(float[] row:a[0][0]){
             if(row==null||row.length!=w)throw new IllegalArgumentException("Detector row shape");
-            for(float p:row)if(!Float.isFinite(p)||p<0f||p>1f)throw new IllegalArgumentException("Detector probability");
+            for(int x=0;x<w;x++){
+                float p=row[x];
+                // Accept only tiny backend roundoff near the probability interval.
+                if(!Float.isFinite(p)||p<-.000001f||p>1.000001f)
+                    throw new IllegalArgumentException("Detector probability outside roundoff tolerance: "+p);
+                min=Math.min(min,p);max=Math.max(max,p);
+                if(p<0f){row[x]=0f;rounded++;}else if(p>1f){row[x]=1f;rounded++;}
+            }
         }
+        if(range!=null){range[0]=min;range[1]=max;range[2]=rounded;}
         return a[0][0];
     }
 }
