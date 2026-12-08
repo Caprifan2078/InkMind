@@ -1,0 +1,42 @@
+name: InkMind notebook metadata audit
+on:
+  pull_request:
+    paths:
+      - 'tests/probe_school_notebooks.py'
+      - '.github/workflows/notebook-metadata-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate metadata audit logic
+        run: python3 tests/probe_school_notebooks.py --selftest
+      - name: Fetch pinned public annotation only
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/notebook-metadata" notebook-audit-output
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 20 --max-time 120 --max-filesize 15000000 --retry 1 \
+            'https://huggingface.co/datasets/ai-forever/school_notebooks_RU/resolve/a10cd26104f054dc116a9dbc4a29c34b494eb9ae/annotations_test.json' \
+            --output "$RUNNER_TEMP/notebook-metadata/test.json"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 20 --max-time 120 --max-filesize 15000000 --retry 1 \
+            'https://huggingface.co/datasets/ai-forever/school_notebooks_RU/resolve/a10cd26104f054dc116a9dbc4a29c34b494eb9ae/annotations_val.json' \
+            --output "$RUNNER_TEMP/notebook-metadata/validation.json"
+      - name: Verify checksum and audit metadata
+        run: |
+          python3 tests/probe_school_notebooks.py --annotations "$RUNNER_TEMP/notebook-metadata/test.json" --validation "$RUNNER_TEMP/notebook-metadata/validation.json" --output notebook-audit-output/report.json
+      - name: Remove raw metadata
+        if: always()
+        run: rm -f "$RUNNER_TEMP/notebook-metadata/test.json" "$RUNNER_TEMP/notebook-metadata/validation.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: school-notebook-metadata-aggregate
+          path: notebook-audit-output/report.json
+          if-no-files-found: error
+          retention-days: 7
