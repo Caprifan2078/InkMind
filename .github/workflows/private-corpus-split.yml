@@ -1,0 +1,45 @@
+name: InkMind local corpus split regression
+on:
+  push:
+    branches: [research/paired-glyph-augmentation-20261208]
+    paths: ['tests/plan_private_ink_split.py', '.github/workflows/private-corpus-split.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  privacy-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test private split and merge logic without private data
+        run: |
+          python3 tests/merge_verified_ink.py --selftest
+          python3 tests/plan_private_ink_split.py --selftest
+      - name: Exercise local verified export CLI using explicitly synthetic fixtures
+        run: |
+          PYTHONPATH=tests python3 - <<'PY'
+          import json,subprocess,sys,tempfile
+          from pathlib import Path
+          from plan_private_ink_split import assign,SPLITS
+          writers={k:[] for k in SPLITS}
+          for n in range(1000):
+              w=f'fixture_{n}';k=assign(w)
+              if len(writers[k])<4:writers[k].append(w)
+              if all(len(v)==4 for v in writers.values()):break
+          with tempfile.TemporaryDirectory() as folder:
+              d=Path(folder);source=d/'synthetic.jsonl';target=d/'result'
+              rows=[]
+              for i,w in enumerate(w for k in SPLITS for w in writers[k] for _ in range(12)):
+                  rows.append(dict(id=f'fixture_{i}',writer_id=w,text=f'пример задания номер {i} отдельный текст',language='ru',style='unknown',kind='human',source='InkMind: manually verified real digital ink',license='Private sample; no redistribution permission',sample_unit='verified_line',stroke_boundaries='recorded',width=8,height=8,strokes=[[[4,4,0],[5,4,1],[4+(i+1)/1000,5,2]]]))
+              source.write_text(''.join(json.dumps(r,ensure_ascii=False)+'\n' for r in rows),encoding='utf-8')
+              cmd=[sys.executable,'tests/plan_private_ink_split.py',str(source),'--language','ru','--authorized-local-use','--output',str(target)]
+              result=subprocess.run(cmd,check=True,capture_output=True,text=True);report=json.loads(result.stdout)
+              assert report['eligible'] and sum(v['samples'] for v in report['groups'].values())==144
+              assert (target/'COMPLETE').is_file() and 'fixture_' not in result.stdout
+              assert subprocess.run(cmd,capture_output=True).returncode!=0
+              assert subprocess.run([v for v in cmd if v!='--authorized-local-use'],capture_output=True).returncode!=0
+              print('PASS: actual verified export merge + split CLI, 144 synthetic fixtures, no overwrite or missing-consent publication')
+          PY
