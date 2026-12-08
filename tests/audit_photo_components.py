@@ -26,7 +26,9 @@ def padded_quads(quads, fraction):
         lu=float(np.linalg.norm(u));lv=float(np.linalg.norm(v))
         if not np.isfinite(q).all() or min(lu,lv)<=0:
             raise ValueError('Invalid rectangle')
-        if abs(float(np.dot(u,v)))>1e-5*lu*lv or not np.allclose(q[2],q[0]+u+v,rtol=0,atol=1e-3):
+        # read_proposals uses float32, so coordinate quantization grows with position.
+        tol=max(1e-3,8*np.finfo(np.float32).eps*float(np.abs(q).max()))
+        if abs(float(np.dot(u,v)))>tol*(lu+lv) or not np.allclose(q[2],q[0]+u+v,rtol=0,atol=tol):
             raise ValueError('Expected oriented rectangle')
         d=fraction*min(lu,lv);du=u*d/lu;dv=v*d/lv
         result.append(np.asarray([q[0]-du-dv,q[1]+du-dv,q[2]+du+dv,q[3]-du+dv],dtype=np.float32))
@@ -163,7 +165,21 @@ def selftest():
             assert area>prev and 0<=outside<=area
             assert all(cv2.pointPolygonTest(expanded,(float(x),float(y)),False)>=0 for x,y in rect)
             prev=area
-    print('PASS: exact/split/duplicate/empty/rotated geometry, 3000 bounded padding checks')
+    # Narrow rotated components near the far edge can lose precision in float32.
+    import random
+    edge=random.Random(123)
+    for _ in range(10000):
+        length=edge.uniform(3,1200);short=edge.uniform(3,min(length,50));theta=edge.uniform(-math.pi,math.pi)
+        u=np.array([math.cos(theta),math.sin(theta)])*length
+        v=np.array([-math.sin(theta),math.cos(theta)])*short
+        p=np.array([edge.uniform(0,1280),edge.uniform(0,1280)])
+        rect=np.asarray([p,p+u,p+u+v,p+v],dtype=np.float32)
+        assert len(padded_quads([rect],.25))==1
+    for invalid in [q(0,0,0,1),[[0,0],[2,0],[3,2],[0,2]],[[0,0],[2,0],[3,2],[1,2]]]:
+        try:padded_quads([invalid],.25)
+        except ValueError:pass
+        else:raise AssertionError('Malformed rectangle accepted')
+    print('PASS: exact/split/duplicate/empty/rotated geometry, 3000 padding checks, 10000 float32 edge-coordinate checks')
 
 
 if __name__=='__main__':
