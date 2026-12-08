@@ -9,6 +9,9 @@ import time
 import unicodedata
 from pathlib import Path
 
+MODEL_SIZE = 62764959
+MODEL_SHA256 = '997e543cc73c2f99935fce99a79a74a5165602c816e15cf2b3e923e5a3420ac0'
+MODEL_REVISION = '4f35024ef590b24c12101abfa5184c7fbb5f7299'
 PENS = (2, 4, 6)
 POLICIES = ('baseline', 'agreement', 'agreement_high', 'two_families', 'fallback')
 
@@ -150,13 +153,23 @@ def tensor(image):
     return result
 
 
+def verify_model(path, size=MODEL_SIZE, expected=MODEL_SHA256):
+    if path.stat().st_size != size:raise ValueError('Pinned model size mismatch')
+    h=hashlib.sha256(); count=0
+    with path.open('rb') as f:
+        for chunk in iter(lambda:f.read(262144),b''):
+            count+=len(chunk)
+            if count>size:raise ValueError('Pinned model size mismatch')
+            h.update(chunk)
+    if count!=size or h.hexdigest()!=expected:raise ValueError('Pinned model SHA-256 mismatch')
+
+
 def run(corpus, baseline, model, output):
     import numpy as np
     import onnxruntime as ort
     from rapidocr.ch_ppocr_rec.utils import CTCLabelDecode
     from ink_benchmark import load
     from ink_training_integrity import deduplicate
-    from photo_ctc_model_contract import verify_model, MODEL_SHA256, MODEL_REVISION
     verify_model(model)
     raw=load(corpus); rows,integrity=deduplicate([r for r in raw.values() if r['kind']=='human' and r.get('language','ru')=='ru'])
     if len(rows)!=318 or any(not norm(r['text']) or ' ' in norm(r['text']) for r in rows):
@@ -218,7 +231,15 @@ def selftest():
         assert ImageChops.difference(im,shifted).getbbox() is None
         assert im.getpixel((im.width//2,im.height//2))==(255,255,255)
         x=tensor(im);assert x.shape==(1,3,48,640) and np.isfinite(x).all() and x.min()>=-1 and x.max()<=1
-    print('PASS: 1000 Unicode edit pairs; 108 joint held-out rows, harm fallback, pen gaps, translation and native tensor contract')
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        model=Path(d)/'fixture';model.write_bytes(b'abc'); digest=hashlib.sha256(b'abc').hexdigest()
+        verify_model(model,3,digest)
+        for size,sha in ((2,digest),(3,'0'*64),(4,digest)):
+            try:verify_model(model,size,sha)
+            except ValueError:pass
+            else:raise AssertionError('Accepted unpinned weights')
+    print('PASS: 1000 Unicode edit pairs; 108 joint held-out rows, harm fallback, pen gaps, translation, native tensor and model hash contracts')
 
 
 if __name__=='__main__':
