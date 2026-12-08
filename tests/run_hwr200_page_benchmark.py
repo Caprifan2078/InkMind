@@ -260,14 +260,18 @@ def load_rows(root):
     if counts!={"scan":75,"dark":68,"light":56}:raise ValueError("Capture-condition counts changed")
     return rows,counts
 
-def build_ocr(det_path,rec_path):
+def build_ocr(det_path,rec_path,overrides=None):
     from rapidocr import RapidOCR
-    ocr=RapidOCR(params={
+    params={
         "Global.use_det":True,"Global.use_cls":False,"Global.use_rec":True,
         "Det.model_path":str(Path(det_path).resolve()),"Rec.model_path":str(Path(rec_path).resolve()),
         "Rec.lang_type":"cyrillic","Rec.rec_img_shape":[3,48,640],
         "EngineConfig.onnxruntime.intra_op_num_threads":2,
-        "EngineConfig.onnxruntime.inter_op_num_threads":1})
+        "EngineConfig.onnxruntime.inter_op_num_threads":1}
+    if overrides:
+        if set(overrides)-{"Det.unclip_ratio","Det.use_dilation"}:raise ValueError("Unsupported research override")
+        params.update(overrides)
+    ocr=RapidOCR(params=params)
     load_det=getattr(ocr,"_load_det_model",None);load_rec=getattr(ocr,"_load_rec_model",None)
     if not callable(load_det) or not callable(load_rec):raise RuntimeError("RapidOCR 3.10 initializers unavailable")
     load_det();load_rec()

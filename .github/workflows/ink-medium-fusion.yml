@@ -1,0 +1,77 @@
+name: InkMind Medium digital ink fusion
+on:
+  pull_request:
+    paths:
+      - 'tests/ink_medium_fusion.py'
+      - '.github/workflows/ink-medium-fusion.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: medium-ink-fusion-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fetch only public word and isolated letter traces (pinned revision)
+        uses: actions/checkout@v4
+        with:
+          repository: Skvayzer/russian_handwritings_tracked
+          ref: c6629026b1fdef51fd08e3d2fddffd82f97e60a5
+          path: _tracked_words
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /w_*/extra/съешь
+            /w_*/extra/съешь_times
+            /w_*/extra/cъешь
+            /w_*/extra/cъешь_times
+            /w_*/extra/ещё
+            /w_*/extra/ещё_times
+            /w_*/extra/этих
+            /w_*/extra/этих_times
+            /w_*/extra/мягких
+            /w_*/extra/мягких_times
+            /w_*/extra/французских
+            /w_*/extra/французских_times
+            /w_*/extra/булок
+            /w_*/extra/булок_times
+            /w_*/extra/да
+            /w_*/extra/да_times
+            /w_*/extra/выпей
+            /w_*/extra/выпей_times
+            /w_*/extra/чаю
+            /w_*/extra/чаю_times
+      - uses: actions/download-artifact@v4
+        with:
+          name: ink-benchmark-results
+          path: baseline
+          run-id: 47346231284
+          github-token: ${{ github.token }}
+      - name: Install pinned CPU runtime
+        run: python -m pip install --disable-pip-version-check Pillow==11.3.0 rapidocr==3.10.0 onnxruntime==1.22.1 opencv-python-headless==4.11.0.86 numpy==1.26.4
+      - name: Run selector, split and tensor regressions
+        run: python tests/ink_medium_fusion.py --selftest
+      - name: Prepare real trajectories and pinned Medium model
+        run: |
+          set -euo pipefail
+          python tests/import_tracked_words.py _tracked_words "$RUNNER_TEMP/ink.jsonl"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 62764959 'https://huggingface.co/metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx/resolve/4f35024ef590b24c12101abfa5184c7fbb5f7299/inference.onnx' -o "$RUNNER_TEMP/medium.onnx"
+      - name: Evaluate joint held-out writer and word cells
+        run: |
+          python tests/ink_medium_fusion.py --corpus "$RUNNER_TEMP/ink.jsonl" --baseline baseline/predictions.jsonl --model "$RUNNER_TEMP/medium.onnx" --output medium-fusion-aggregate.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: medium-ink-fusion-aggregate
+          path: medium-fusion-aggregate.json
+          if-no-files-found: error
+          retention-days: 7
