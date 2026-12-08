@@ -2,6 +2,7 @@ name: InkMind paired glyph augmentation research
 on:
   push:
     branches: [research/paired-glyph-augmentation-20261208]
+    paths: ['tests/train_glyph_augmentation.py', 'tests/train_paired_glyphs.py', 'tests/import_tracked_words.py']
   workflow_dispatch:
 permissions:
   contents: read

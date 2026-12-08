@@ -1,0 +1,212 @@
+name: InkMind frozen CTC candidate audit
+on:
+  push:
+    branches: [research/paired-glyph-augmentation-20261208]
+    paths: ['tests/audit_ctc_candidates.py', '.github/workflows/ctc-candidate-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ctc-candidate-audit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fetch only public word and isolated letter traces (pinned revision)
+        uses: actions/checkout@v4
+        with:
+          repository: Skvayzer/russian_handwritings_tracked
+          ref: c6629026b1fdef51fd08e3d2fddffd82f97e60a5
+          path: _tracked_words
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /w_*/extra/съешь
+            /w_*/extra/съешь_times
+            /w_*/extra/cъешь
+            /w_*/extra/cъешь_times
+            /w_*/extra/ещё
+            /w_*/extra/ещё_times
+            /w_*/extra/этих
+            /w_*/extra/этих_times
+            /w_*/extra/мягких
+            /w_*/extra/мягких_times
+            /w_*/extra/французских
+            /w_*/extra/французских_times
+            /w_*/extra/булок
+            /w_*/extra/булок_times
+            /w_*/extra/да
+            /w_*/extra/да_times
+            /w_*/extra/выпей
+            /w_*/extra/выпей_times
+            /w_*/extra/чаю
+            /w_*/extra/чаю_times
+            /w_*/а
+            /w_*/а_times
+            /w_*/б
+            /w_*/б_times
+            /w_*/в
+            /w_*/в_times
+            /w_*/г
+            /w_*/г_times
+            /w_*/д
+            /w_*/д_times
+            /w_*/е
+            /w_*/е_times
+            /w_*/ё
+            /w_*/ё_times
+            /w_*/ж
+            /w_*/ж_times
+            /w_*/з
+            /w_*/з_times
+            /w_*/и
+            /w_*/и_times
+            /w_*/й
+            /w_*/й_times
+            /w_*/к
+            /w_*/к_times
+            /w_*/л
+            /w_*/л_times
+            /w_*/м
+            /w_*/м_times
+            /w_*/н
+            /w_*/н_times
+            /w_*/о
+            /w_*/о_times
+            /w_*/п
+            /w_*/п_times
+            /w_*/р
+            /w_*/р_times
+            /w_*/с
+            /w_*/с_times
+            /w_*/т
+            /w_*/т_times
+            /w_*/у
+            /w_*/у_times
+            /w_*/ф
+            /w_*/ф_times
+            /w_*/х
+            /w_*/х_times
+            /w_*/ц
+            /w_*/ц_times
+            /w_*/ч
+            /w_*/ч_times
+            /w_*/ш
+            /w_*/ш_times
+            /w_*/щ
+            /w_*/щ_times
+            /w_*/ъ
+            /w_*/ъ_times
+            /w_*/ы
+            /w_*/ы_times
+            /w_*/ь
+            /w_*/ь_times
+            /w_*/э
+            /w_*/э_times
+            /w_*/ю
+            /w_*/ю_times
+            /w_*/я
+            /w_*/я_times
+            /w_*/А
+            /w_*/А_times
+            /w_*/Б
+            /w_*/Б_times
+            /w_*/В
+            /w_*/В_times
+            /w_*/Г
+            /w_*/Г_times
+            /w_*/Д
+            /w_*/Д_times
+            /w_*/Е
+            /w_*/Е_times
+            /w_*/Ё
+            /w_*/Ё_times
+            /w_*/Ж
+            /w_*/Ж_times
+            /w_*/З
+            /w_*/З_times
+            /w_*/И
+            /w_*/И_times
+            /w_*/Й
+            /w_*/Й_times
+            /w_*/К
+            /w_*/К_times
+            /w_*/Л
+            /w_*/Л_times
+            /w_*/М
+            /w_*/М_times
+            /w_*/Н
+            /w_*/Н_times
+            /w_*/О
+            /w_*/О_times
+            /w_*/П
+            /w_*/П_times
+            /w_*/Р
+            /w_*/Р_times
+            /w_*/С
+            /w_*/С_times
+            /w_*/Т
+            /w_*/Т_times
+            /w_*/У
+            /w_*/У_times
+            /w_*/Ф
+            /w_*/Ф_times
+            /w_*/Х
+            /w_*/Х_times
+            /w_*/Ц
+            /w_*/Ц_times
+            /w_*/Ч
+            /w_*/Ч_times
+            /w_*/Ш
+            /w_*/Ш_times
+            /w_*/Щ
+            /w_*/Щ_times
+            /w_*/Ъ
+            /w_*/Ъ_times
+            /w_*/Ы
+            /w_*/Ы_times
+            /w_*/Ь
+            /w_*/Ь_times
+            /w_*/Э
+            /w_*/Э_times
+            /w_*/Ю
+            /w_*/Ю_times
+            /w_*/Я
+            /w_*/Я_times
+      - name: Install pinned CPU learning runtime
+        run: |
+          python -m pip install --disable-pip-version-check --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
+          python -m pip install --disable-pip-version-check numpy==1.26.4 Pillow==11.3.0
+      - name: Run geometry and model training smoke tests
+        run: python tests/audit_ctc_candidates.py --selftest
+      - name: Import licensed actual letter trajectories
+        run: python tests/import_tracked_words.py _tracked_words "$RUNNER_TEMP/words.jsonl" --characters-output "$RUNNER_TEMP/letters.jsonl"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ink-benchmark-results
+          path: baseline
+          run-id: 47346231284
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: connected-aux-research
+          path: frozen
+          run-id: 48114274256
+          github-token: ${{ github.token }}
+      - name: Score existing ML Kit candidates with verified frozen models
+        run: python tests/audit_ctc_candidates.py --words "$RUNNER_TEMP/words.jsonl" --glyphs "$RUNNER_TEMP/letters.jsonl" --baseline baseline/predictions.jsonl --weights frozen --output ctc-candidate-aggregate.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ctc-candidate-aggregate
+          path: ctc-candidate-aggregate.json
+          if-no-files-found: error
+          retention-days: 7
