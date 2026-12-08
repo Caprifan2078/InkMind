@@ -36,12 +36,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/photo-java"
-          javac -encoding UTF-8 -d "$RUNNER_TEMP/photo-java" app/src/main/java/org/inkmind/app/PhotoModelStore.java app/src/main/java/org/inkmind/app/PhotoLineInput.java app/src/main/java/org/inkmind/app/PhotoOcrCancellation.java tests/PhotoNativeCoreSelfTest.java tests/PhotoModelCommitTest.java tests/PhotoModelTransferTest.java app/src/main/java/org/inkmind/app/PhotoDraftBackup.java tests/PhotoDraftBackupTest.java app/src/main/java/org/inkmind/app/PhotoJpegOrientation.java tests/PhotoJpegOrientationTest.java
+          javac -encoding UTF-8 -d "$RUNNER_TEMP/photo-java" app/src/main/java/org/inkmind/app/PhotoModelStore.java app/src/main/java/org/inkmind/app/PhotoLineInput.java app/src/main/java/org/inkmind/app/PhotoOcrCancellation.java tests/PhotoNativeCoreSelfTest.java tests/PhotoModelCommitTest.java tests/PhotoModelTransferTest.java app/src/main/java/org/inkmind/app/PhotoDraftBackup.java tests/PhotoDraftBackupTest.java app/src/main/java/org/inkmind/app/PhotoJpegOrientation.java tests/PhotoJpegOrientationTest.java app/src/main/java/org/inkmind/app/PhotoDetectorInput.java tests/PhotoDetectorInputTest.java
           java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoNativeCoreSelfTest
           java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoModelCommitTest
           java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoModelTransferTest
           java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoDraftBackupTest
           java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoJpegOrientationTest
+          java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoDetectorInputTest
           javac -encoding UTF-8 -cp "$RUNNER_TEMP/photo-java" -d "$RUNNER_TEMP/photo-java" app/src/main/java/org/inkmind/app/PhotoPageLayout.java tests/PhotoPageLayoutTest.java tests/PhotoPageWeakInkTest.java app/src/main/java/org/inkmind/app/PhotoOcrCancellation.java tests/PhotoOcrCancellationTest.java tests/PhotoPageLayoutAudit.java
           java -Djava.awt.headless=true -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoPageLayoutTest
           java -Djava.awt.headless=true -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoPageWeakInkTest
@@ -55,6 +56,13 @@ jobs:
           curl -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 62764959 'https://huggingface.co/metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx/resolve/4f35024ef590b24c12101abfa5184c7fbb5f7299/inference.onnx' -o "$RUNNER_TEMP/medium.onnx"
           curl -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 15000000 'https://huggingface.co/datasets/ai-forever/school_notebooks_RU/resolve/a10cd26104f054dc116a9dbc4a29c34b494eb9ae/annotations_val.json' -o "$RUNNER_TEMP/annotations.json"
           python tests/prepare_photo_android_crops.py --annotations "$RUNNER_TEMP/annotations.json" --model "$RUNNER_TEMP/medium.onnx" --output "$RUNNER_TEMP/photo-crops" --layout-output "$RUNNER_TEMP/photo-layout"
+      - name: Prepare pinned detector probability maps (research only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tests/prepare_photo_detector_maps.py --selftest
+          curl -fsSL --proto '=https' --proto-redir '=https' --max-time 180 --max-filesize 50000000 'https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/det/PP-OCRv6_det_tiny.onnx' -o "$RUNNER_TEMP/det.onnx"
+          python tests/prepare_photo_detector_maps.py --model "$RUNNER_TEMP/det.onnx" --pages "$RUNNER_TEMP/photo-layout" --output "$RUNNER_TEMP/photo-detector"
       - name: Audit real-page geometry (research only)
         shell: bash
         run: |
@@ -109,7 +117,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: photo-native-aggregate
-          path: photo-native-output/aggregate.json
+          path: |
+            photo-native-output/aggregate.json
+            photo-native-output/detector-aggregate.json
           if-no-files-found: error
           retention-days: 7
       - name: Assemble optional ARM64 package (not emulator tested)
