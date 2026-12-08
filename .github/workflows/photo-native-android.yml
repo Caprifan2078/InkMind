@@ -69,6 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p photo-component-output
+          python tests/photo_component_profiles.py
           python tests/audit_photo_components.py --selftest
           python tests/audit_photo_components.py --pages "$RUNNER_TEMP/photo-layout" --maps "$RUNNER_TEMP/photo-detector" --classes "$RUNNER_TEMP/photo-java" --output photo-component-output/aggregate.json
       - uses: actions/upload-artifact@v4

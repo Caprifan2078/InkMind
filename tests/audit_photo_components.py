@@ -10,6 +10,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PIL import Image
+from photo_component_profiles import rectangle_unclip,contour_reference,overlap_metrics
 
 
 def score(truth, quads):
@@ -47,22 +48,23 @@ def read_proposals(path,w,h):
     iw,ih,components,foreground,n=map(int,(iw,ih,components,foreground,n));ms=float(ms)
     if (iw,ih)!=(w,h) or not 0<=n<=1000 or len(lines)!=n+1 or not 0<=n<=components<=foreground<=w*h or not math.isfinite(ms) or ms<0:
         raise ValueError('Proposal header')
-    quads=[]
+    quads=[];distances=[]
     for line in lines[1:]:
         values=line.split('\t')
-        if len(values)!=10:raise ValueError('Proposal columns')
+        if len(values)!=11:raise ValueError('Proposal columns')
         q=np.asarray(values[:8],dtype=np.float32).reshape(4,2)
-        confidence=float(values[8]);pixels=int(values[9])
-        if not np.isfinite(q).all() or (np.abs(q)>4*max(w,h)).any() or not .5-1e-8<=confidence<=1 or not 8<=pixels<=foreground:
+        confidence=float(values[8]);pixels=int(values[9]);distance=float(values[10])
+        if not np.isfinite(q).all() or (np.abs(q)>4*max(w,h)).any() or not .5-1e-8<=confidence<=1 or not 8<=pixels<=foreground or not math.isfinite(distance) or not 0<=distance<=max(w,h):
             raise ValueError('Proposal bounds')
-        quads.append(q)
-    return quads,components,foreground,ms
+        quads.append(q);distances.append(distance)
+    return quads,distances,components,foreground,ms
 
 
 def evaluate(pages,maps,classes):
     files=sorted(pages.glob('*.png'))
     if len(files)!=4:raise ValueError('Expected four pages')
-    total=collections.Counter();details=[]
+    profiles=('component','rectangle_unclip','contour_reference')
+    totals={k:collections.Counter() for k in profiles};details=[]
     for path in files:
         with Image.open(path) as im:ow,oh=im.size
         with Image.open(maps/(path.stem+'.png')) as im:w,h=im.size
@@ -77,10 +79,15 @@ def evaluate(pages,maps,classes):
         with tempfile.TemporaryDirectory() as tmp:
             output=Path(tmp)/'proposals.tsv'
             subprocess.run(['java','-cp',str(classes),'org.inkmind.app.PhotoDetectorComponentAudit',str(maps/(path.stem+'.bin')),str(w),str(h),str(output)],check=True,timeout=30)
-            quads,components,foreground,ms=read_proposals(output,w,h)
-        result=score(truth,quads);total.update(result)
-        details.append(dict(result,components=components,foreground=foreground,proposal_ms=ms))
-    return dict(total,**{k+'_coverage':total[k]/total['word_boxes'] for k in ('bbox_95','polygon_50','polygon_80','polygon_95')},rows=details,scope='Same four pages, detector resized to 1280-side profile. Polygon overlap of a single region; no OCR or independent dataset claim. Unmatched regions can be legitimate non-Russian text.')
+            quads,distances,components,foreground,ms=read_proposals(output,w,h)
+        raw=np.fromfile(maps/(path.stem+'.bin'),dtype='<f4').reshape(h,w)
+        candidates=dict(component=quads,rectangle_unclip=rectangle_unclip(quads,distances),contour_reference=contour_reference(raw))
+        page={}
+        for k,boxes in candidates.items():
+            record=score(truth,boxes);record.update(overlap_metrics(boxes,w,h));totals[k].update(record);page[k]=dict(record)
+        details.append(dict(profiles=page,components=components,foreground=foreground,proposal_ms=ms))
+    report={k:dict(c,**{m+'_coverage':c[m]/c['word_boxes'] for m in ('bbox_95','polygon_50','polygon_80','polygon_95')}) for k,c in totals.items()}
+    return dict(pages=len(files),word_boxes=totals['component']['word_boxes'],profiles=report,rows=details,scope='Same four pages and fixed 1280-side probability maps. Contour reference is an OpenCV approximation, not RapidOCR parity. Geometry only; not OCR or independent dataset claim. Unmatched regions can be legitimate non-Russian text.')
 
 
 def selftest():

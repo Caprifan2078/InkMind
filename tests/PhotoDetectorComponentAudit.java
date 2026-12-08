@@ -24,7 +24,7 @@ public final class PhotoDetectorComponentAudit {
             for(var region:result.regions){
                 double[] q=region.quad();
                 for(int i=0;i<8;i++)out.printf(Locale.ROOT,"%.9f\t",q[i]);
-                out.printf(Locale.ROOT,"%.9f\t%d%n",region.score,region.pixels);
+                out.printf(Locale.ROOT,"%.9f\t%d\t%.9f%n",region.score,region.pixels,region.distance);
             }
             if(out.checkError())throw new IOException("Component output write failed");
         }
