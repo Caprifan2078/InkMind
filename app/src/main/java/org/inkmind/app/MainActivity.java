@@ -313,24 +313,32 @@ public class MainActivity extends Activity {
         File source=pendingFile;
         pendingFile=null;
         Uri uri=data==null?null:data.getData();
-        if (result!=RESULT_OK || uri==null || source==null) {
+        if (result!=RESULT_OK || uri==null || source==null || !WebOriginPolicy.selectedContent(uri.getScheme(),uri.getAuthority())) {
             if (source!=null) source.delete(); exportBusy=false;
             callback("inkSaveResult",false,"Экспорт отменён."); return;
         }
         try {
             exportExecutor.execute(() -> {
                 String failure=null;
-                try (InputStream in=new BufferedInputStream(new FileInputStream(source)); OutputStream out=getContentResolver().openOutputStream(uri,"wt")) {
-                    if (out==null) throw new IOException("Не удалось открыть файл");
-                    byte[] buf=new byte[64*1024]; int n;
-                    while ((n=in.read(buf))!=-1) {
-                        if (Thread.currentThread().isInterrupted()) throw new IOException("Экспорт прерван");
-                        out.write(buf,0,n);
+                boolean written=false;
+                try {
+                    if(!source.isFile() || source.length()>ExportPayload.MAX_DECODED)
+                        throw new IOException("Временный файл экспорта недоступен");
+                    long expected=source.length();
+                    byte[] digest;
+                    try(InputStream in=new BufferedInputStream(new FileInputStream(source)); OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+                        digest=ExportPayload.copy(in,out,expected);
                     }
-                } catch(Exception e) { failure="Экспорт не завершён: "+e.getMessage()+". Проверьте файл назначения."; }
+                    written=true;
+                    try(InputStream in=getContentResolver().openInputStream(uri)){
+                        ExportPayload.verify(in,expected,digest);
+                    }
+                } catch(Exception e) {
+                    failure=written?"Файл записан, но проверка содержимого не пройдена. Проверьте копию или выберите другое место.":"Экспорт не завершён. Файл назначения может быть неполным.";
+                }
                 finally { source.delete(); }
                 final String message=failure;
-                runOnUiThread(() -> { exportBusy=false; callback("inkSaveResult",message==null,message==null?"Файл сохранён.":message); });
+                runOnUiThread(() -> { exportBusy=false; callback("inkSaveResult",message==null,message==null?"Файл сохранён и проверен.":message); });
             });
         } catch(Exception e) { source.delete(); exportBusy=false; callback("inkSaveResult",false,e.getMessage()); }
     }
