@@ -1,0 +1,42 @@
+name: InkMind notebook vocabulary expansion audit
+on:
+  push:
+    branches: [research/paired-glyph-augmentation-20261208]
+    paths: ['tests/notebook_vocabulary_audit.py', '.github/workflows/notebook-vocabulary-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: notebook-vocabulary-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned CPU OCR runtime
+        run: python -m pip install --disable-pip-version-check rapidocr==3.10.0 onnxruntime==1.22.1 opencv-python-headless==4.11.0.86 Pillow==11.3.0 numpy==1.26.4
+      - name: Verify vocabulary and selection contracts
+        run: python tests/notebook_vocabulary_audit.py --selftest
+      - name: Fetch pinned public annotation metadata and model
+        run: |
+          set -euo pipefail
+          base=https://huggingface.co/datasets/ai-forever/school_notebooks_RU/resolve/a10cd26104f054dc116a9dbc4a29c34b494eb9ae
+          curl -fsSL --max-time 180 --max-filesize 154513983 "$base/annotations_train.json" -o "$RUNNER_TEMP/train.json"
+          curl -fsSL --max-time 90 --max-filesize 15000000 "$base/annotations_val.json" -o "$RUNNER_TEMP/val.json"
+          curl -fsSL --max-time 90 --max-filesize 14388781 "$base/annotations_test.json" -o "$RUNNER_TEMP/test.json"
+          curl -fsSL --max-time 120 --max-filesize 62764959 'https://huggingface.co/metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx/resolve/4f35024ef590b24c12101abfa5184c7fbb5f7299/inference.onnx' -o "$RUNNER_TEMP/medium.onnx"
+      - name: Audit full vocabulary and frozen OCR on bounded test crops
+        run: python tests/notebook_vocabulary_audit.py --train "$RUNNER_TEMP/train.json" --validation "$RUNNER_TEMP/val.json" --test "$RUNNER_TEMP/test.json" --model "$RUNNER_TEMP/medium.onnx" --output notebook-vocabulary-aggregate.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notebook-vocabulary-aggregate
+          path: notebook-vocabulary-aggregate.json
+          if-no-files-found: error
+          retention-days: 7
