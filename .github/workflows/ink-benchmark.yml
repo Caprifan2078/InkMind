@@ -44,6 +44,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Verify benchmark APK identities and transfer integrity
+        run: bash tests/ink_benchmark_device_test.sh
       - name: Validate scoring with 100000 reference tokens
         run: python3 tests/ink_benchmark.py --selftest
       - name: Validate vocabulary auditing and lexicon-free decoder

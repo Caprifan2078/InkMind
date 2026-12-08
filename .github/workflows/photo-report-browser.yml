@@ -1,6 +1,7 @@
 name: InkMind browser photo report E2E
 on:
   pull_request:
+    branches: ['integration/inkmind-review-research-20261206']
     paths:
       - 'app/src/main/assets/index.html'
       - 'tests/photo_report_browser_e2e.py'
@@ -8,10 +9,14 @@ on:
       - 'tests/journal_browser_e2e.py'
       - '.github/workflows/photo-report-browser.yml'
   workflow_dispatch:
+concurrency:
+  group: photo-browser-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   browser:
+    if: github.event_name != 'pull_request' || github.head_ref == 'experimental/android-photo-line-ocr-20261207'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:

@@ -1,8 +1,16 @@
 plugins { id 'com.android.application' }
+// Photo Lab must never replace the normal InkMind installation, even with default Gradle flags.
+if (providers.gradleProperty('photoIsolated').orElse('true').get() != 'true') {
+    throw new GradleException('Photo Lab is isolated; building with the normal InkMind application ID is forbidden.')
+}
+def photoAbi = providers.gradleProperty('photoAbi').orNull
+if (photoAbi != null && photoAbi != 'arm64-v8a') {
+    throw new GradleException('Only the optional arm64-v8a Photo Lab APK is supported.')
+}
 android {
  namespace 'org.inkmind.app'
  compileSdk 35
- defaultConfig { applicationId 'org.inkmind.app'; minSdk 26; targetSdk 34; testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'; versionCode 86; versionName '0.86.0' }
+ defaultConfig { applicationId 'org.inkmind.app.photoexperimental'; manifestPlaceholders = [photoLabel: 'InkMind Photo Lab']; minSdk 26; targetSdk 34; testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'; versionCode 87; versionName '0.87.0-experimental-photo'; if (photoAbi != null) { ndk { abiFilters photoAbi } } }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
-dependencies { androidTestImplementation 'androidx.test:runner:1.6.2'; androidTestImplementation 'junit:junit:4.13.2'; implementation 'com.google.mlkit:digital-ink-recognition:19.0.0' }
+dependencies { androidTestImplementation 'androidx.test:runner:1.6.2'; androidTestImplementation 'junit:junit:4.13.2'; implementation 'com.google.mlkit:digital-ink-recognition:19.0.0'; implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.22.0' }

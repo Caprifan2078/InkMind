@@ -1,0 +1,159 @@
+name: InkMind native photo OCR emulator
+on:
+  pull_request:
+    branches: ['integration/inkmind-review-research-20261206']
+    paths:
+      - 'app/**'
+      - 'tests/**'
+      - '.github/workflows/photo-native-android.yml'
+  workflow_dispatch:
+concurrency:
+  group: photo-native-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.event_name != 'pull_request' || github.head_ref == 'experimental/android-photo-line-ocr-20261207'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test model storage and bounded preprocessing
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/photo-java"
+          javac -encoding UTF-8 -d "$RUNNER_TEMP/photo-java" app/src/main/java/org/inkmind/app/PhotoModelStore.java app/src/main/java/org/inkmind/app/PhotoLineInput.java app/src/main/java/org/inkmind/app/PhotoOcrCancellation.java tests/PhotoNativeCoreSelfTest.java tests/PhotoModelCommitTest.java tests/PhotoModelTransferTest.java app/src/main/java/org/inkmind/app/PhotoDraftBackup.java tests/PhotoDraftBackupTest.java app/src/main/java/org/inkmind/app/PhotoJpegOrientation.java tests/PhotoJpegOrientationTest.java app/src/main/java/org/inkmind/app/PhotoDetectorInput.java tests/PhotoDetectorInputTest.java tests/PhotoDetectorComponents.java tests/PhotoDetectorComponentsTest.java tests/PhotoDetectorComponentAudit.java
+          java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoNativeCoreSelfTest
+          java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoModelCommitTest
+          java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoModelTransferTest
+          java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoDraftBackupTest
+          java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoJpegOrientationTest
+          java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoDetectorInputTest
+          java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoDetectorComponentsTest
+          javac -encoding UTF-8 -cp "$RUNNER_TEMP/photo-java" -d "$RUNNER_TEMP/photo-java" app/src/main/java/org/inkmind/app/PhotoPageLayout.java tests/PhotoPageLayoutTest.java tests/PhotoPageWeakInkTest.java app/src/main/java/org/inkmind/app/PhotoOcrCancellation.java tests/PhotoOcrCancellationTest.java tests/PhotoPageLayoutAudit.java
+          java -Djava.awt.headless=true -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoPageLayoutTest
+          java -Djava.awt.headless=true -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoPageWeakInkTest
+          java -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoOcrCancellationTest
+          java -Djava.awt.headless=true -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoPageLayoutAudit --selftest
+      - name: Prepare real crop fixtures and pinned model
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check 'rapidocr==3.10.0' 'onnxruntime==1.22.1' 'opencv-python-headless==4.11.0.86' 'Pillow==11.3.0' 'numpy==1.26.4'
+          curl -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 62764959 'https://huggingface.co/metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx/resolve/4f35024ef590b24c12101abfa5184c7fbb5f7299/inference.onnx' -o "$RUNNER_TEMP/medium.onnx"
+          curl -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 15000000 'https://huggingface.co/datasets/ai-forever/school_notebooks_RU/resolve/a10cd26104f054dc116a9dbc4a29c34b494eb9ae/annotations_val.json' -o "$RUNNER_TEMP/annotations.json"
+          python tests/prepare_photo_android_crops.py --annotations "$RUNNER_TEMP/annotations.json" --model "$RUNNER_TEMP/medium.onnx" --output "$RUNNER_TEMP/photo-crops" --layout-output "$RUNNER_TEMP/photo-layout"
+      - name: Prepare pinned detector probability maps (research only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tests/prepare_photo_detector_maps.py --selftest
+          curl -fsSL --proto '=https' --proto-redir '=https' --max-time 180 --max-filesize 50000000 'https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/det/PP-OCRv6_det_tiny.onnx' -o "$RUNNER_TEMP/det.onnx"
+          python tests/prepare_photo_detector_maps.py --model "$RUNNER_TEMP/det.onnx" --pages "$RUNNER_TEMP/photo-layout" --output "$RUNNER_TEMP/photo-detector"
+      - name: Audit native-compatible component proposals (research only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p photo-component-output
+          python tests/audit_photo_components.py --selftest
+          python tests/audit_photo_components.py --pages "$RUNNER_TEMP/photo-layout" --maps "$RUNNER_TEMP/photo-detector" --classes "$RUNNER_TEMP/photo-java" --output photo-component-output/aggregate.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photo-component-geometry-aggregate
+          path: photo-component-output/aggregate.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Audit real-page geometry (research only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p photo-layout-output
+          java -Djava.awt.headless=true -cp "$RUNNER_TEMP/photo-java" org.inkmind.app.PhotoPageLayoutAudit "$RUNNER_TEMP/photo-layout" | tee photo-layout-output/aggregate.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photo-page-layout-aggregate
+          path: photo-layout-output/aggregate.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Build experimental APK and instrumentation
+        run: gradle :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug -PphotoIsolated=true --no-daemon
+      - name: Verify experimental APK identity and signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          BADGING=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK")
+          grep -Fq "package: name='org.inkmind.app.photoexperimental' " <<< "$BADGING"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" | tee app/build/outputs/apk/debug/SIGNING.txt
+          sha256sum "$APK" > app/build/outputs/apk/debug/SHA256SUMS.txt
+          python tests/photo_apk_layout.py --selftest
+          python tests/photo_apk_layout.py --apk "$APK" --signing app/build/outputs/apk/debug/SIGNING.txt > app/build/outputs/apk/debug/ABI-INFO.json
+          printf '%s\n' 'CI debug keys can differ between runs. Back up notes and drafts before replacing an incompatible installation. Do not uninstall before checking backup.' > app/build/outputs/apk/debug/UPDATE-NOTE.txt
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test Android offline inference and screen
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash tests/run_photo_native_emulator.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: InkMind-Photo-Lab-isolated
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/debug/SHA256SUMS.txt
+            app/build/outputs/apk/debug/SIGNING.txt
+            app/build/outputs/apk/debug/ABI-INFO.json
+            app/build/outputs/apk/debug/UPDATE-NOTE.txt
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photo-native-aggregate
+          path: |
+            photo-native-output/aggregate.json
+            photo-native-output/detector-aggregate.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Assemble optional ARM64 package (not emulator tested)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p photo-arm64-output
+          cp app/build/outputs/apk/debug/SIGNING.txt "$RUNNER_TEMP/universal-signing.txt"
+          gradle :app:assembleDebug -PphotoIsolated=true -PphotoAbi=arm64-v8a --no-daemon
+          APK=photo-arm64-output/InkMind-Photo-Lab-arm64.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "$APK"
+          BADGING=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK")
+          grep -Fq "package: name='org.inkmind.app.photoexperimental' " <<< "$BADGING"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" | tee photo-arm64-output/SIGNING.txt
+          python tests/photo_apk_layout.py --apk "$APK" --abi arm64-v8a --signing photo-arm64-output/SIGNING.txt --same-signer-as "$RUNNER_TEMP/universal-signing.txt" > photo-arm64-output/ABI-INFO.json
+          (cd photo-arm64-output && sha256sum InkMind-Photo-Lab-arm64.apk > SHA256SUMS.txt)
+          printf '%s\n' 'ARM64 only; package verified, no ARM64 physical device test. Same debug signer as the universal APK in this native job, not necessarily previous runs. Back up before replacing incompatible APKs.' > photo-arm64-output/UPDATE-NOTE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: InkMind-Photo-Lab-arm64-preview
+          path: photo-arm64-output/
+          if-no-files-found: error
+          retention-days: 7
