@@ -10,6 +10,29 @@ Android-прототип Photo Lab 0.87, изолированная экспер
 - `SIGNING.txt` содержит SHA-256 сертификата, `ABI-INFO.json` — архитектуры, `SHA256SUMS.txt` — контрольную сумму APK. Сравнить сертификаты можно через `apksigner verify --print-certs APK` на обоих файлах. Одинаковый сертификат необходим для обычного обновления (без отдельной линии ротации ключей), но также нужны тот же application ID и совместимая версия.
 - Универсальная сборка проверяется на x86_64-эмуляторе. ARM64-only — отдельный меньший артефакт с проверкой состава и подписи, без подтверждения запуска на физическом ARM64-устройстве.
 
+## Личная подпись для последующих обновлений (локально, без GitHub)
+
+Только для изолированного Photo Lab. Требуются Python 3.9+, Java и Android SDK build-tools 35.0.0. Храните ключ вне репозитория и сделайте защищённую резервную копию. Инструмент не создаёт ключ и не передаёт пароль через командную строку. Не используйте чужие ключи.
+
+На Windows (PowerShell) один раз создайте собственный ключ, выбрав надёжный пароль в интерактивном запросе:
+
+    $key = "$env:LOCALAPPDATA\InkMindKeys\photo-lab.p12"
+    New-Item -ItemType Directory -Force (Split-Path $key)
+    if (Test-Path $key) { throw "Ключ уже существует" }
+    keytool -genkeypair -storetype PKCS12 -keystore $key -alias inkmind-photo -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=InkMind Photo Lab"
+
+Первое переподписание проверенного APK (в каталоге репозитория):
+
+    python tools/sign_photo_apk.py --sdk "$env:LOCALAPPDATA\Android\Sdk" --input .\downloaded.apk --keystore $key --output .\personal-first.apk --first-install
+
+Следующие версии тем же ключом:
+
+    python tools/sign_photo_apk.py --sdk "$env:LOCALAPPDATA\Android\Sdk" --input .\new-downloaded.apk --keystore $key --output .\personal-next.apk --previous .\personal-first.apk
+
+Укажите предыдущий лично подписанный APK, соответствующий установленному приложению. Скрипт проверяет application ID, версию и сертификат, не заменяет входной APK, отказывается от несовпадения подписи и публикует только проверенный новый файл (локальная файловая система с поддержкой hard link, например NTFS). Сохраните обе APK и ключ. Первая смена отладочного сертификата может потребовать переустановки с восстановлением резервных копий — скрипт не мигрирует установленные данные и не делает релизную подпись официальной.
+
+Документация Android: https://developer.android.com/tools/apksigner
+
 ## Android
 
 - Исходники приложения: `app/src/main/`.

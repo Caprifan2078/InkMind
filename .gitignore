@@ -8,3 +8,10 @@ __pycache__/
 # Private handwriting exports; never commit personal training samples.
 /private-ink/
 /merged-private.jsonl
+
+# Signing material stays outside the repository; these patterns are additional safeguards.
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pk8

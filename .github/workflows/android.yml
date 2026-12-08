@@ -127,6 +127,24 @@ jobs:
           sha256sum "$APK" > app/build/outputs/apk/debug/SHA256SUMS.txt
           python3 tests/photo_apk_layout.py --apk "$APK" --signing app/build/outputs/apk/debug/SIGNING.txt > app/build/outputs/apk/debug/ABI-INFO.json
           printf '%s\n' 'Debug signer can differ between CI runs. Back up before replacing an incompatible installation.' > app/build/outputs/apk/debug/UPDATE-NOTE.txt
+      - name: Test local personal signing with a disposable key
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/sign_photo_apk_test.py
+          DIR=$(mktemp -d "$RUNNER_TEMP/inkmind-sign-test.XXXXXX")
+          trap 'rm -rf "$DIR"' EXIT
+          PASSWORD=$(openssl rand -hex 16)
+          keytool -genkeypair -storetype PKCS12 -keystore "$DIR/qa.p12" -alias inkmind-photo -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Disposable InkMind CI Test' -storepass "$PASSWORD" -keypass "$PASSWORD" -noprompt
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          printf '%s\n%s\n' "$PASSWORD" "$PASSWORD" | python3 tools/sign_photo_apk.py --sdk "$ANDROID_HOME" --input "$APK" --keystore "$DIR/qa.p12" --output "$DIR/first.apk" --first-install
+          printf '%s\n%s\n' "$PASSWORD" "$PASSWORD" | python3 tools/sign_photo_apk.py --sdk "$ANDROID_HOME" --input "$APK" --keystore "$DIR/qa.p12" --output "$DIR/next.apk" --previous "$DIR/first.apk"
+          if printf '%s\n%s\n' "$PASSWORD" "$PASSWORD" | python3 tools/sign_photo_apk.py --sdk "$ANDROID_HOME" --input "$APK" --keystore "$DIR/qa.p12" --output "$DIR/refused.apk" --previous "$APK"; then
+            echo "Unexpected acceptance of a different signer" >&2
+            exit 1
+          fi
+          test ! -e "$DIR/refused.apk"
+          echo "PASS: actual APK signing, same signer accepted, different signer rejected; no private key artifact"
       - uses: actions/upload-artifact@v4
         with:
           name: InkMind-Photo-Lab-isolated-debug
