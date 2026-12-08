@@ -12,6 +12,38 @@ import numpy as np
 from PIL import Image
 
 
+PADDING_PROFILES = (0.25, 0.5, 0.75)
+
+
+def padded_quads(quads, fraction):
+    """Expand each oriented rectangle by a fraction of its short side per edge."""
+    if fraction not in PADDING_PROFILES:
+        raise ValueError('Unknown padding profile')
+    result=[]
+    for quad in quads:
+        q=np.asarray(quad,dtype=np.float64).reshape(4,2)
+        u=q[1]-q[0];v=q[3]-q[0]
+        lu=float(np.linalg.norm(u));lv=float(np.linalg.norm(v))
+        if not np.isfinite(q).all() or min(lu,lv)<=0:
+            raise ValueError('Invalid rectangle')
+        if abs(float(np.dot(u,v)))>1e-5*lu*lv or not np.allclose(q[2],q[0]+u+v,rtol=0,atol=1e-3):
+            raise ValueError('Expected oriented rectangle')
+        d=fraction*min(lu,lv);du=u*d/lu;dv=v*d/lv
+        result.append(np.asarray([q[0]-du-dv,q[1]+du-dv,q[2]+du+dv,q[3]-du+dv],dtype=np.float32))
+    return result
+
+
+def area_metrics(quads,w,h):
+    """Sum proposal areas (overlaps counted twice) and out-of-image area."""
+    frame=np.asarray([[0,0],[w,0],[w,h],[0,h]],dtype=np.float32)
+    area=outside=0.
+    for quad in quads:
+        q=np.asarray(quad,dtype=np.float32)
+        a=float(cv2.contourArea(q));inside,_=cv2.intersectConvexConvex(q,frame)
+        area+=a;outside+=max(0.,a-min(a,float(inside)))
+    return area,outside
+
+
 def score(truth, quads):
     if not 1 <= len(truth) <= 1000 or len(quads) > 1000:
         raise ValueError('Geometry workload')
@@ -63,6 +95,7 @@ def evaluate(pages,maps,classes):
     files=sorted(pages.glob('*.png'))
     if len(files)!=4:raise ValueError('Expected four pages')
     total=collections.Counter();details=[]
+    profiles={f:collections.Counter() for f in (0.,*PADDING_PROFILES)}
     for path in files:
         with Image.open(path) as im:ow,oh=im.size
         with Image.open(maps/(path.stem+'.png')) as im:w,h=im.size
@@ -79,8 +112,23 @@ def evaluate(pages,maps,classes):
             subprocess.run(['java','-cp',str(classes),'org.inkmind.app.PhotoDetectorComponentAudit',str(maps/(path.stem+'.bin')),str(w),str(h),str(output)],check=True,timeout=30)
             quads,components,foreground,ms=read_proposals(output,w,h)
         result=score(truth,quads);total.update(result)
+        for fraction,aggregate in profiles.items():
+            expanded=padded_quads(quads,fraction) if fraction else quads
+            stats=score(truth,expanded) if fraction else result
+            area,outside=area_metrics(expanded,w,h)
+            aggregate.update(stats)
+            aggregate.update(proposal_area=area,outside_area=outside,page_area=w*h)
         details.append(dict(result,components=components,foreground=foreground,proposal_ms=ms))
-    return dict(total,**{k+'_coverage':total[k]/total['word_boxes'] for k in ('bbox_95','polygon_50','polygon_80','polygon_95')},rows=details,scope='Same four pages, detector resized to 1280-side profile. Polygon overlap of a single region; no OCR or independent dataset claim. Unmatched regions can be legitimate non-Russian text.')
+    base_area=profiles[0.]['proposal_area']
+    sweep=[]
+    for fraction,stats in profiles.items():
+        area=stats['proposal_area']
+        sweep.append(dict(stats,padding_per_edge_short_side=fraction,
+            polygon_95_coverage=stats['polygon_95']/stats['word_boxes'],
+            area_relative_to_baseline=area/base_area if base_area else None,
+            outside_area_fraction=stats['outside_area']/area if area else None,
+            proposal_area_over_page_area=area/stats['page_area']))
+    return dict(total,padding_sweep=sweep,padding_scope='Exploratory paired geometry, identical maps and truth. No OCR, reading-order or precision claim; summed area counts overlaps twice. Do not select or deploy on these four pages alone.',**{k+'_coverage':total[k]/total['word_boxes'] for k in ('bbox_95','polygon_50','polygon_80','polygon_95')},rows=details,scope='Same four pages, detector resized to 1280-side profile. Polygon overlap of a single region; no OCR or independent dataset claim. Unmatched regions can be legitimate non-Russian text.')
 
 
 def selftest():
@@ -93,7 +141,29 @@ def selftest():
     diamond=[[[50,0],[100,50],[50,100],[0,50]]]
     r=score([(0,0,100,100)],diamond)
     assert r['bbox_95']==1 and r['polygon_50']==1 and r['polygon_95']==0
-    print('PASS: exact, split, duplicate, empty and rotated polygon geometry')
+    # A thin predicted rectangle loses the annotation at baseline; padding recovers it.
+    tight=q(10,12,90,18)
+    truth=[(8,9,92,21)]
+    assert score(truth,[tight])['polygon_95']==0
+    assert score(truth,padded_quads([tight],.75))['polygon_95']==1
+    assert area_metrics([],128,128)==(0.,0.)
+    assert area_metrics([q(200,200,210,210)],128,128)==(100.,100.)
+    rng=np.random.default_rng(87)
+    for _ in range(1000):
+        length=float(rng.uniform(8,200));short=float(rng.uniform(4,length));theta=float(rng.uniform(-math.pi,math.pi))
+        u=np.array([math.cos(theta),math.sin(theta)])*length
+        v=np.array([-math.sin(theta),math.cos(theta)])*short
+        p=rng.uniform(-50,200,size=2)
+        rect=np.asarray([p,p+u,p+u+v,p+v],dtype=np.float32)
+        prev=area_metrics([rect],128,128)[0]
+        for fraction in PADDING_PROFILES:
+            expanded=padded_quads([rect],fraction)[0]
+            area,outside=area_metrics([expanded],128,128)
+            assert math.isclose(area,(length+2*fraction*short)*(short+2*fraction*short),rel_tol=3e-5,abs_tol=.002)
+            assert area>prev and 0<=outside<=area
+            assert all(cv2.pointPolygonTest(expanded,(float(x),float(y)),False)>=0 for x,y in rect)
+            prev=area
+    print('PASS: exact/split/duplicate/empty/rotated geometry, 3000 bounded padding checks')
 
 
 if __name__=='__main__':
