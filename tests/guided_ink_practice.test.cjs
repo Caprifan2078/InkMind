@@ -15,6 +15,13 @@ function run(html){
   eq(new Set(flat).size,flat.length);
   for(const sheet of corpus){eq(sheet.length>0&&sheet.length<=6,true);for(const word of sheet)eq((lang==='ru'?/^[а-яё]+$/u:/^[a-z]+$/u).test(word),true)}
   corpus[0][0]='modified';eq(practice.sheets(lang,'corpus')[0].includes('modified'),false);
+  const letterSheets=practice.sheets(lang,'letters'),glyphs=letterSheets.flat(),alphabet=lang==='ru'?'абвгдеёжзийклмнопрстуфхцчшщъыьэюя':'abcdefghijklmnopqrstuvwxyz';
+  eq(glyphs.join(''),alphabet+alphabet.toUpperCase());eq(new Set(glyphs).size,alphabet.length*2);
+  eq(letterSheets.every(s=>s.length>=1&&s.length<=6),true);
+  const joins=practice.sheets(lang,'joins'),pairs=joins.flat();eq(pairs.length,30);eq(new Set(pairs).size,30);
+  eq(pairs.slice(0,20).every(s=>s.length===2),true);eq(pairs.slice(20).every(s=>s.length>=3),true);
+  eq(pairs.every(s=>(lang==='ru'?/^[а-яё]+$/u:/^[a-z]+$/u).test(s)),true);
+  for(let i=0;i<500;i++){const kind=i%2?'letters':'joins',a=practice.sheets(lang,kind),snapshot=JSON.stringify(a);a[i%a.length][0]='modified';eq(JSON.stringify(practice.sheets(lang,kind)),snapshot)}
   const connected=practice.sheets(lang,'connected'),reserved=practice.sheets(lang,'reserved'),train=connected.flat(),held=reserved.flat();
   eq(train.length,60);eq(held.length,12);eq(new Set(train).size,60);eq(new Set(held).size,12);
   eq(held.some(x=>train.includes(x)||phrases.includes(x)),false);

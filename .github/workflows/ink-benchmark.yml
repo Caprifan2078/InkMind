@@ -249,7 +249,14 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Verify and prepare Android system image before launching emulator
+        id: image_preflight
+        timeout-minutes: 18
+        run: |
+          python3 tests/prepare_android_image.py --selftest
+          python3 tests/prepare_android_image.py --ci
       - name: Real Android ML Kit smoke or corpus evaluation
+        id: emulator
         env:
           INK_REAL_TRACKED: '1'
           INK_ENGLISH_GW: '1'
@@ -260,6 +267,32 @@ jobs:
           arch: x86_64
           disable-animations: true
           script: bash tests/run_ink_benchmark.sh
+      - name: Record early emulator outcome (no corpus text)
+        if: always()
+        env:
+          IMAGE_OUTCOME: ${{ steps.image_preflight.outcome }}
+          EMULATOR_OUTCOME: ${{ steps.emulator.outcome }}
+        run: |
+          mkdir -p benchmark-output
+          {
+            echo "image_preflight=$IMAGE_OUTCOME"
+            echo "emulator=$EMULATOR_OUTCOME"
+            if [ -f benchmark-output/exit-code.txt ]; then
+              printf 'script_exit='; cat benchmark-output/exit-code.txt
+            else
+              echo 'script_exit=unavailable'
+            fi
+          } > benchmark-output/emulator-stage.txt
+          cat benchmark-output/emulator-stage.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ink-emulator-stage-evidence
+          path: |
+            benchmark-output/emulator-stage.txt
+            benchmark-output/test-status.tsv
+          if-no-files-found: error
+          retention-days: 7
       - name: Install local visual OCR baseline
         run: |
           sudo apt-get update -qq

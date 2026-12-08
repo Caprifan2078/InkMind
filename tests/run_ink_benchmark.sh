@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 mkdir -p benchmark-output
+printf 'case\tattempt\toutcome\n' > benchmark-output/test-status.tsv
+trap 'rc=$?; echo "$rc" > benchmark-output/exit-code.txt; adb logcat -d -t 1500 > benchmark-output/logcat.txt 2>&1 || true; exit "$rc"' EXIT
 EXPECTED_WORDS="${INK_EXPECTED_WORDS:-100000}"
 if [[ "${INK_REAL_TRACKED:-0}" == 1 ]]; then
   python3 tests/import_tracked_words.py _tracked_words tests/corpus/russian-ink.jsonl | tee benchmark-output/corpus-source.json
@@ -12,7 +14,7 @@ if [[ "${INK_ENGLISH_GW:-0}" == 1 ]]; then
   python3 tests/import_gw_english.py --source _gw_english --output tests/corpus/english-ink.jsonl --research-only | tee benchmark-output/english-source.json
   EN_EXPECTED_WORDS=$(python3 -c 'import json; print(json.load(open("benchmark-output/english-source.json"))["real_words"])')
 fi
-trap 'rc=$?; echo "$rc" > benchmark-output/exit-code.txt; adb logcat -d -t 1500 > benchmark-output/logcat.txt 2>&1 || true; exit "$rc"' EXIT
+
 gradle :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon 2>&1 | tee benchmark-output/build.txt
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
@@ -30,6 +32,7 @@ run_case() {
   local name="$1" method="$2" attempt log command_ok
   for attempt in 1 2; do
     log="benchmark-output/$name-attempt-$attempt"
+    printf '%s\t%s\tstarted\n' "$name" "$attempt" >> benchmark-output/test-status.tsv
     adb shell am force-stop org.inkmind.app || true
     adb logcat -b all -c || true
     command_ok=0
@@ -37,10 +40,12 @@ run_case() {
     adb logcat -b all -d > "$log-logcat.txt" 2>&1 || true
     if [[ "$command_ok" == 1 ]] && grep -q 'OK (1 test)' "$log-instrumentation.txt"; then
       cp "$log-instrumentation.txt" "benchmark-output/$name-instrumentation.txt"
+      printf '%s\t%s\tpass\n' "$name" "$attempt" >> benchmark-output/test-status.tsv
       return 0
     fi
     # Retry only the known external process death, never assertion failures.
     if [[ "$attempt" == 1 ]] && grep -q 'Process crashed' "$log-instrumentation.txt" && grep -E 'Killing .*org\.inkmind\.app.*depends on provider com\.google\.android\.gms.*dying proc' "$log-logcat.txt"; then
+      printf '%s\t%s\texternal-dependency-retry\n' "$name" "$attempt" >> benchmark-output/test-status.tsv
       echo "$name: Google Play Services dependency restarted; one isolated retry"
       # Delete possibly incomplete results before retrying the same case.
       case "$name" in
@@ -51,6 +56,7 @@ run_case() {
       esac
       sleep 15
     else
+      printf '%s\t%s\tfail\n' "$name" "$attempt" >> benchmark-output/test-status.tsv
       status=1
       return 0
     fi
@@ -67,6 +73,7 @@ pull_result() {
   rm -f "benchmark-output/$target.tmp"
   return 1
 }
+run_case export testVerifiedExportOnContentProvider
 run_case russian testRecognition
 if [[ -f tests/corpus/russian-ink.jsonl ]]; then
   if pull_result russian-ink-results.jsonl predictions.jsonl; then

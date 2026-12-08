@@ -92,11 +92,13 @@ jobs:
       - name: Native regression tests
         run: |
           mkdir -p /tmp/ink-java
-          javac -d /tmp/ink-java app/src/main/java/org/inkmind/app/RecognitionGate.java tests/RecognitionGateTest.java app/src/main/java/org/inkmind/app/ExportPayload.java tests/ExportPayloadTest.java app/src/main/java/org/inkmind/app/RecognitionClientCache.java tests/RecognitionClientCacheTest.java app/src/main/java/org/inkmind/app/InkTimeline.java tests/InkTimelineTest.java
+          javac -d /tmp/ink-java app/src/main/java/org/inkmind/app/RecognitionGate.java tests/RecognitionGateTest.java app/src/main/java/org/inkmind/app/ExportPayload.java tests/ExportPayloadTest.java app/src/main/java/org/inkmind/app/VerifiedExport.java tests/VerifiedExportTest.java app/src/main/java/org/inkmind/app/RecognitionClientCache.java tests/RecognitionClientCacheTest.java app/src/main/java/org/inkmind/app/InkTimeline.java tests/InkTimelineTest.java app/src/main/java/org/inkmind/app/WebOriginPolicy.java tests/WebOriginPolicyTest.java
           java -cp /tmp/ink-java org.inkmind.app.RecognitionGateTest
           java -cp /tmp/ink-java org.inkmind.app.ExportPayloadTest
+          java -cp /tmp/ink-java org.inkmind.app.VerifiedExportTest
           java -cp /tmp/ink-java org.inkmind.app.RecognitionClientCacheTest
           java -cp /tmp/ink-java org.inkmind.app.InkTimelineTest
+          java -cp /tmp/ink-java org.inkmind.app.WebOriginPolicyTest
       - name: Prepare runner Android SDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"

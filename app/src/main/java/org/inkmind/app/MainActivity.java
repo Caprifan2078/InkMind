@@ -62,18 +62,18 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(),"InkNative");
         web.setWebViewClient(new WebViewClient(){
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
-                if(HOME.equals(r.getUrl().toString()))try{return new WebResourceResponse("text/html","UTF-8",getAssets().open("index.html"));}catch(IOException e){return null;}
+                if(HOME.equals(r.getUrl().toString()))try{return new WebResourceResponse("text/html","UTF-8",getAssets().open("index.html"));}catch(IOException e){return new WebResourceResponse("text/plain","UTF-8",404,"Not Found",java.util.Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
                 return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !HOME.equals(r.getUrl().toString());}
         });
         web.setWebChromeClient(new WebChromeClient(){
             @Override public boolean onShowFileChooser(WebView w,ValueCallback<Uri[]> cb,FileChooserParams p){
-                if(chooser!=null)chooser.onReceiveValue(null); chooser=cb;
+                if(chooser!=null){cb.onReceiveValue(null);return true;} chooser=cb;
                 try{startActivityForResult(p.createIntent(),101);}catch(Exception e){chooser.onReceiveValue(null);chooser=null;}return true;
             }
             @Override public void onPermissionRequest(PermissionRequest r){runOnUiThread(()->{
-                if(!"inkmind.local".equals(r.getOrigin().getHost())){r.deny();return;}
+                if(isFinishing()||isDestroyed()||r.getOrigin()==null||!WebOriginPolicy.microphoneOrigin(r.getOrigin().toString())){r.deny();return;}
                 boolean audio=false;for(String x:r.getResources())if(PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(x))audio=true;
                 if(!audio){r.deny();return;}if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)r.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
                 else{if(pendingMic!=null)pendingMic.deny();pendingMic=r;requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},103);}
@@ -309,28 +309,28 @@ public class MainActivity extends Activity {
         if (pendingFile!=null) pendingFile.delete();
         pendingFile=null; exportBusy=false;
     }
+    static VerifiedExport.Outcome writeVerifiedExport(android.content.ContentResolver resolver,Uri uri,File source) {
+        if(resolver==null || uri==null || !WebOriginPolicy.selectedContent(uri.getScheme(),uri.getAuthority())) return VerifiedExport.Outcome.FAILED;
+        return VerifiedExport.perform(source,new VerifiedExport.Streams(){
+            public OutputStream openWrite()throws IOException{return resolver.openOutputStream(uri,"wt");}
+            public InputStream openRead()throws IOException{return resolver.openInputStream(uri);}
+        });
+    }
     private void finishExport(int result,Intent data) {
         File source=pendingFile;
         pendingFile=null;
         Uri uri=data==null?null:data.getData();
-        if (result!=RESULT_OK || uri==null || source==null) {
+        if (result!=RESULT_OK || uri==null || source==null || !WebOriginPolicy.selectedContent(uri.getScheme(),uri.getAuthority())) {
             if (source!=null) source.delete(); exportBusy=false;
             callback("inkSaveResult",false,"Экспорт отменён."); return;
         }
         try {
             exportExecutor.execute(() -> {
-                String failure=null;
-                try (InputStream in=new BufferedInputStream(new FileInputStream(source)); OutputStream out=getContentResolver().openOutputStream(uri,"wt")) {
-                    if (out==null) throw new IOException("Не удалось открыть файл");
-                    byte[] buf=new byte[64*1024]; int n;
-                    while ((n=in.read(buf))!=-1) {
-                        if (Thread.currentThread().isInterrupted()) throw new IOException("Экспорт прерван");
-                        out.write(buf,0,n);
-                    }
-                } catch(Exception e) { failure="Экспорт не завершён: "+e.getMessage()+". Проверьте файл назначения."; }
+                final VerifiedExport.Outcome outcome;
+                try { outcome=writeVerifiedExport(getContentResolver(),uri,source); }
                 finally { source.delete(); }
-                final String message=failure;
-                runOnUiThread(() -> { exportBusy=false; callback("inkSaveResult",message==null,message==null?"Файл сохранён.":message); });
+                final String message=outcome==VerifiedExport.Outcome.VERIFIED?null:outcome==VerifiedExport.Outcome.WRITTEN_UNVERIFIED?"Файл записан, но проверка содержимого не пройдена. Проверьте копию или выберите другое место.":"Экспорт не завершён. Файл назначения может быть неполным.";
+                runOnUiThread(() -> { exportBusy=false; callback("inkSaveResult",message==null,message==null?"Файл сохранён и проверен.":message); });
             });
         } catch(Exception e) { source.delete(); exportBusy=false; callback("inkSaveResult",false,e.getMessage()); }
     }
@@ -382,7 +382,15 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int r,int c,Intent d) {
         super.onActivityResult(r,c,d);
-        if(r==101&&chooser!=null){chooser.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(c,d));chooser=null;}
+        if(r==101&&chooser!=null){
+            ValueCallback<Uri[]> callback=chooser;chooser=null;
+            Uri[] uris=null;
+            try{
+                uris=WebChromeClient.FileChooserParams.parseResult(c,d);
+                if(uris!=null)for(Uri uri:uris)if(uri==null||!WebOriginPolicy.selectedContent(uri.getScheme(),uri.getAuthority())){uris=null;break;}
+            }catch(RuntimeException e){uris=null;}
+            callback.onReceiveValue(uris);
+        }
         if(r==102)finishExport(c,d);
     }
     @Override protected void onPause(){if(web!=null)web.evaluateJavascript("window.inkJournalLock && window.inkJournalLock(); window.inkFlush && window.inkFlush()",null);super.onPause();}

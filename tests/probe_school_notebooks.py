@@ -1,0 +1,117 @@
+"""Metadata-only audit of a pinned public Russian notebook test set."""
+import argparse
+import collections
+import hashlib
+import json
+import re
+import unicodedata
+from pathlib import Path
+
+REVISION = 'a10cd26104f054dc116a9dbc4a29c34b494eb9ae'
+SHA256 = '5f79f099af410328ce563a424faac3c69170fcd42f89d9d0c65f02a3ffc46018'
+SIZE = 14388781
+URL = f'https://huggingface.co/datasets/ai-forever/school_notebooks_RU/resolve/{REVISION}/annotations_test.json'
+
+
+def audit(data):
+    if not isinstance(data, dict):
+        raise ValueError('Expected COCO object')
+    images, anns, cats = (data.get(k) for k in ('images', 'annotations', 'categories'))
+    if not all(isinstance(v, list) for v in (images, anns, cats)):
+        raise ValueError('Missing COCO lists')
+    def index(rows):
+        out = {}
+        for row in rows:
+            if not isinstance(row, dict) or type(row.get('id')) is not int or row['id'] in out:
+                raise ValueError('Invalid or duplicate ID')
+            out[row['id']] = row
+        return out
+    image_ids, cat_ids, ann_ids = index(images), index(cats), index(anns)
+    pages = collections.defaultdict(list)
+    stats = collections.Counter()
+    for ann in ann_ids.values():
+        if type(ann.get('image_id')) is not int or ann['image_id'] not in image_ids or type(ann.get('category_id')) is not int or ann['category_id'] not in cat_ids:
+            raise ValueError('Orphan annotation')
+        attrs = ann.get('attributes')
+        translation = attrs.get('translation') if isinstance(attrs, dict) else None
+        if not isinstance(translation, str):
+            stats['missing_or_nonstring_translation'] += 1
+            continue
+        text = ' '.join(unicodedata.normalize('NFC', translation).casefold().split())
+        if not text:
+            stats['empty_translation'] += 1
+            continue
+        if not re.search(r'[а-яё]', text):
+            stats['without_russian_letters'] += 1
+            continue
+        pages[ann['image_id']].append(text)
+        stats['russian_text_annotations'] += 1
+        stats['russian_text_characters'] += len(text)
+    groups = collections.defaultdict(set)
+    for page, texts in pages.items():
+        for text in texts:
+            groups[text].add(page)
+    long_groups = [p for t, p in groups.items() if len(t.split()) >= 5 and len(p) > 1]
+    return dict(images=len(image_ids), annotations=len(ann_ids), categories=len(cat_ids),
+                pages_with_russian_text=len(pages), counts=dict(stats),
+                unique_normalized_russian_texts=len(groups),
+                repeated_texts_across_pages=sum(len(p) > 1 for p in groups.values()),
+                repeated_five_word_texts_across_pages=len(long_groups),
+                pages_affected_by_five_word_repeats=len(set().union(*long_groups)) if long_groups else 0,
+                writer_independence='unknown; page IDs are not writer IDs',
+                scope='Metadata only; no OCR, model training, image deduplication or independence claim')
+
+
+def probe(path):
+    path = Path(path)
+    if path.stat().st_size != SIZE:
+        raise ValueError('Pinned annotation size mismatch')
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != SHA256:
+        raise ValueError('Pinned annotation SHA256 mismatch')
+    return dict(source='ai-forever/school_notebooks_RU', revision=REVISION,
+                annotation_sha256=SHA256, license='MIT (dataset card)', result=audit(json.loads(raw)))
+
+
+def selftest():
+    secret = 'Секретные слова точно не надо печатать'
+    data = dict(images=[{'id': 1}, {'id': 2}], categories=[{'id': 1}], annotations=[
+        dict(id=1, image_id=1, category_id=1, attributes={'translation': secret}),
+        dict(id=2, image_id=2, category_id=1, attributes={'translation': secret.upper()}),
+        dict(id=3, image_id=2, category_id=1, attributes={'translation': {}})])
+    out = audit(data)
+    assert out['repeated_five_word_texts_across_pages'] == 1
+    assert out['pages_affected_by_five_word_repeats'] == 2
+    assert out['counts']['missing_or_nonstring_translation'] == 1
+    assert secret not in json.dumps(out, ensure_ascii=False)
+    for n in range(1, 201):
+        sample = dict(images=[{'id': i} for i in range(n)], categories=[{'id': 1}],
+                      annotations=[dict(id=i, image_id=i, category_id=1, attributes={'translation': secret}) for i in range(n)])
+        r = audit(sample)
+        assert r['pages_with_russian_text'] == n
+        assert r['unique_normalized_russian_texts'] == 1
+        assert r['pages_affected_by_five_word_repeats'] == (n if n > 1 else 0)
+    for bad in (dict(data, images=[{'id': 1}, {'id': 1}]), dict(data, images=[]), dict(data, categories=[])):
+        try:
+            audit(bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('Malformed metadata accepted')
+    print('PASS: 200 metadata scale scenarios, privacy and invalid reference guards')
+
+
+if __name__ == '__main__':
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--selftest', action='store_true')
+    p.add_argument('--annotations', type=Path)
+    p.add_argument('--output', type=Path)
+    a = p.parse_args()
+    if a.selftest:
+        selftest()
+    else:
+        if not a.annotations or not a.output:
+            p.error('Supply --annotations and --output; download the pinned JSON separately: ' + URL)
+        result = probe(a.annotations)
+        a.output.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding='utf-8')
+        print(json.dumps(result, ensure_ascii=False))
