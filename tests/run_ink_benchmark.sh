@@ -67,6 +67,7 @@ pull_result() {
   rm -f "benchmark-output/$target.tmp"
   return 1
 }
+run_case export testVerifiedExportOnContentProvider
 run_case russian testRecognition
 if [[ -f tests/corpus/russian-ink.jsonl ]]; then
   if pull_result russian-ink-results.jsonl predictions.jsonl; then

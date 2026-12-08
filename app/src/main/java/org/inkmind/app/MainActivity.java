@@ -309,6 +309,13 @@ public class MainActivity extends Activity {
         if (pendingFile!=null) pendingFile.delete();
         pendingFile=null; exportBusy=false;
     }
+    static VerifiedExport.Outcome writeVerifiedExport(android.content.ContentResolver resolver,Uri uri,File source) {
+        if(resolver==null || uri==null || !WebOriginPolicy.selectedContent(uri.getScheme(),uri.getAuthority())) return VerifiedExport.Outcome.FAILED;
+        return VerifiedExport.perform(source,new VerifiedExport.Streams(){
+            public OutputStream openWrite()throws IOException{return resolver.openOutputStream(uri,"wt");}
+            public InputStream openRead()throws IOException{return resolver.openInputStream(uri);}
+        });
+    }
     private void finishExport(int result,Intent data) {
         File source=pendingFile;
         pendingFile=null;
@@ -319,25 +326,10 @@ public class MainActivity extends Activity {
         }
         try {
             exportExecutor.execute(() -> {
-                String failure=null;
-                boolean written=false;
-                try {
-                    if(!source.isFile() || source.length()>ExportPayload.MAX_DECODED)
-                        throw new IOException("Временный файл экспорта недоступен");
-                    long expected=source.length();
-                    byte[] digest;
-                    try(InputStream in=new BufferedInputStream(new FileInputStream(source)); OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
-                        digest=ExportPayload.copy(in,out,expected);
-                    }
-                    written=true;
-                    try(InputStream in=getContentResolver().openInputStream(uri)){
-                        ExportPayload.verify(in,expected,digest);
-                    }
-                } catch(Exception e) {
-                    failure=written?"Файл записан, но проверка содержимого не пройдена. Проверьте копию или выберите другое место.":"Экспорт не завершён. Файл назначения может быть неполным.";
-                }
+                final VerifiedExport.Outcome outcome;
+                try { outcome=writeVerifiedExport(getContentResolver(),uri,source); }
                 finally { source.delete(); }
-                final String message=failure;
+                final String message=outcome==VerifiedExport.Outcome.VERIFIED?null:outcome==VerifiedExport.Outcome.WRITTEN_UNVERIFIED?"Файл записан, но проверка содержимого не пройдена. Проверьте копию или выберите другое место.":"Экспорт не завершён. Файл назначения может быть неполным.";
                 runOnUiThread(() -> { exportBusy=false; callback("inkSaveResult",message==null,message==null?"Файл сохранён и проверен.":message); });
             });
         } catch(Exception e) { source.delete(); exportBusy=false; callback("inkSaveResult",false,e.getMessage()); }

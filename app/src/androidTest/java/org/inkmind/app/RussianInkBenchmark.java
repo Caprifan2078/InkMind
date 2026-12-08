@@ -13,6 +13,42 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 
 public class RussianInkBenchmark {
+    @Test public void testVerifiedExportOnContentProvider() throws Exception {
+        org.junit.Assume.assumeTrue(android.os.Build.VERSION.SDK_INT>=29);
+        android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        android.content.ContentResolver resolver=context.getContentResolver();
+        File source=File.createTempFile("verified-export-",".bin",context.getCacheDir());
+        android.net.Uri uri=null;
+        try {
+            byte[] original=new byte[ExportPayload.CHUNK*2+17];new java.util.Random(87).nextBytes(original);
+            java.nio.file.Files.write(source.toPath(),original);
+            android.content.ContentValues values=new android.content.ContentValues();
+            values.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,"inkmind-test-"+java.util.UUID.randomUUID()+".bin");
+            values.put(android.provider.MediaStore.MediaColumns.MIME_TYPE,"application/octet-stream");
+            values.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,android.os.Environment.DIRECTORY_DOWNLOADS+"/InkMindTests");
+            values.put(android.provider.MediaStore.MediaColumns.IS_PENDING,1);
+            uri=resolver.insert(android.provider.MediaStore.Downloads.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY),values);
+            assertNotNull(uri);
+            // Existing destination is longer than source; provider must truncate or verification must refuse success.
+            try(OutputStream out=resolver.openOutputStream(uri,"wt")){assertNotNull(out);out.write(new byte[original.length*2]);}
+            assertEquals(VerifiedExport.Outcome.VERIFIED,MainActivity.writeVerifiedExport(resolver,uri,source));
+            try(InputStream in=resolver.openInputStream(uri)){
+                assertNotNull(in);byte[] actual=new byte[original.length];new DataInputStream(in).readFully(actual);
+                assertArrayEquals(original,actual);assertEquals(-1,in.read());
+            }
+            assertArrayEquals(original,java.nio.file.Files.readAllBytes(source.toPath()));
+            assertEquals(VerifiedExport.Outcome.FAILED,MainActivity.writeVerifiedExport(resolver,android.net.Uri.fromFile(source),source));
+            java.nio.file.Files.write(source.toPath(),new byte[0]);
+            assertEquals(VerifiedExport.Outcome.VERIFIED,MainActivity.writeVerifiedExport(resolver,uri,source));
+            try(InputStream in=resolver.openInputStream(uri)){assertNotNull(in);assertEquals(-1,in.read());}
+            android.net.Uri removed=uri;assertEquals(1,resolver.delete(uri,null,null));uri=null;
+            assertEquals(VerifiedExport.Outcome.FAILED,MainActivity.writeVerifiedExport(resolver,removed,source));
+            assertTrue(source.isFile());
+        } finally {
+            if(uri!=null)resolver.delete(uri,null,null);
+            source.delete();
+        }
+    }
     @Test public void testRecognition() throws Exception { testLanguage("ru","russian"); }
     @Test public void testEnglishRecognition() throws Exception { testLanguage("en","english"); }
     private void testLanguage(String language,String prefix) throws Exception {
