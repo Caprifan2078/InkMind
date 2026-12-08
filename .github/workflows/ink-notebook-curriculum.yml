@@ -1,0 +1,103 @@
+name: InkMind notebook intake and calligraphy controls
+on:
+  pull_request:
+    paths:
+      - 'tests/import_xournal_words.py'
+      - 'tests/ink_cursive_controls.py'
+      - '.github/workflows/ink-notebook-curriculum.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ink-notebook-curriculum-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fetch three licensed handwritten-style fonts at a pinned revision
+        uses: actions/checkout@v4
+        with:
+          repository: google/fonts
+          ref: 1179807583d55291a13604e30b6affd988d08bb4
+          path: _control_fonts
+          persist-credentials: false
+          sparse-checkout: |
+            ofl/marckscript
+            ofl/badscript
+            ofl/caveat
+      - name: Install pinned CPU and safe XML runtime
+        run: python -m pip install --disable-pip-version-check defusedxml==0.7.1 fonttools==4.63.0 Pillow==11.3.0 rapidocr==3.10.0 onnxruntime==1.22.1 opencv-python-headless==4.11.0.86 numpy==1.26.4
+      - name: Test local-only Xournal importer on synthetic fixtures
+        run: python tests/import_xournal_words.py --selftest
+      - name: Check calligraphy exercise coverage and raster geometry
+        run: python tests/ink_cursive_controls.py --selftest /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+      - name: Evaluate synthetic control images separately from human results
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 62764959 'https://huggingface.co/metrika-labs/PP-OCRv6_medium_rec_cyrillic_onnx/resolve/4f35024ef590b24c12101abfa5184c7fbb5f7299/inference.onnx' -o "$RUNNER_TEMP/medium.onnx"
+          python tests/ink_cursive_controls.py --fonts _control_fonts --model "$RUNNER_TEMP/medium.onnx" --output cursive-controls-aggregate.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cursive-controls-aggregate
+          path: cursive-controls-aggregate.json
+          if-no-files-found: error
+          retention-days: 7
+  real-format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fetch official licensed example only
+        uses: actions/checkout@v4
+        with:
+          repository: xournalpp/xournalpp-examples
+          ref: 6aaf99756b0cc6a9d600b72490766330601daa67
+          path: _xournal_demo
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /LICENSE
+            /appdata/note-taking.xopp
+      - name: Install safe XML parser
+        run: python -m pip install --disable-pip-version-check defusedxml==0.7.1
+      - name: Read pinned actual notebook geometry (no labels or private content)
+        run: |
+          set -euo pipefail
+          PYTHONPATH=tests python - <<'PY'
+          from pathlib import Path
+          import collections, hashlib, json
+          from import_xournal_words import read_document
+          root=Path('_xournal_demo')
+          def checked(path, expected, size):
+              data=path.read_bytes()
+              if len(data)!=size or hashlib.sha1(f'blob {len(data)}\0'.encode()+data).hexdigest()!=expected:
+                  raise ValueError('Pinned public fixture mismatch')
+              return data
+          checked(root/'LICENSE','8e18fe3b8763bb6b0be4fec56c64da5b9ee23754',20200)
+          raw=checked(root/'appdata/note-taking.xopp','04748750d99e63c1e12efac849a7118ea8964188',213373)
+          strokes=read_document(raw)
+          types=collections.Counter(tool if tool in ('pen','highlighter','eraser') else 'other' for tool,_ in strokes.values())
+          report=dict(scope='Official CC BY-SA 4.0 demonstration document, geometry only; no human author or recognition accuracy claim',source_revision='6aaf99756b0cc6a9d600b72490766330601daa67',source_blob='04748750d99e63c1e12efac849a7118ea8964188',pages_with_strokes=len({p for p,_,_ in strokes}),layers_with_strokes=len({(p,l) for p,l,_ in strokes}),strokes=len(strokes),points=sum(len(x) for _,x in strokes.values()),tool_counts=dict(types))
+          if not types['pen']:raise ValueError('Expected pen strokes')
+          print(json.dumps(report))
+          Path('xournal-demo-aggregate.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xournal-demo-aggregate
+          path: xournal-demo-aggregate.json
+          if-no-files-found: error
+          retention-days: 7
