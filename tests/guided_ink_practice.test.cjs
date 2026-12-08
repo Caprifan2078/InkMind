@@ -15,9 +15,9 @@ function run(html){
   eq(new Set(flat).size,flat.length);
   for(const sheet of corpus){eq(sheet.length>0&&sheet.length<=6,true);for(const word of sheet)eq((lang==='ru'?/^[а-яё]+$/u:/^[a-z]+$/u).test(word),true)}
   corpus[0][0]='modified';eq(practice.sheets(lang,'corpus')[0].includes('modified'),false);
-  const letters=practice.sheets(lang,'letters'),glyphs=letters.flat(),alphabet=lang==='ru'?'абвгдеёжзийклмнопрстуфхцчшщъыьэюя':'abcdefghijklmnopqrstuvwxyz';
+  const letterSheets=practice.sheets(lang,'letters'),glyphs=letterSheets.flat(),alphabet=lang==='ru'?'абвгдеёжзийклмнопрстуфхцчшщъыьэюя':'abcdefghijklmnopqrstuvwxyz';
   eq(glyphs.join(''),alphabet+alphabet.toUpperCase());eq(new Set(glyphs).size,alphabet.length*2);
-  eq(letters.every(s=>s.length>=1&&s.length<=6),true);
+  eq(letterSheets.every(s=>s.length>=1&&s.length<=6),true);
   const joins=practice.sheets(lang,'joins'),pairs=joins.flat();eq(pairs.length,30);eq(new Set(pairs).size,30);
   eq(pairs.slice(0,20).every(s=>s.length===2),true);eq(pairs.slice(20).every(s=>s.length>=3),true);
   eq(pairs.every(s=>(lang==='ru'?/^[а-яё]+$/u:/^[a-z]+$/u).test(s)),true);

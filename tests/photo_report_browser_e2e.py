@@ -135,15 +135,15 @@ def main(output):
             sheet=modal.get_by_label('Лист тренировки');preview=modal.get_by_label('Текст для переписывания')
             prev=modal.get_by_role('button',name='Предыдущий лист',exact=True);nxt=modal.get_by_role('button',name='Следующий лист',exact=True)
             language.select_option('ru');kind.select_option('letters')
-            expect(preview).to_have_value('а\\nб\\nв\\nг\\nд\\nе')
+            expect(preview).to_have_value('а\nб\nв\nг\nд\nе')
             expect(prev).to_be_disabled();expect(nxt).to_be_enabled()
-            nxt.click();expect(sheet).to_have_value('1');expect(preview).to_have_value('ё\\nж\\nз\\nи\\nй\\nк')
+            nxt.click();expect(sheet).to_have_value('1');expect(preview).to_have_value('ё\nж\nз\nи\nй\nк')
             prev.click();expect(sheet).to_have_value('0')
             sheet.select_option('10');expect(nxt).to_be_disabled();expect(prev).to_be_enabled()
-            expect(preview).to_have_value('Ъ\\nЫ\\nЬ\\nЭ\\nЮ\\nЯ')
-            language.select_option('en');expect(sheet).to_have_value('0');expect(preview).to_have_value('a\\nb\\nc\\nd\\ne\\nf')
-            sheet.select_option('8');expect(nxt).to_be_disabled();expect(preview).to_have_value('W\\nX\\nY\\nZ')
-            kind.select_option('joins');expect(sheet).to_have_value('0');expect(preview).to_have_value('mi\\nim\\nnn\\nmn\\nin\\nni')
+            expect(preview).to_have_value('Ъ\nЫ\nЬ\nЭ\nЮ\nЯ')
+            language.select_option('en');expect(sheet).to_have_value('0');expect(preview).to_have_value('a\nb\nc\nd\ne\nf')
+            sheet.select_option('8');expect(nxt).to_be_disabled();expect(preview).to_have_value('W\nX\nY\nZ')
+            kind.select_option('joins');expect(sheet).to_have_value('0');expect(preview).to_have_value('mi\nim\nnn\nmn\nin\nni')
             with page.expect_download() as downloaded:
                 modal.get_by_role('button',name='Сохранить все задания TXT',exact=True).click()
             file=downloaded.value
@@ -159,7 +159,7 @@ def main(output):
                 page.screenshot(path=str(output/f'practice-{name}.png'))
             page.locator('#cancelModal').click()
             assert page.evaluate('JSON.stringify(curPage().strokes)')==original
-            expect(text).to_have_value('Исходный конспект\\n\\nПроверено вручную\\nПараллельная правка')
+            expect(text).to_have_value('Исходный конспект\n\nПроверено вручную\nПараллельная правка')
             checks.append('guided practice RU/EN letter and join navigation, real TXT export, mobile/desktop layout, no note mutation')
             # Independent synthetic database: never inject faults into a user's real library.
             storage=page.evaluate((ROOT/'tests/storage_faults_browser.js').read_text(encoding='utf-8'))
